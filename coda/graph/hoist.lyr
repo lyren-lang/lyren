@@ -59,6 +59,8 @@ let env.package.graph.entries
 
 let env.package.graph.diamonds
 
+let env.package.graph.early_reads
+
 // Count a whole reduction as one change. Otherwise count instructions moved.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at reached count values -> match reduction.found b at count values with
@@ -70,7 +72,8 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let flat := match reached < 3 with
             | true  -> 0
             | false -> diamonds.function b reached 0 0;
-          moved + sunk + flat
+          let up := early_reads.function b reached count;
+          moved + sunk + flat + up
         )
 
 let invariants : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -125,9 +128,10 @@ let entered : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let total := rings.members b h stamp;
       let moved := match steady.inspect b total with
-        | steady.calls       -> 0
-        | steady.quiet_calls -> 0
-        | steady.stable      -> until_none b (h, p) reads total 0 |> done b p true total
+        | steady.calls         -> 0
+        | steady.quiet_calls   -> 0
+        | steady.reading_calls -> 0
+        | steady.stable   -> until_none b (h, p) reads  total 0 |> done b p true  total
         | steady.unstable -> until_none b (h, p) wholes total 0 |> done b p false total;
       match moved with
         | 0 -> rings.let_go b total
@@ -268,8 +272,9 @@ let hoist_header : bytes -> u32 -> u32 -> u32 :=
             let first := steady.inspect b total;
             let calls := steady_calls.function b (p, h, stamp, first) total 0;
             match steady.inspect b total with
-              | steady.calls       -> call_stays b h total + calls
-              | steady.quiet_calls -> call_stays b h total + calls
+              | steady.calls         -> call_stays b h total + calls
+              | steady.quiet_calls   -> beside_calls b (h, p) total calls
+              | steady.reading_calls -> beside_calls b (h, p) total calls
               | steady.stable   -> (
                 let shifted := remaining.shift b p h stamp;
                 done b p true total (hoist_loop b p reads total calls) + shifted
@@ -281,6 +286,14 @@ let hoist_header : bytes -> u32 -> u32 -> u32 :=
           )
           | _                            -> 0 * decisions.loop b h decisions.entry
       )
+  )
+
+// Fixed reads go past calls that write no memory. Whatever lives across such a call may
+// need a slot, and a slot is read like the fixed address.
+let beside_calls : bytes -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b (h, p) total found -> (
+    let more := scan_loop b p fixed total found;
+    call_stays b h total + more
   )
 
 let call_stays : bytes -> u32 -> u32 -> u32 :=
@@ -298,6 +311,7 @@ let done : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
 // Move whole instructions first, including fixed reads in a stable loop.
 // Move parts of products only after trying the whole product.
 let round := (
+  | fixed
   | wholes
   | reads
   | parts
@@ -344,15 +358,19 @@ let instructions : bytes -> u32 -> round -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when max_per_loop < found + 1 -> found
     | _ -> (
       let more := match it with
+        | fixed  -> match steady.fixed_read b at with
+          | false -> 0
+          | true  -> read_out b p at v (max_per_loop - found)
         | reads  -> match steady.fixed_read b at with
           | false -> try_hoist b p at v (max_per_loop - found)
-          | true  ->
-            hoist_from b p at v (at + 2) (max_per_loop - found)
-              |> steady.moved_read b at
+          | true  -> read_out b p at v (max_per_loop - found)
         | wholes -> try_hoist b p at v (max_per_loop - found)
         | parts  -> try_spread b p at v;
       instructions b p it (code.after b at) last (v + code.defined b at) (found + more)
     )
+
+let read_out : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p at v room -> hoist_from b p at v (at + 2) room |> steady.moved_read b at
 
 // Only verified operations that are total on their input types. In particular
 // fdiv by zero gives an infinity or a NaN. Conversion back to a word can trap.

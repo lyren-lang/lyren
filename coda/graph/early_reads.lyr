@@ -1,0 +1,183 @@
+// Let a read of a fixed address in an arm go up to the switch in front of it, if a later
+// block reads the same again.
+//
+//   ? i < len { 0 -> slow, _ -> fast }      p := load 8
+//   fast:                                   ? i < len { 0 -> slow, _ -> fast }
+//     p := load 8                     ->    fast:
+//     ...                                     ...
+//   next:                                   next:
+//     ? j < len { 0 -> other, _ -> there }    ? j < len { 0 -> other, _ -> there }
+//   there:                                  there:
+//     q := load 8                             q := load 8
+//
+// No read of an arm stands above the next one, so loads.lyr could not use it there. Now it
+// can, and takes q out. A run that goes around `fast` has one read more in front of it and
+// one less behind.
+//
+// The whole address lies inside of the memory, so the read traps nowhere. One edge leads to
+// the arm, and nothing in front of the read there writes, so it gives the same above. All
+// else here only asks whether that is worth it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.sink
+
+let env.package.graph.memory_versions
+
+let env.package.graph.steady
+
+// Two bytes for each block: one more than the place of the last arm that leads to it. The
+// table stands where sink.lyr had its readers, which is done with them.
+let from_arm : u32 -> u32 :=
+  | n -> sink.readers + 2 * n
+
+// How many blocks behind an arm are looked at.
+let most_blocks := 24
+
+// Return how many values go up. sink.lyr has counted the edges into each block.
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b reached count -> match get (b, places.threads) + get (b, places.spends) with
+    | 0 when 3 < reached -> (
+      let _ := cells.clear b (from_arm 0) (from_arm count);
+      arms b reached 1 0
+    )
+    | _                  -> 0
+
+let arms : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let more := match sink.is_one_edge b n with
+        | false -> 0
+        | true  -> match flow.parent b n |> flow.ending b |> code.operation b with
+          | 24 -> (
+            let list := flow.start b n;
+            let v    := flow.first_value b n + cells.load b list;
+            in_arm b reached k (code.after_list b list) (flow.ending b n) v
+          )
+          | _  -> 0;
+      arms b reached (k + 1) (found + more)
+    )
+
+// Look at the reads of an arm up to the first instruction that can write.
+let in_arm : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k at last v -> match true with
+    | _ when at = last -> 0
+    | _ when memory_versions.changes b at -> 0
+    | _ -> (
+      let more := match steady.fixed_read b at with
+        | false -> 0
+        | true  -> fixed b reached k at v;
+      let (next, after) := code.step b at v;
+      more + in_arm b reached k next last after
+    )
+
+// Nothing else may have moved the read or taken it out.
+let fixed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k at v -> match stand.mark_of b at with
+    | 0 when 0 < cells.load b (stand.hoist_dest + 2 * v) -> 0
+    | 0 -> match is_read_again b reached k at with
+      | true  -> go_up b (flow.nth b reached k) at v
+      | false -> 0
+    | _ -> 0
+
+let go_up : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at v -> (
+    let to   := flow.parent b n;
+    let addr := cells.load b (at + 2);
+    let cost := sink.operand_cost b to addr;
+    let head := cells.load b (stand.hoist_head + 2 * to);
+    match sink.has_room b head (sink.max_per_loop - cost) with
+      | false -> 0
+      | true  -> (
+        let _ := sink.move_literal b to addr cost;
+        let _ := sink.append b v to;
+        steady.moved_read b at (cost + 1)
+      )
+  )
+
+let is_read_again : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b reached k at -> (
+    let n    := flow.nth b reached k;
+    let _    := cells.store b (from_arm n) (k + 1);
+    let d    := flow.parent b n;
+    let stop := reached - flow.order b d + flow.weight b d;
+    behind b reached (k, at) k (least (k + most_blocks) stop)
+  )
+
+let least : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> x
+    | false -> y
+
+// The edges lead to later blocks here, since a loop ends the walk.
+let behind : bytes -> u32 -> (u32, u32) -> u32 -> u32 -> bool :=
+  | b reached arm k stop -> match k with
+    | _ when k = stop -> false
+    | _ -> (
+      let (from, at) := arm;
+      let n    := flow.nth b reached k;
+      let last := flow.ending b n;
+      let here := match cells.load b (from_arm n) with
+        | _ when sink.begins_loop b n -> ends
+        | mark when mark = from + 1   -> (
+          let (way, left) := code.first_edge b last;
+          let _ := lead_on b (from + 1) way left;
+          let a := flow.nth b reached from;
+          flow.start b n |> code.after_list b |> reads b last at (flow.dominates b a n)
+        )
+        | _ -> flow.start b n |> code.after_list b |> reads b last at true;
+      match here with
+        | again -> true
+        | ends  -> false
+        | goes  -> behind b reached arm (k + 1) stop
+    )
+
+let lead_on : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b mark way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.store b (cells.load b way |> from_arm) mark;
+      let (following, rest) := code.next_edge b way left;
+      lead_on b mark following rest
+    )
+
+// What a block says: it reads the same address, it may write, or neither.
+let answer := (
+  | again
+  | ends
+  | goes
+)
+
+let reads : bytes -> u32 -> u32 -> bool -> u32 -> answer :=
+  | b last one skip at -> match true with
+    | _ when at = last -> goes
+    | _ when memory_versions.changes b at -> match code.operation b at with
+      | 21 when memory_versions.passes b at -> reads b last one skip (code.after b at)
+      | _                                   -> ends
+    | _ when is_same b one at -> match skip with
+      | false -> again
+      | true  -> reads b last one skip (code.after b at)
+    | _                       -> reads b last one skip (code.after b at)
+
+// The whole cell has the operation and the type.
+let is_same : bytes -> u32 -> u32 -> bool :=
+  | b one at -> match cells.load b one = cells.load b at with
+    | false -> false
+    | true  -> (
+      let v := cells.load b (at + 2);
+      match stand.is_i32_literal b v with
+        | false -> false
+        | true  -> stand.word_of b v = stand.word_of b (cells.load b (one + 2))
+    )

@@ -239,8 +239,14 @@ page count. This also works at the [4 GiB limit](../.x/spec/semantics.md).
 
 [steady.lyr](steady.lyr) checks the loop members for calls and memory
 changes in one walk. A call blocks ordinary hoisting, unless it is a
-[quiet call](README.md#quiet-calls) that left the loop. A memory barrier
-still allows pure computations. Only unthreaded, unmetered modules qualify.
+[quiet call](README.md#quiet-calls) that left the loop. Only the reads of
+fixed addresses still go if no call of the loop writes memory. The callee
+may have a loop or a trap of its own then, as a read moves up past the call
+and not the call itself. Other values stay, since each would need a
+register that the call leaves alone. In
+[loop_headers](../../tests/compiler/coda/graph/modules/loop_headers.coda)
+`guarded` and `product` lose their reads, and `written`, `passed_on` and
+`stored` keep them. A memory barrier still allows pure computations. Only unthreaded, unmetered modules qualify.
 In loops of up to 16 blocks the load can be anywhere. In loops of 17
 through 32 blocks first look for a fixed, in-bounds load in the header.
 Every trip visits it. This limits the risk of keeping values live over
@@ -249,6 +255,21 @@ header for writes. The address and the load share the usual
 twelve-instruction budget with other invariants.
 Only after both fit can the old load be omitted. See the
 [boundary cases](../../tests/compiler/coda/graph/forward.md#fixed-reads).
+
+## A read in an arm
+
+A guard often stands in front of a read, as in `? i < len { 0 ↦ slow, _ ↦ fast }`. The base
+that `fast` reads at a fixed address is then unknown to the next guard, since `fast` does
+not stand above it. [early_reads.lyr](early_reads.lyr) lets such a read go up to the switch
+if the arm leads to a block that reads the same address again. Then
+[loads](checks.md) takes the later reads out.
+
+The read is total there, one edge leads to the arm, and nothing in front of it in the arm
+can write. So the value is the same, whatever else happens. To see whether it is worth it,
+the pass looks at up to 24 blocks behind the arm and ends at a loop or at anything that may
+write. In [arm_reads](../../tests/compiler/coda/graph/modules/arm_reads.coda) `again` has
+one read instead of two. `once` and `apart` read only once on each way, `called` and
+`behind_write` call a function that writes, and two edges lead to the arm of `two_ways`.
 
 ## A read on the entry edge
 

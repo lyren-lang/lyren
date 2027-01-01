@@ -346,7 +346,8 @@ without threads. Elsewhere a load may trap, so its function is not quiet.
 
 [steady_calls.lyr](steady_calls.lyr) moves only calls with one result, with the literals
 that they need. A call that loads only moves from a loop of at most 16 blocks. The other
-invariants of a loop still stay if it keeps any call. The modules
+invariants of a loop still stay if it keeps any call, except for
+[fixed reads](reduction.md#a-read-at-a-fixed-address). The modules
 [steady_calls.coda](../../tests/compiler/coda/graph/modules/steady_calls.coda) and
 [reading_calls.coda](../../tests/compiler/coda/graph/modules/reading_calls.coda) have
 a function for each row.

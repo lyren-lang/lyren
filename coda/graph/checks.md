@@ -104,7 +104,7 @@ call, export or missing caller keeps the full allowance. If the
 interval is empty or the unsigned difference can cross zero, keep
 the read. Test both access widths even for an exact difference.
 
-The [memory version table](memory_versions.lyr) keeps 128 recent
+The [table of depths](frame_depths.lyr) keeps 128 recent
 depths tagged with the full value number. On a miss or a failed
 level check use the ordinary affine proof. A disjointness proof only
 permits looking through a write. Every charge and the original
