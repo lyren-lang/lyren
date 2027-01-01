@@ -2,8 +2,9 @@
 
 [channels.lyr](channels.lyr) lowers the [typed channels](../elaborate/channels.md) of a
 program. Both ends are the address of one block: its state, the place of the first item,
-the capacity, the place behind the last item, and then the items in a ring. The state has
-32 for each item and these flags:
+the capacity, the place behind the last item, the live sender count, a sender
+serialization word (used when ends cross threads), and then the items in a ring. The
+state has 32 for each item and these flags:
 
 | Flag | Meaning |
 | --- | --- |
