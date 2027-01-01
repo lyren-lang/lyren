@@ -33,6 +33,17 @@ must be new. The unit, the table and the object of each program stay there.
 `theorems` run only if you
 name them, or with the word `every`, which stands for all suites.
 
+To check the space taken by child streams, run `tables` in a directory with a
+128-byte absolute path. The paths of the programs and the buffers for both
+streams must fit in the same 1 MiB arena throughout the suite.
+
+```bash
+base=$(mktemp -d /private/tmp/lyren.XXXXXXXX)
+name=$(printf '%0*d' "$((127 - ${#base}))" 0)
+mkdir "$base/$name"
+"$run/replay" "$work" "$base/$name" tables
+```
+
 | Suite | Program | What it checks |
 | --- | --- | --- |
 | `tables` | [tables.lyr](tables.lyr), [byte_calls.lyr](byte_calls.lyr) and [fuel.lyr](fuel.lyr) | The [calls of a process](#calls-of-a-process), [malformed images](#malformed-images-and-runtime-guards) and the [word reader](#word-reader-leaf) |
