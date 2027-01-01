@@ -237,9 +237,11 @@ let pair : bytes -> u32 -> u32 -> u32 :=
         | 6 -> word_ops.divide b type left right at
         | _ -> word_ops.upper_product b left right at
       | _ -> match op with
-        | 14 when is_zero b right ->
+        | 14 when short_ops.is_zero b right  ->
           push b left at |> binary.byte b (word_ops.is_zero type)
-        | _ -> match rounding b place with
+        | 2 when short_ops.tells b place     -> highest b place at
+        | 1 when short_ops.is_scaled b place -> scaled b place at
+        | _ -> match short_ops.rounding b place with
           | 0    -> shortest b place op type left at
           | mask -> (
             let whole := slots.place b left + 2 |> cells.load b;
@@ -256,41 +258,38 @@ let shortest : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> with_literal b left type literal (word_ops.short other type) at
   )
 
+// A difference with the number of the highest bit, for which a float stands in Coda. Its
+// literal comes first unless part of the word is on the stack.
+let highest : bytes -> u32 -> u32 -> u32 :=
+  | b place at -> (
+    let word  := cells.load b (place + 2) |> short_ops.told b;
+    let least := short_ops.last_literal b place - 1023;
+    match rests b word with
+      | true  -> push b word at |> binary.text b "\x67\x41\x1f\x73" |> literal b least
+        |> binary.byte b 107
+      | false -> literal b (31 - least) at |> push b word |> binary.text b "\x67\x6b"
+  )
+
+// The same difference moved to the left and behind another literal, as the place in a table.
+let scaled : bytes -> u32 -> u32 -> u32 :=
+  | b place at -> (
+    let (first, by, word) := short_ops.scaled b place;
+    match rests b word with
+      | true  -> shortest b place 1 0 (cells.load b (place + 2)) at
+      | false -> literal b first at |> push b word |> binary.text b "\x67\x41"
+        |> binary.byte b by
+        |> binary.text b "\x74\x6b"
+  )
+
+let literal : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> binary.byte b 65 at |> binary.signed b n (binary.sign n)
+
 let with_literal : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b left type literal instruction at ->
     push b left at
       |> binary.byte   b (65 + type)
       |> binary.signed b literal (binary.sign literal)
       |> binary.byte   b instruction
-
-// The mask of a product or a shift that puts zeros where a quotient or a shift just in front
-// of it has taken the bits away, or 0.
-let rounding : bytes -> u32 -> u32 :=
-  | b place -> (
-    let left := cells.load b (place + 2);
-    match slots.home b left with
-      | 1 -> (
-        let from := slots.place b left;
-        let by   := short_ops.shift b place 11 3;
-        match short_ops.shift b from 12 4 = by with
-          | false -> 0
-          | true  -> match code.type b from = code.type b place with
-            | true  -> short_ops.mask by
-            | false -> 0
-      )
-      | _ -> 0
-  )
-
-// Whether a value is the literal 0 of a word.
-let is_zero : bytes -> u32 -> bool :=
-  | b v -> match slots.home b v with
-    | 2 -> (
-      let place := slots.place b v;
-      match cells.load4 b (place + 2) with
-        | 0 when code.high b place = 0 -> code.type b place < 2
-        | _                            -> false
-    )
-    | _ -> false
 
 // Put a word on the stack that is 0 or not just as an i32 is, or just if that is not so.
 let {pub} truth : bytes -> u32 -> bool -> u32 -> u32 :=
@@ -301,7 +300,8 @@ let {pub} truth : bytes -> u32 -> bool -> u32 -> u32 :=
       match op with
         | 14 -> equality b place (opposite turned) at
         | 15 -> equality b place turned at
-        | 16 when is_zero b (cells.load b (place + 2)) -> above_zero b place turned at
+        | 16 when short_ops.is_zero b (cells.load b (place + 2)) ->
+          above_zero b place turned at
         | _ when op - 16 < 2 -> match turned with
           | true  -> not_less b place op at
           | false -> push b v at
@@ -357,7 +357,7 @@ let {pub} turns : bytes -> u32 -> bool -> bool :=
 
 let is_zero_of_word : bytes -> u32 -> u32 -> bool :=
   | b place at -> match code.type b place with
-    | 0 -> cells.load b at |> is_zero b
+    | 0 -> cells.load b at |> short_ops.is_zero b
     | _ -> false
 
 // Whether the instruction at a place compares a value with 1 that can only be that or 0.
@@ -381,7 +381,7 @@ let equality : bytes -> u32 -> bool -> u32 -> u32 :=
     let type := code.type b place;
     let left := cells.load b (place + 2);
     match cells.load b (place + 4) with
-      | _ when is_zero b (cells.load b (place + 4)) -> match type with
+      | _ when short_ops.is_zero b (cells.load b (place + 4)) -> match type with
         | 0            -> truth b left equal at
         | _ when equal -> push b left at |> binary.byte b (word_ops.is_zero type)
         | _            -> taken b place at |> binary.byte b (word_ops.unequal type)
