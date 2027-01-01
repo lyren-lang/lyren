@@ -99,7 +99,9 @@ those of the clause with its bar.
    list around it, and if there is none, the first clause lacks its bar. Such a list is an
    error and never an operator in the body.
 6. No name of a clause without a bar is that of a type that can be seen there. So
-   `let step := u32 -> u32` is an error, which shows the alias with its `: type`.
+   `let step := u32 -> u32` is an error, which shows the alias with its `: type`. The
+   rule holds for an arm of a `match` too, and for the type parameters of a function:
+   in the body of one with `{item : type}`, `item -> item` needs its bar or another name.
 
 A clause without its bar opens a [block](03-syntax.md#layout-of-sequences) as any other one.
 S0 and the explicit dependent dialect need the bar of every clause, so there
