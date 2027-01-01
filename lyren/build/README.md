@@ -106,13 +106,13 @@ bytes.
 | Limit of a target (`build`, `test`, `run`, `profile`) | Past it |
 | --- | --- |
 | `2,600,000` bytes (with comments and input records) | Locationless error, or `T1` for file suites |
-| `2,359,295` bytes of these in the joined unit, comments too | `E1` |
+| `2,883,583` bytes of these in the joined unit, comments too | `E1` |
 | `465,982` tokens | `E5` |
 | `16,384` distinct names (including locals and labels) | `E3` |
 | `555,000` instructions before unreachable-code removal | `E6` |
 | `65,536` image instructions (LLVM, Wasm, `lyr profile`) | Error showing instruction count |
 
-`lyr check` and `lyr types` read [one-file units](packages.md#one-file) up to `2,359,295`
+`lyr check` and `lyr types` read [one-file units](packages.md#one-file) up to `2,883,583`
 bytes. [Templates](templates/) and [configurations](../compiler/build/) use plain C0
 limits: `122,879` bytes, `33,097` tokens, `4,096` names, `51,136` instructions. See
 [tests/limits.lyr](tests/limits.lyr).

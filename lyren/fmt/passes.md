@@ -32,7 +32,7 @@ On Apple silicon the packaged filter took 0.095 s for
 expressions.lyr and numerals.lyr into 58,533 bytes, whose 59,726-byte layout
 formats to itself. Without the width pass these took 0.081 s and 0.20 s, and the
 layout kept 9 lines over 88 columns instead of none. Its joined unit is about
-214,000 of the 2,359,295 bytes that the [wide
+214,000 of the 2,883,583 bytes that the [wide
 compiler](../bootstrap/c0/core/README.md#units-with-more-tokens) reads. With the
 alignment pass lexer.lyr, now 24,606 bytes, takes 0.059 s of processor time
 instead of 0.040 s, and 60,005 bytes of local bindings 0.18 s instead of 0.11 s.
