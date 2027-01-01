@@ -1,0 +1,120 @@
+// A program that says which clauses ran, for lyr test --coverage. A T in front of the
+// request asks for it. It is for the suites that the direct compiler refuses, and does
+// what ../coda/covered.lyr does there: the lowering of each body of a clause begins with a
+// call of cover_body, which writes the place of the body plus one in a word to the stream
+// 99 when the program comes there for the first time.
+//
+// A bit for each place of the source lies in the last bytes of the machine, and the word
+// that goes to the stream behind them. So each worker has its own, and the driver meets
+// what two of them wrote twice.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// 1 if the program tells of its bodies. Then come the last place that it got a call for and
+// where the output ended behind that call.
+let generate_cover : u32 := generate_handoff_end + 28
+
+// A byte for each place behind the tree, in next_generate alone: 1 if a body starts there,
+// and 2 if what a group around a whole body holds does.
+let cover_places : u32 := syntax_arena_size
+
+let cover_end    : u32 := cover_places + 524288
+
+// What the machine of such a program has less.
+let cover_room := 65552
+
+let cover_begin : bytes -> bytes -> u32 :=
+  | g b -> match load_word g generate_cover with
+    | 0 -> 0
+    | _ -> cover_clauses b syntax_node_base (load_word b 20)
+
+let cover_clauses : bytes -> u32 -> u32 -> u32 :=
+  | b node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node = tree_clause with
+        | false -> 0
+        | true  -> match first_child b node with
+          | 0 -> 0
+          | _ -> match cover_from b (sibling_of b (child_of b node)) with
+            | 0    -> 0
+            | body -> (
+              let _ := cover_note b (node_start b body) 1;
+              cover_note b (node_start b (unwrapped b body)) 2
+            );
+      cover_clauses b (node + 20) last
+    )
+
+// The body behind the written result and the guard of a clause.
+let cover_from : bytes -> u32 -> u32 :=
+  | b node -> match true with
+    | _ when node = 0 -> 0
+    | _ when is_kind b node tree_result -> cover_from b (sibling_of b node)
+    | _ when is_kind b node tree_guard  -> cover_from b (sibling_of b node)
+    | _                                 -> node
+
+let cover_note : bytes -> u32 -> u32 -> u32 :=
+  | b at mark -> match true with
+    | _ when opposite (at < syntax_source_limit) -> 0
+    | _ when 0 < get (b, cover_places + at)      -> 0
+    | _                                          -> put (b, cover_places + at, mark)
+
+// next_finish reads an arena without this part.
+let cover_forget : bytes -> bytes -> u32 :=
+  | g b -> match load_word g generate_cover with
+    | 0 -> 0
+    | _ -> clear_registers b cover_places cover_end
+
+// Tell of a body that is lowered next. What stands first in it starts at the same place,
+// and a group has told of what it holds, so neither gets a call right behind that one.
+let cover_enter : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> match load_word g generate_cover with
+    | 0 -> 0
+    | _ -> (
+      let at   := node_start b node;
+      let mark := match at < syntax_source_limit with
+        | true  -> get (b, cover_places + at)
+        | false -> 0;
+      match mark with
+        | 0 -> 0
+        | _ when generation_failed g -> 0
+        | _ when generation_quiet g  -> 0
+        | _ -> match load_word g (generate_cover + 8) = load_word g 12 with
+          | false -> cover_call g at
+          | true  -> match true with
+            | _ when mark = 2 -> 0
+            | _ when load_word g (generate_cover + 4) = at -> 0
+            | _                                            -> cover_call g at
+    )
+
+let cover_call : bytes -> u32 -> u32 :=
+  | g at -> (
+    let _ := reserve_wildcard g at;
+    let _ := emit_on_line g 0 "let _ := cover_body m ";
+    let _ := emit_decimal g (at / 8);
+    let _ := emit_byte g 32;
+    let _ := emit_decimal g (cover_bit (at % 8));
+    let _ := emit_byte g 32;
+    let _ := emit_decimal g (at + 1);
+    let _ := emit_byte g 59;
+    let _ := store_word g (generate_cover + 4) at;
+    store_word g (generate_cover + 8) (load_word g 12)
+  )
+
+let cover_bit : u32 -> u32 :=
+  | n -> match n with
+    | 0 -> 1
+    | _ -> 2 * cover_bit (n - 1)
+
+let emit_cover_helper : bytes -> u32 :=
+  | g -> match load_word g generate_cover with
+    | 0 -> 0
+    | _ -> (
+      let _ := emit_text g "\nlet cover_body :=\n  | (m : bytes) (at bit place : u32)";
+      let _ := emit_text g " : u32 -> (\n   let seen := get (m, machine_cover + at);";
+      let _ := emit_text g "\n   match seen / bit % 2 with\n    | 1 -> 0\n    | _ -> (";
+      let _ := emit_text g "\n     let _ := put (m, machine_cover + at, seen + bit);";
+      let _ := emit_text g "\n     let _ := set_word m (machine_cover + 65536) place;";
+      emit_text g "\n     host_write (99, machine_cover + 65536, 4, m)\n    )\n  )\n"
+    )

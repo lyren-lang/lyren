@@ -46,7 +46,9 @@ left operand, and division does not wrap.
 An optional `M` before the request letter selects the Apple silicon profile.
 The CLI sends `MP` for a generated Mac program. Tests can use `MV` and `Mv` to
 exercise the guaranteed SHA-256 feature, and `V` and `v` for the portable path.
-See [processor evidence](../elaborate/features.md).
+See [processor evidence](../elaborate/features.md). A `T` in front of both, as in `TMP`,
+makes a program that [tells which clauses ran](covered.lyr), for
+[branch coverage](../test/coverage.md#how-it-works) of a suite that Coda refuses.
 
 [Shift scales and low masks](scalars/masks.lyr) enter through [parts.files](parts.files).
 A word has only low bits set exactly when it shares no bits with its wrapping
