@@ -283,17 +283,41 @@ let refers_to_name : bytes -> u32 -> u32 -> bool :=
     | _ when is_kind b target tree_name -> same_spelling b target name
     | _                                 -> false
 
-// Whether `node` names a concrete prelude scalar type (never `ref`, `mut`,
-// a type parameter, or a type alias).
-let is_owned_scalar_type : bytes -> bytes -> u32 -> bool :=
+// Whether `node` names a concrete prelude scalar type, or a record or a tuple of such
+// types (never `ref`, `mut`, a type parameter, or a type alias). A part that holds a
+// loan names the place of another value, so its record is no fresh storage.
+let is_owned_type : bytes -> bytes -> u32 -> bool :=
   | g b node -> match node with
     | 0 -> false
     | _ -> (
       let inner := unwrapped b node;
+      let index := find_declared g b inner;
+      let first := match index with
+        | 0 -> first_part b inner
+        | _ when declared_kind g (index - 1) = kind_record ->
+          first_part b (fields_written b (declared_value g (index - 1)))
+        | _                                                -> 0;
       match true with
-        | _ when 0 < find_declared g b inner -> false
-        | _ when bool_word b inner           -> true
-        | _                                  -> 0 < number_word b inner
+        | _ when 0 < first         -> owned_parts g b first true
+        | _ when 0 < index         -> false
+        | _ when bool_word b inner -> true
+        | _                        -> 0 < number_word b inner
+    )
+
+// The same for each part of a written product, or with `types = false` for each part of
+// a tuple that an expression makes.
+let owned_parts : bytes -> bytes -> u32 -> bool -> bool :=
+  | g b part types -> match part with
+    | 0 -> true
+    | _ -> (
+      let owned := match types with
+        | true  -> is_owned_type g b (part_written b part)
+        | false -> match is_kind b part tree_assignment with
+          | true  -> is_owned_expr g b (next_sibling b (first_child b part))
+          | false -> is_owned_expr g b part;
+      match owned with
+        | true  -> owned_parts g b (next_sibling b part) types
+        | false -> false
     )
 
 // Whether `name` is bound directly by a top-level parameter whose written type
@@ -303,20 +327,20 @@ let is_owned_input : bytes -> bytes -> u32 -> u32 -> bool :=
     | 0 -> false
     | _ -> match refers_to_name b name (input_bound b pattern) with
       | false -> is_owned_input g b (next_sibling b pattern) name
-      | true  -> is_owned_scalar_type g b (input_written b pattern)
+      | true  -> is_owned_type g b (input_written b pattern)
 
-// Mark locals proven to hold a fresh owned scalar (never a `ref` loan), so
-// `may_write` fails closed and never promotes a loan into a dead local cell.
-let owned_scalar_mark : bytes -> bytes -> u32 -> u32 -> u32 :=
+// Mark locals proven to hold a fresh owned scalar or product of scalars (never a `ref`
+// loan), so `may_write` fails closed and never promotes a loan into a dead local cell.
+let owned_mark : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b signature value -> match 0 < signature with
-    | true  -> match is_owned_scalar_type g b signature with
+    | true  -> match is_owned_type g b signature with
       | true  -> local_owned
       | false -> 0
-    | false -> match is_owned_scalar_expr g b value with
+    | false -> match is_owned_expr g b value with
       | true  -> local_owned
       | false -> 0
 
-let is_owned_scalar_expr : bytes -> bytes -> u32 -> bool :=
+let is_owned_expr : bytes -> bytes -> u32 -> bool :=
   | g b node -> (
     let inner := match node with
       | 0 -> 0
@@ -343,7 +367,7 @@ let is_owned_scalar_expr : bytes -> bytes -> u32 -> bool :=
           | _ -> first_child b head;
         match true with
           | _ when 0 < find_local g b head    -> false
-          | _ when 0 < find_declared g b head -> false
+          | _ when 0 < find_declared g b head -> is_owned_type g b head
           | _ when 0 < number_word b head     -> true
           | _ when sel = 0 -> false
           | _ -> match pointer_call_of b sel with
@@ -352,6 +376,7 @@ let is_owned_scalar_expr : bytes -> bytes -> u32 -> bool :=
             | tells_address   -> true
             | _               -> false
       )
+      | 9  -> owned_parts g b (first_child b inner) false
       | 27 -> true
       | 37 -> true
       | _  -> false

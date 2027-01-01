@@ -225,8 +225,12 @@ other status is success.
   preserves IDs via `passes_loan` in [conversions.lyr](conversions.lyr); `ptr.from_mut
   xs[i]` uses [element](lent_elements.lyr)/[small](small_places.lyr) places). Without
   address observation, `ptr.from_ref` keeps the read scalar; with address observation,
-  declarations deriving/forwarding pointers from concrete scalar `ref t` pass place
-  records ([sharers.lyr](sharers.lyr)). `ptr t`/`ptr_mut t` carry place records + byte
+  declarations deriving/forwarding pointers from a concrete `ref t` of a scalar or a
+  plain product pass place records ([sharers.lyr](sharers.lyr)), so each loan of a live
+  field names one record. Only a local that holds no loan gets records for this. A copy
+  in their place may not leave a pure callee, or else the program is unsupported
+  ([MEM.ADDR.172, 175–180](../.x/tests/ownership/pointers/reads.lyr)).
+  `ptr t`/`ptr_mut t` carry place records + byte
   offset ([pointer_addresses.lyr](pointer_addresses.lyr));
   `ptr.address`/`offset`/`with_address`/`map_address`/`as_const` check `[0, stride]`
   (`fail bounds`). Invalid accesses ([evaluator](../interpret/pointers.md)) are

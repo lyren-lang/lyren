@@ -51,18 +51,91 @@ let refers_input : bytes -> bytes -> u32 -> bool :=
       is_sharer g (row_of_declaration g b (nodes_at b at))
     )
 
+// Whether a loan of such a value can name the place of its caller. Each word of a plain
+// product has a record there, so a loan of a field names the record of that field.
+let has_shared_place : bytes -> u32 -> bool :=
+  | g ty -> match true with
+    | _ when pointed ty               -> true
+    | _ when opposite (is_product ty) -> false
+    | _ when holds_owner ty           -> false
+    | _ when words_of ty = 0          -> false
+    | _                               -> has_records g ty
+
 let shared_place : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | g b lent ty at -> match pointed ty with
+  | g b lent ty at -> match has_shared_place g ty with
     | false -> false
     | true  -> match lent with
       | 0 -> refers_input g b at
       | _ -> (
         let inner := unwrapped b lent;
         match true with
-          | _ when generic_part g b inner = 0       -> refers_input g b at
+          | _ when generic_part g b inner = 0       -> shares_written g b ty at
           | _ when opposite (free_letter g b inner) -> false
           | _ -> shared_letter g b (environment g) inner 0
       )
+
+let shares_written : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b ty at -> match true with
+    | _ when opposite (refers_input g b at) -> false
+    | _ when pointed ty -> true
+    | _ -> input_leads g b (row_of_declaration g b (nodes_at b at)) 0 at 32
+
+// Whether declaration `row` may point to what it is lent as the input `index`, counted
+// from 1, or with `index = 0` as the one whose type is written at `at`. Each scalar
+// `ref` input of a sharer does. A record input has to lend itself or a field on, since
+// a place for one that is only read would refuse each argument that has none. What is
+// no input is the result, which gives the place.
+let input_leads : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | g b row index at depth -> (
+    let value  := declared_value g (row - 1);
+    let clause := match is_kind b value tree_clauses with
+      | true  -> first_child b value
+      | false -> 0;
+    let pattern := match clause with
+      | 0 -> 0
+      | _ -> written_input_at b (first_child b (first_child b clause)) index at 1;
+    let written := match pattern with
+      | 0 -> 0
+      | _ -> input_written b pattern;
+    let lent := match written_ref b written with
+      | true  -> unwrapped b (without_loan g b written)
+      | false -> 0;
+    let name := match pattern with
+      | 0 -> 0
+      | _ -> input_bound b pattern;
+    match true with
+      | _ when pattern = 0            -> true
+      // The type of a function input can have such a loan inside.
+      | _ when lent = 0               -> decl_gives_ref g b 0 written
+      | _ when 0 < number_word b lent -> true
+      | _ when bool_word b lent       -> true
+      | _ when 0 < next_sibling b clause -> true
+      | _ when name = 0 -> false
+      | _ when not_kind b name tree_name -> false
+      | _ when wildcard_name b name      -> false
+      | _ when opposite (4 < depth)      -> false
+      | _ -> opposite (uses_stay_local g b name row (arm_body b clause) 0 0 (depth - 2))
+  )
+
+let written_input_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b pattern index at i -> match true with
+    | _ when pattern = 0 -> 0
+    | _ when node_with b pattern tree_group 123 ->
+      written_input_at b (next_sibling b pattern) index at i
+    | _ when 0 < index -> match i = index with
+      | true  -> pattern
+      | false -> written_input_at b (next_sibling b pattern) index at (i + 1)
+    | _ -> (
+      let written := input_written b pattern;
+      let inside  := match written with
+        | 0 -> false
+        | _ -> match at < node_start b written with
+          | true  -> false
+          | false -> at < node_end b written;
+      match inside with
+        | true  -> pattern
+        | false -> written_input_at b (next_sibling b pattern) index at (i + 1)
+    )
 
 // Whether a type parameter `name` is marked as carrying a shared scalar place
 // in `row` (stored under key `node + 3` so `% 4 = 3`, disjoint from normal keys).
@@ -268,8 +341,16 @@ let ref_reaches_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
             | _             -> false;
         let takes := match is_sharer g taker with
           | false -> false
-          | true  ->
-            decl_takes_ref g b taker 0 (call_arg b (next_sibling b head) child 0);
+          | true  -> (
+            let index := call_arg b (next_sibling b head) child 0;
+            // A call of the function itself leads on only if another use does.
+            let left := match taker = owner with
+              | true  -> depth / 2
+              | false -> depth;
+            match decl_takes_ref g b taker 0 index with
+              | false -> false
+              | true  -> input_leads g b taker index 0 left
+          );
         match true with
           | _ when from_clauses -> 0
           | _ when from_ref     -> 1
@@ -293,7 +374,7 @@ let ref_reaches_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | 12 -> parent
       | 13 when last_sibling b (first_child b parent) = child -> parent
       | 17 when opposite (first_child b parent = child)       -> parent
-      | 22 when node_detail b parent = 0 -> (
+      | 22 when node_detail b parent = 0     -> (
         let pats := first_child b parent;
         let pat  := first_child b pats;
         let rest := next_sibling b parent;
@@ -310,6 +391,7 @@ let ref_reaches_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
           ) -> 1
           | _ -> 0
       )
+      | 26 when first_child b parent = child -> parent
       | 28 when opposite (first_child b parent = child) -> parent
       | _                                               -> 0;
     match next with
