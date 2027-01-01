@@ -1,0 +1,130 @@
+// The derivatives of coda/grad against answers worked out on paper.
+//
+//   values.txt    `NAME | MODULE | REQUEST | ANSWER`. The module in modules/ goes
+//                 through all stages, the verifier takes the result, and the evaluator
+//                 gives the answer.
+//   refused.txt   `MODULE | REASON`. A stage refuses the module in refused/ with the
+//                 reason.
+//
+// Arguments: the directory with the three programs of coda/grad, the one with coda_asm,
+// coda_dis, verify and evaluate, the one with the tables and one for what this writes.
+let env.core.bool.(false, true)
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.num.(u32)
+let env.core.option.(none, some)
+let env.core.result.(err, ok)
+let env.core.task.(async)
+let env.core.text.(str, string)
+let env.std.(
+  fs,
+  host.(
+    argument, command, exit, failure, print, program, reason, success, with_argument
+  ),
+  process, text,
+)
+
+let places := (
+  grad    : string,
+  coda    : string,
+  tables  : string,
+  scratch : string,
+)
+
+let main :
+  () -> exit / async, process, fs.read, io, alloc, fail oom, diverge, state :=
+  | () -> match (argument 0, argument 1, argument 2, argument 3) with
+    | (some grad, some coda, some tables, some scratch) -> (
+      let at := places (
+        grad    := grad,
+        coda    := coda,
+        tables  := tables,
+        scratch := scratch,
+      );
+      let values  := rows_of "values"  at;
+      let refused := rows_of "refused" at;
+      match values + refused with
+        | 0 -> success
+        | n -> (
+          let _ := print "failed: ${n}\n";
+          failure 1
+        )
+    )
+    | _                                                 -> failure 2
+
+// How many cases of a table failed. A table that is missing or empty is a failure too.
+let rows_of :
+  str -> ref places ->
+    u32 / async, process, fs.read, io, alloc, fail oom, diverge, state :=
+  | table at -> match fs.read_to_string "${at.tables}/${table}.txt" with
+    | err cause -> missed table (reason cause) "a table"
+    | ok rows   -> match string.view rows with
+      | ""   -> missed table "no case" "a table"
+      | rows -> rows_from table rows 0 0 at
+
+let rows_from :
+  str -> str -> u32 -> u32 -> ref places ->
+    u32 / async, process, io, alloc, fail oom, diverge, state :=
+  | table rows passed failed at -> match text.cut "\n" rows with
+    | none -> (
+      let _ := print "${table}: ${passed} passed\n";
+      failed
+    )
+    | some (row, later) -> match row_of table row at with
+      | 0 -> rows_from table later (passed + 1) failed at
+      | n -> rows_from table later passed (failed + n) at
+
+let row_of :
+  str -> str -> ref places ->
+    u32 / async, process, io, alloc, fail oom :=
+  | table row at -> match table with
+    | "values" -> (
+      let (name, rest)    := field row;
+      let (module, rest)  := field rest;
+      let (asked, answer) := field rest;
+      let found := said "${at.tables}/modules/${module}.coda" asked at;
+      compared name found "${answer}"
+    )
+    | _ -> (
+      let (module, answer) := field row;
+      let found := said "${at.tables}/refused/${module}.coda" "-" at;
+      compared module found "grad: unsupported ${answer}"
+    )
+
+let compared : str -> string -> string -> u32 / io, alloc, fail oom :=
+  | name found wanted -> match text.equal (string.view found) (string.view wanted) with
+    | true  -> 0
+    | false -> missed name found (string.view wanted)
+
+let missed : str -> string -> str -> u32 / io, alloc, fail oom :=
+  | name found wanted -> (
+    let _ := print "FAIL ${name}\n  expected ${wanted}\n  found    ${found}\n";
+    1
+  )
+
+// The text in front of the next bar, and the rest of the row.
+let field : str -> (str, str) :=
+  | row -> match text.cut "|" row with
+    | none             -> (text.trim row, "")
+    | some (one, rest) -> (text.trim one, text.trim rest)
+
+// What stages.sh prints about a module.
+let said :
+  string -> str -> ref places -> string / async, process, alloc, fail oom :=
+  | file asked at -> (
+    let shell := program "/bin/sh"
+      |> with_argument "${at.tables}/stages.sh"
+      |> with_places file at
+      |> with_argument "${asked}";
+    match process.output shell with
+      | err cause -> reason cause
+      | ok ended  -> "${text.trim (string.view ended.text)}"
+  )
+
+let with_places : string -> ref places -> command -> command / alloc, fail oom :=
+  | file at start -> start
+    |> with_argument at.grad
+    |> with_argument at.coda
+    |> with_argument file
+    |> with_argument at.scratch
