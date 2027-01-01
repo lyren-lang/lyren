@@ -26,7 +26,7 @@ of `coda/graph` and its programs.
 | [signatures.lyr](signatures.lyr) | The number of each signature of a [reference](references.md) |
 | [code.lyr](code.lyr) | Steps through the cells and [operand ranges](../../tests/compiler/coda/graph/README.md#operand-places) from the tables of measures.lyr |
 | [dominators.lyr](dominators.lyr) | The block above each one, found in nearly linear time |
-| [flow.lyr](flow.lyr) | Blocks, their order and which ones dominate others. Below 64 blocks the walk records extra predecessors and back edges for each block. The general search uses the depth-first tree itself when every reachable edge starts in the subtree of its target's parent |
+| [flow.lyr](flow.lyr) | Blocks, their order and which ones dominate others. Below 64 blocks the walk records extra predecessors and back edges for each block. The general search uses the depth-first tree itself when every reachable edge starts in the subtree of its target's parent. If a pass leaves all targets as they were, the verifier keeps what was found for the old code |
 | [homes.lyr](homes.lyr) | The block and the type of each value |
 | [work.lyr](work.lyr), [starts.lyr](starts.lyr) | The place and work of each function. Before verification, multiply the reader's count of calls to each callee by its result count. Scan the code for [functions without records](../../tests/compiler/coda/graph/README.md#passes) and after rewrites |
 | [segments.lyr](segments.lyr), [filled.lyr](filled.lyr) | [Start data](data.md) in a tool, and as a part of a WebAssembly module |

@@ -394,3 +394,37 @@ With the lists it would save 0.7 percent more.
 
 `lift` takes at most 4,080 functions of a program, and `optimize` has about 4,070. Whoever adds some
 should first look for helpers that already exist elsewhere.
+
+## The same edges as before · 2027-01-01
+
+The verifier looks at a function again after each pass that changed it, and looked for its
+blocks' dominators each time. For the map of the tests, `thorough` in
+[flow.lyr](../../coda/graph/flow.lyr) alone took 9.0 percent of the instructions of `optimize`
+with its calls. But 136 of the 303 rewrites there left every edge with the target it had, as a
+pass on loads or on shared values does. Now `survey_again` compares the targets of the new code
+with those of the old code, which is still there. If all are equal, the numbers and dominators
+in the tables stay. If not, the search runs as before.
+
+`clear` in [cells.lyr](../../coda/graph/cells.lyr) writes 64 bytes in one step in place of 16.
+It took 4.2 percent for a small program, mostly for tables of a kilobyte or more.
+
+Instructions of `optimize` as code for x86-64 Linux, in millions. Before is `69806f3a`. The
+programs are requests of `lyr build` with a log, and the tools ask for `wide all lanes x64`:
+
+| Module | Before | After | |
+| --- | ---: | ---: | ---: |
+| `tests/next/hello.lyr` | 52.4 | 51.4 | -1.9 % |
+| `tests/next/map/few.lyr` | 388.8 | 376.8 | -3.1 % |
+| `tests/next/channel/owner.lyr` | 597.6 | 587.8 | -1.6 % |
+| `tests/next/encoding/json/numbers.lyr` | 949.6 | 931.0 | -2.0 % |
+| `json_rows` | 243.0 | 237.2 | -2.4 % |
+| `next_coda` | 5,454.9 | 5,366.4 | -1.6 % |
+| `next_run` | 8,041.2 | 7,907.3 | -1.7 % |
+
+The median of 301 runs went from 37.7 to 36.9 ms for the map and from 70.0 to 69.7 ms for
+the channel. That is too little to show in the time of a whole `lyr build`.
+
+How this was checked: 10,755 sources gave the same programs, messages and status as before,
+and 78 modules of the boot the same bytes, with and without `core`. The tool for the sources
+also ran the search when the targets were equal, and would have stopped if one number had been
+another. When `has_targets` says yes to other targets, suite 52 fails.
