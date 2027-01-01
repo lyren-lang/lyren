@@ -216,7 +216,7 @@ Standard local sequence (after `inline inline loop uncalled`):
 line inputs fold share ranges line inputs fold share ranges dead line
 ```
 
-Default `all` sequence (used by `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build); `small` targets [size](webassembly.md#a-program-that-stays-short), `growing` [imported memory](webassembly.md#imported-memory), `core` [core libraries](webassembly.md#core-libraries)):
+Default `all` sequence (used by `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build); `small` targets [size](webassembly.md#a-program-that-stays-short), `growing` [imported memory](webassembly.md#imported-memory), `core` [`next_coda` programs and core libraries](webassembly.md#core-libraries)):
 ```text
 ranges halt answers unread inputs inline share thread line absorb uncalled fold share thread line embed inline
 uncalled loads given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead
@@ -226,7 +226,7 @@ checks gather checks dead unroll inputs fold dead nest retest nest hoist ahead s
 merge uncalled
 ```
 
-Exit `1` errors: `D...`/`P...`/`G...`, `malformed request` (bad mode/prefix, `write`/`report` after [`memo`](memo.md), `core` with `memo`/`crew`; [`wide`](groups.md#a-wide-request) may precede any mode), `unknown pass`, `unsupported size`. `optimize` requests 15 MiB (more via `wide`), supports incremental [memo logs](memo.md) and parallel [crew](crew.md). Another build of it lists [where instructions come from](origins.md).
+Exit `1` errors: `D...`/`P...`/`G...`, `malformed request` (bad mode/prefix, `write`/`report` after [`memo`](memo.md); [`wide`](groups.md#a-wide-request) and `core` may precede any mode), `unknown pass`, `unsupported size`. `optimize` requests 15 MiB (more via `wide`), supports incremental [memo logs](memo.md) and parallel [crew](crew.md). Another build of it lists [where instructions come from](origins.md).
 
 ### Size of a request
 

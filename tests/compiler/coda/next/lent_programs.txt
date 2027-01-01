@@ -962,3 +962,86 @@ let {pub} main : () -> (u32, u32, u32, u32) :=
     let r := mut (make 3);
     (guarded_mut (mut r) 500, wild_mut (mut r) 7, local_multi 4, tuple_multi (ref r, 5))
   )
+=== lent_quiet_loads
+// Multi-block read-only helper behind `ref` in Program mode: exercise dead,
+// CSE and loop-invariant hoisting under `core`, plus mutation barriers so
+// writes between calls or inside loops are never overlooked.
+let env.core.(
+  effect.(diverge, state),
+  mem.(mut, ref),
+  num.(u32, u64),
+)
+
+let cfg := (
+  a0 : u64, a1 : u64, a2 : u64, a3 : u64,
+  a4 : u64, a5 : u64, a6 : u64, a7 : u64,
+  b0 : u64, b1 : u64, b2 : u64, b3 : u64,
+  b4 : u64, b5 : u64, b6 : u64, b7 : u64,
+)
+
+let score_cfg : ref cfg -> u64 -> u64 :=
+  | c k -> (
+    let s0 := c.a0 + c.a1 + c.a2 + c.a3;
+    let s1 := c.a4 + c.a5 + c.a6 + c.a7;
+    let s2 := c.b0 + c.b1 + c.b2 + c.b3;
+    let s3 := c.b4 + c.b5 + c.b6 + c.b7;
+    let m0 := match k & 3 with
+      | 0 -> (s0 ^ s1) + (s2 * 3) + s3
+      | 1 -> (s1 ^ s2) + (s3 * 5) + s0
+      | 2 -> (s2 ^ s3) + (s0 * 7) + s1
+      | _ -> (s3 ^ s0) + (s1 * 11) + s2;
+    let m1 := match m0 & 3 with
+      | 0 -> m0 * 13 + s0 + s2
+      | 1 -> m0 * 17 + s1 + s3
+      | 2 -> m0 * 19 + s0 + s3
+      | _ -> m0 * 23 + s1 + s2;
+    let m2 := match (m1 >> 2) & 3 with
+      | 0 -> m1 * 29 + s0
+      | 1 -> m1 * 31 + s1
+      | 2 -> m1 * 37 + s2
+      | _ -> m1 * 41 + s3;
+    m2 ^ (s0 + s1 + s2 + s3)
+  )
+
+let loop_hoist : u32 -> u64 -> ref cfg -> u64 -> u64 / diverge :=
+  | n acc c k -> (
+    let w := score_cfg c k;
+    match n with
+      | 0 -> acc + w
+      | _ -> loop_hoist (n - 1) (acc + w) c k
+  )
+
+let loop_mutated : u32 -> u64 -> mut cfg -> u64 -> u64 / state, diverge :=
+  | n acc c k -> (
+    let w := score_cfg (ref c) k;
+    match n with
+      | 0 -> acc + w
+      | _ -> (
+        c.a0 := c.a0 + 1;
+        loop_mutated (n - 1) (acc + w) (mut c) k
+      )
+  )
+
+let cse_and_dead : ref cfg -> u64 -> u64 :=
+  | c k -> (
+    let _ := score_cfg c (k + 1);
+    let x := score_cfg c k;
+    let y := score_cfg c k;
+    x + y
+  )
+
+let main : () -> (u64, u64, u64, u64) / state, diverge :=
+  | () -> (
+    let c := mut (cfg (
+      a0 := 1,  a1 := 2,  a2 := 3,  a3 := 4,
+      a4 := 5,  a5 := 6,  a6 := 7,  a7 := 8,
+      b0 := 9,  b1 := 10, b2 := 11, b3 := 12,
+      b4 := 13, b5 := 14, b6 := 15, b7 := 16,
+    ));
+    let r1 := cse_and_dead (ref c) 1;
+    let r2 := loop_hoist 5 0 (ref c) 2;
+    c.a0 := 100;
+    let r3 := cse_and_dead (ref c) 1;
+    let r4 := loop_mutated 4 0 (mut c) 2;
+    (r1, r2, r3, r4)
+  )

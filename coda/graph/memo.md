@@ -12,7 +12,7 @@ MODULE LOG
 ```
 
 The word `memo` goes with `all`, `small`, `bare` and `some`, on either side of
-[`wide`](groups.md#a-wide-request). The log stands behind the module, and may be empty. The
+[`wide`](groups.md#a-wide-request) and `core`. The log stands behind the module, and may be empty. The
 answer begins with what becomes of it:
 
 | Line | The bytes behind it |
@@ -40,6 +40,7 @@ The key has three parts:
 | | The most [threads](threads.md) and the pages of the memory | `loads`, `retest`, `checks`, `gather`, `seek`, `abreast`, `across` |
 | | Whether vectors halve the [room for values](tails.md#values-kept-by-sharing) | `share`, `retest` |
 | | Whether every function leaves as much [room](level.lyr) as it found | `frames`, `once` |
+| | Whether non-atomic loads are guaranteed in bounds (`core`) | `dead`, `hoist` |
 | Form | The code, in which the function has the name 0 and each callee the number of its first call | All |
 | Context | The [room that is left](depth.lyr) when the function starts | `frames` |
 | | One above the [upper bound on room](checks.md#addresses-relative-to-room) at entry, or zero if unavailable | `loads`, `retest` |

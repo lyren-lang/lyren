@@ -84,7 +84,7 @@ Prefixing `compile` input with `N` (78, before optional `M`) appends a `name` cu
 
 ## Core libraries
 
-The internal `core` prefix ([Lyren core library builder](../../lyren/build/web/core.md)) promises every non-atomic load is in bounds (single-threaded modules only), letting `dead` remove unread loads and addresses after inlining (live loads, checks, stores, atomics stay). Must persist across chunked requests; incompatible with `memo` and `crew`.
+The internal `core` prefix ([Lyren core library builder](../../lyren/build/web/core.md) and `next_coda` native programs) promises every non-atomic load is in bounds (single-threaded modules only), letting `summary`, `dead`, `pure`, and `hoist` treat plain loads and load-only callees as non-trapping (live loads, checks, stores, atomics stay). Persists across chunked requests and works with `memo` (keyed in the setting) and `crew`.
 
 ## Imported memory
 
