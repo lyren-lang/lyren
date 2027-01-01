@@ -94,17 +94,19 @@ as `mut u32` would ([place_inputs.lyr](place_inputs.lyr)). A local that a call l
 there lies in the frame, and so does a record of scalars with such a part. A new value
 goes into the frame of the caller, where it lasts as long as the body around the call
 ([Chapter 26](../.x/spec/26-destruction.md)). So a partial application keeps a pointer to
-either, and a call that takes one is no tail call (`place_makes_one`).
+either, and a call that takes one is no tail call (`place_makes_one`). A field of what a
+call, a block or a `match` gives by value is such a new value, and one of what it lends
+is not.
 
 A pointer can also start at a loan with another name: that of a `let` or an arm, a part of
-a tuple, or what a call, a block or a `match` gives ([place_loans.lyr](place_loans.lyr)).
-Each step from there back to the place has to give the address, or none may, since a
-number that is read as an address is a wrong result. So
+a tuple or of `some`, or what a call, a block or a `match` gives
+([place_loans.lyr](place_loans.lyr)). Each step from there back to the place has to give
+the address, or none may, since a number that is read as an address is a wrong result. So
 [place_sources.lyr](place_sources.lyr) walks all steps before one of them changes. A
-tuple takes the place of a part where a pattern opens it at once and each call writes the
-tuple itself. An input that is a function gives a place if each call hands over the same
-function ([place_callees.lyr](place_callees.lyr)). Elsewhere the loan keeps its number, and
-the pointer is refused.
+tuple or an option takes the place of a part where a pattern opens it and each call writes
+it itself, or where its name has no other use. An input that is a function gives a place
+if each call hands over the same function ([place_callees.lyr](place_callees.lyr)).
+Elsewhere the loan keeps its number, and the pointer is refused.
 
 ### A handler that a match chooses
 

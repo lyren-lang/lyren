@@ -2,8 +2,9 @@
 // to give the address, or none may: a number that is read as an address is a wrong
 // result. So this walk comes before the change, and writes down what the change takes.
 //
-// A step can be in a tuple. Its path is 0 for the value itself, and otherwise the number
-// of the part, from 1 on, and 16 times the path in that part.
+// A step can be in a tuple or in an option. Its path is 0 for the value itself, and
+// otherwise the number of the part, from 1 on, and 16 times the path in that part. What
+// some holds has the number 15, so a tuple has 14 such parts at most.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -15,6 +16,13 @@ let place_rows  := 8
 let place_most  := 1024
 
 let place_table := place_rows + place_most * 16
+
+let place_held  := 15
+
+// The constructors of an option among the words of the prelude, see word_code.
+let place_some := 1
+
+let place_none := 2
 
 // The kinds of steps.
 let place_is_node  := 1
@@ -34,7 +42,11 @@ let place_leads : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
       | _ when place_lent e (marked_type b e given) -> false
       | _ -> opposite (place_lent e (marked_type b e node));
     match node_kind b node with
-      | 26 when place_whole b e node path -> place_leads b e s first 0
+      | 26 when place_whole b e node path -> match place_leads b e s first 0 with
+        | false -> false
+        | true  -> match place_lent e (marked_type b e node) with
+          | true  -> place_note_both s given node 0
+          | false -> true
       | _ when plain    -> true
       | 9 when 0 < path -> match place_leads_part b e s first path with
         | true  -> place_note_both s given node path
@@ -43,6 +55,13 @@ let place_leads : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
         | true  -> place_note_both s given node path
         | false -> false
       | 17 -> match place_leads_arms b e s (first_arm b node) path with
+        | true  -> place_note_both s given node path
+        | false -> false
+      | 7 when place_holds b node path ->
+        match place_leads_part b e s (second_child b node) (path - place_held + 1) with
+        | true  -> place_note_both s given node path
+        | false -> false
+      | 1 when 0 < path -> match place_leads_row b e s node path with
         | true  -> place_note_both s given node path
         | false -> false
       | _ when 0 < path -> false
@@ -166,38 +185,88 @@ let place_leads_name : bytes -> bytes -> bytes -> u32 -> bool :=
       | _ when opposite (place_lent e (marked_type b e binder)) -> true
       | _ when place_noted s place_is_node binder 0 0 0         -> true
       | _ when opposite (place_note s place_is_node binder 0 0) -> false
-      | _ -> place_leads_binder b e s binder syntax_node_base
+      | _ -> place_leads_binder b e s binder 0 syntax_node_base
     | means_declared _   -> false
     | means_prelude -> false
     | means_nothing -> false
 
-// Find the pattern that has the name.
-let place_leads_binder : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e s binder node -> match node < load_word b 20 with
-    | false -> place_leads_input b e s binder 0
-    | true  -> match true with
-      | _ when node_with b node tree_binding 0 -> place_leads_let   b e s binder node
-      | _ when node_kind b node = tree_match   -> place_leads_match b e s binder node
-      | _ -> place_leads_binder b e s binder (node + 20)
+// A name can stand for the whole tuple or option with the step. Its words change with the
+// type, so this has to be its only use. No option holds its place as none.
+let place_leads_row : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s name path -> match marked_meaning e name with
+    | means_local binder -> match true with
+      | _ when place_noted s place_is_node binder path 0 0         -> true
+      | _ when 1 < place_use_count b e binder syntax_node_base 0   -> false
+      | _ when opposite (place_note s place_is_node binder path 0) -> false
+      | _ -> place_leads_binder b e s binder path syntax_node_base
+    | means_declared _   -> false
+    | means_prelude -> word_code b name = place_none
+    | means_nothing -> word_code b name = place_none
 
-let place_leads_let : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e s binder node -> (
+// Whether a node or a pattern is some e, and the path goes on in e.
+let place_holds : bytes -> u32 -> u32 -> bool :=
+  | b node path -> match path % 16 = place_held with
+    | false -> false
+    | true  -> word_code b (first_child b node) = place_some
+
+let place_use_count : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e binder node count -> match node < load_word b 20 with
+    | false -> count
+    | true  -> match place_uses b e binder node with
+      | true  -> place_use_count b e binder (node + 20) (count + 1)
+      | false -> place_use_count b e binder (node + 20) count
+
+// The path in a part that itself has the path outer, or 0 and false if it is too long.
+let place_within : u32 -> u32 -> (u32, bool) :=
+  | outer inner -> match outer with
+    | 0 -> (inner, true)
+    | _ -> (
+      let (rest, fits) := place_within (outer / 16) inner;
+      match true with
+        | _ when opposite fits -> (0, false)
+        | _ when rest < 65536  -> (outer % 16 + 16 * rest, true)
+        | _                    -> (0, false)
+    )
+
+// Find the pattern that has the name. The step is at the path inner in what it names.
+let place_leads_binder : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e s binder inner node -> match node < load_word b 20 with
+    | false -> place_leads_input b e s binder inner 0
+    | true  -> match true with
+      | _ when node_with b node tree_binding 0 ->
+        place_leads_let b e s binder inner node
+      | _ when node_kind b node = tree_match   ->
+        place_leads_match b e s binder inner node
+      | _ -> place_leads_binder b e s binder inner (node + 20)
+
+// The value stands behind the type that a let can write.
+let place_leads_let : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e s binder inner node -> (
     let given := first_child b node;
-    let value := next_sibling b given;
+    let value := last_sibling b given;
     match place_path b e given binder with
-      | 0                -> place_leads_binder b e s binder (node + 20)
-      | _ when value = 0 -> false
-      | n                -> place_leads b e s value (n - 1)
+      | 0 -> place_leads_binder b e s binder inner (node + 20)
+      | _ when value = given -> false
+      | n -> (
+        let (path, fits) := place_within (n - 1) inner;
+        match fits with
+          | true  -> place_leads b e s value path
+          | false -> false
+      )
   )
 
-let place_leads_match : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e s binder node -> (
+let place_leads_match : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e s binder inner node -> (
     let arms := first_arm b node;
     match place_arm_path b e arms binder with
-      | 0 -> place_leads_binder b e s binder (node + 20)
-      | n -> match place_leads b e s (first_child b node) (n - 1) with
-        | true  -> place_arms_take b e s arms (n - 1)
-        | false -> false
+      | 0 -> place_leads_binder b e s binder inner (node + 20)
+      | n -> (
+        let (path, fits) := place_within (n - 1) inner;
+        match true with
+          | _ when opposite fits -> false
+          | _ when opposite (place_leads b e s (first_child b node) path) -> false
+          | _ -> place_arms_take b e s arms path
+      )
   )
 
 // The path of a name in a pattern and 1, or zero if it is not there.
@@ -206,7 +275,12 @@ let place_path : bytes -> bytes -> u32 -> u32 -> u32 :=
     let (head, held) := pattern_parts b pat;
     match true with
       | _ when coda_param_binder b e pat = binder -> 1
-      | _ when 0 < held -> 0
+      | _ when 0 < held -> match word_code b head = place_some with
+        | false -> 0
+        | true  -> match place_path b e held binder with
+          | 0                -> 0
+          | m when m < 65536 -> 1 + place_held + 16 * (m - 1)
+          | _                -> 0
       | _ when node_kind b head = tree_tuple ->
         place_path_in b e (first_child b head) binder 1
       | _                                    -> 0
@@ -214,8 +288,8 @@ let place_path : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 let place_path_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e part binder n -> match true with
-    | _ when part = 0 -> 0
-    | _ when n = 16   -> 0
+    | _ when part = 0       -> 0
+    | _ when n = place_held -> 0
     | _ -> match place_path b e part binder with
       | 0                -> place_path_in b e (next_sibling b part) binder (n + 1)
       | m when m < 65536 -> 1 + n + 16 * (m - 1)
@@ -246,7 +320,13 @@ let place_arm_takes : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
       | _ when path = 0 -> match name with
         | 0 -> true
         | _ -> place_note s place_is_node name 0 0
-      | _ when 0 < held -> false
+      | _ when 0 < name -> place_noted s place_is_node name path 0 0
+      | _ when 0 < held -> match word_code b head = place_some with
+        | false -> false
+        | true  -> match path % 16 = place_held with
+          | true  -> place_part_takes b e s held (path - place_held + 1)
+          | false -> false
+      | _ when word_code b head = place_none -> true
       | _ when node_kind b head = tree_tuple ->
         place_part_takes b e s (first_child b head) path
       | _                                    -> false
@@ -269,17 +349,19 @@ let place_part_takes : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
 
 // An input of a function gives the place if each caller hands it over. What an argument
 // that is no part of a tuple can do, its call finds out.
-let place_leads_input : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e s binder index -> match index < declaration_count e with
+let place_leads_input : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e s binder inner index -> match index < declaration_count e with
     | false -> false
     | true  -> match place_clause b e index with
-      | 0 -> place_leads_input b e s binder (index + 1)
+      | 0 -> place_leads_input b e s binder inner (index + 1)
       | clause -> (
         let pats := first_child b (first_child b clause);
-        let (at, path) := place_input_path b e pats binder 0;
-        match at with
-          | 0 -> place_leads_input b e s binder (index + 1)
-          | _ -> place_leads_taken b e s index at path
+        let (at, outer)  := place_input_path b e pats binder 0;
+        let (path, fits) := place_within outer inner;
+        match true with
+          | _ when at = 0 -> place_leads_input b e s binder inner (index + 1)
+          | _ when fits   -> place_leads_taken b e s index at path
+          | _             -> false
       )
 
 let place_leads_taken : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
