@@ -261,8 +261,8 @@ let fx_alike : bytes -> u32 -> u32 -> u32 -> bool :=
     | _ when fx_same b left right -> fx_alike b (left + 1) (right + 1) (count - 1)
     | _                           -> false
 
-// Only a group outside ASCII can have another spelling. Check for
-// marks once, when the first such group enters the table. State 1
+// Only a name outside ASCII can have another spelling. Check for
+// marks once, when the first such name enters the table. State 1
 // means ordered forms are present, 2 that byte comparison suffices.
 let fx_normal : u32 := syntax_table_base + 4124
 
@@ -283,7 +283,7 @@ let fx_once : bytes -> u32 -> u32 -> u32 :=
     | _                -> 0
 
 // Index names after collecting groups, so later declarations and imports
-// count too. Only a header can start a search through these bindings.
+// count too. Build the index once the tentative constructor rows are final.
 let fx_validate : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i depth path -> match true with
     | _ when 0 < repairs b         -> 0
@@ -382,7 +382,7 @@ let fx_taken : bytes -> u32 -> u32 :=
   )
 
 // The start of a plain alias is its let. An import starts at the
-// name itself, a value at the token after it.
+// name itself, a value one token later and a constructor two later.
 let fx_shadowed : bytes -> u32 -> u32 -> u32 -> bool :=
   | b head path start -> match true with
     | _ when opposite (token_kind b head = 1) -> false
@@ -399,7 +399,6 @@ let fx_shadowed : bytes -> u32 -> u32 -> u32 -> bool :=
 
 let fx_external : bytes -> u32 -> u32 -> bool :=
   | b head path -> match true with
-    | _ when 0 < fx_assoc b head   -> true
     | _ when 0 < fx_id b head path -> true
     | _                            -> fx_record b head path head
 
@@ -430,7 +429,7 @@ let fx_bars : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 8  -> store_word b fx_aliases before
       | 10 -> store_word b fx_aliases before
       | 124 when token_kind b (i + 1) = 1 -> (
-        let _ := fx_record b (i + 1) path (i + 2);
+        let _ := fx_record b (i + 1) path (i + 3);
         fx_bars b (i + 2) path 1 before
       )
       | kind -> fx_bars b (i + 1) path (depth_after kind depth) before
@@ -442,27 +441,28 @@ let fx_record : bytes -> u32 -> u32 -> u32 -> bool :=
     | n when n = syntax_node_limit -> true
     | n -> (
       let row := fx_alias n;
-      let _   := match start < head with
-        | true  -> fx_forms b head
-        | false -> 0;
-      let _ := store_word b row head;
-      let _ := store_word b (row + 4)  start;
-      let _ := store_word b (row + 8)  path;
-      let _ := store_word b (row + 12) 0;
-      let _ := store_word b fx_aliases (n + 1);
+      let _   := fx_forms b head;
+      let _   := store_word b row head;
+      let _   := store_word b (row + 4)  start;
+      let _   := store_word b (row + 8)  path;
+      let _   := store_word b (row + 12) 0;
+      let _   := store_word b fx_aliases (n + 1);
       false
     )
 
 let fx_alias : u32 -> u32 :=
-  | n -> syntax_node_base + n * 16
+  | n -> syntax_node_base + n * 20
 
 let fx_forms : bytes -> u32 -> u32 :=
   | b i -> match load_word b fx_normal with
     | 0 when outside_ascii b (token_row i) -> (
       let end := token_row (token_count b);
-      match marked_names b syntax_token_base end 12 with
-        | false -> store_word b fx_normal 2
-        | true  -> (
+      match true with
+        | _ when opposite (marked_names b syntax_token_base end 12) ->
+          store_word b fx_normal 2
+        | _ when syntax_token_base < handler_columns + source_length b * 6 + 4 ->
+          fx_bad b i
+        | _ -> (
           let table := composition_table 0;
           let _     := fx_spell b table (alloc (source_length b)) syntax_token_base end;
           store_word b fx_normal 1
@@ -480,52 +480,126 @@ let fx_spell : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       fx_spell b table loose (row + 12) end
     )
 
-// After layout, use its stack and the future nodes up to the token
-// table. The 6 bytes per source byte and final zero fit in 1,572,862.
+// Ordered forms borrow the handler stack up to the token table. Allow
+// six bytes per source byte and a final zero word before writing them.
 let fx_spelling : bytes -> u32 -> u32 :=
   | b i -> handler_columns + node_start b i * 6
 
-// Zero means invalid, one needs elaboration, 2..4 are descriptors
-// and groups start at 10. Mark each plain alias on the way down so a
-// repeated visit in the same walk is a cycle. Only these aliases vanish.
-let fx_meaning : bytes -> u32 -> u32 -> u32 :=
-  | b i path -> fx_follow_name b i path i
+// Bucket heads fit in the gap between the source and the nodes. The last
+// word of each future node links declarations in the same bucket.
+let fx_prepare : bytes -> u32 -> u32 :=
+  | b n -> match n with
+    | 0 -> fx_index b (load_word b fx_aliases)
+    | _ -> (
+      let _ := store_word b (fx_slot (n - 1)) 0;
+      fx_prepare b (n - 1)
+    )
 
-let fx_follow_name : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i path origin -> match fx_alias_named b i path 0 0 with
-    | 0   -> fx_builtin b i path
-    | 1   -> 1
-    | row -> (
-      let head  := load_word b row;
-      let start := load_word b (row + 4);
-      match true with
-        | _ when load_word b (row + 12) = origin -> 0
-        | _ when start < head -> (
-          let _ := store_word b (row + 12) origin;
-          fx_follow_name b (head + 2) path origin
+let fx_index : bytes -> u32 -> u32 :=
+  | b n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let row := fx_alias (n - 1);
+      let key := fx_bucket b (load_word b row) (load_word b (row + 8));
+      let _   := store_word b (row + 16) (load_word b key);
+      let _   := store_word b key row;
+      fx_index b (n - 1)
+    )
+
+let fx_bucket : bytes -> u32 -> u32 -> u32 :=
+  | b i path -> (
+    let hash := match load_word b fx_normal with
+      | 1 -> fx_form_sum b (fx_spelling b (token_row i)) path
+      | _ -> source_sum b (token_start b i) (token_end b i) path;
+    fx_slot (hash % (load_word b fx_aliases / 2 + 1))
+  )
+
+let fx_form_sum : bytes -> u32 -> u32 -> u32 :=
+  | b at hash -> match load_word b at with
+    | 0 -> hash
+    | x -> fx_form_sum b (at + 4) (hash * 31 + x)
+
+let fx_slot : u32 -> u32 :=
+  | n -> syntax_source_base + syntax_end_step + n * 4
+
+// Zero means invalid, one needs elaboration, 2..4 are descriptors and
+// groups start at 10. Only a header pays the full binding count per hop.
+let fx_meaning : bytes -> u32 -> u32 -> u32 :=
+  | b i path -> fx_follow_name b i path 0 true
+
+let fx_follow_name : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b i path trail header -> (
+    let cost := match header with
+      | true  -> load_word b fx_aliases
+      | false -> 0;
+    let left := load_word b fx_budget;
+    match left < cost with
+      | true  -> fx_result b trail 1
+      | false -> (
+        let _   := store_word b fx_budget (left - cost);
+        let row := load_word b (fx_bucket b i path);
+        match fx_alias_named b i path row 0 with
+          | 0     -> fx_result b trail (fx_builtin b i path)
+          | 1     -> fx_result b trail 1
+          | found -> fx_binding b found trail header
+      )
+  )
+
+// A constructor can share the direct spelling of a group or direction,
+// but an alias of the constructor is always a value.
+let fx_binding : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b row trail header -> (
+    let head  := load_word b row;
+    let start := load_word b (row + 4);
+    match true with
+      | _ when start < head     -> match load_word b (row + 12) with
+        | 0 -> (
+          let _ := store_word b (row + 12) (trail + 1);
+          fx_follow_name b (head + 2) (load_word b (row + 8)) row header
         )
-        | _ when start = head -> fx_import_meaning b (fx_import_head b head)
-        | _ when i = origin   -> match fx_builtin b i path with
-          | 0       -> 1
-          | meaning -> meaning
-        | _                   -> 1
+        | 1 -> fx_result b trail 0
+        | link when syntax_node_base < link -> fx_result b trail 0
+        | cached -> fx_result b trail (cached - 2)
+      | _ when start = head     -> match true with
+        | _ when opposite header     -> fx_result b trail 1
+        | _ when 0 < fx_assoc b head -> (
+          let _ := fx_taken b head;
+          fx_result b trail 1
+        )
+        | _ -> fx_result b trail (fx_import_meaning b (fx_import_head b head))
+      | _ when start = head + 1 -> match fx_assoc b head with
+        | 0 -> fx_result b trail 1
+        | _ -> fx_result b trail 0
+      | _ when trail = 0 -> match fx_builtin b head (load_word b (row + 8)) with
+        | 0       -> 1
+        | meaning -> meaning
+      | _                -> fx_result b trail 1
+  )
+
+// While walking, each alias links to its predecessor plus one. Replace
+// links with the result plus two so a shared suffix is traversed once.
+let fx_result : bytes -> u32 -> u32 -> u32 :=
+  | b trail meaning -> match trail with
+    | 0 -> meaning
+    | _ -> (
+      let next := load_word b (trail + 12) - 1;
+      let _    := store_word b (trail + 12) (meaning + 2);
+      fx_result b next meaning
     )
 
 // Two bindings leave the origin uncertain, even if one is a plain alias.
 let fx_alias_named : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b i path n found -> match true with
-    | _ when n = load_word b fx_aliases -> found
-    | _ when load_word b fx_budget = 0  -> (let _ := fx_bad b i; 0)
+  | b i path row found -> match row with
+    | 0 -> found
     | _ -> (
-      let row := fx_alias n;
-      let _   := store_word b fx_budget (load_word b fx_budget - 1);
+      let next := load_word b (row + 16);
       match true with
         | _ when opposite (load_word b (row + 8) = path) ->
-          fx_alias_named b i path (n + 1) found
+          fx_alias_named b i path next found
         | _ when opposite (fx_group_name b i (load_word b row)) ->
-          fx_alias_named b i path (n + 1) found
+          fx_alias_named b i path next found
         | _ when 0 < found -> 1
-        | _                -> fx_alias_named b i path (n + 1) row
+        | _                -> fx_alias_named b i path next row
     )
 
 // The group token may have been erased by fx_finish. Its span stays.
@@ -549,12 +623,17 @@ let fx_import_meaning : bytes -> u32 -> u32 :=
     | _                                             -> 1
 
 let fx_hide : bytes -> u32 -> u32 :=
-  | b n -> match n = load_word b fx_aliases with
-    | true  -> 0
-    | false -> (
-      let row := fx_alias n;
-      let _   := match load_word b (row + 12) with
-        | 0 -> 0
-        | _ -> fx_skip b (load_word b (row + 4)) (load_word b row + 3);
+  | b n -> match true with
+    | _ when 0 < repairs b              -> 0
+    | _ when n = load_word b fx_aliases -> 0
+    | _ -> (
+      let row   := fx_alias n;
+      let head  := load_word b row;
+      let start := load_word b (row + 4);
+      let _     := match start < head with
+        | false -> 0
+        | true  -> match fx_follow_name b head (load_word b (row + 8)) 0 false with
+          | meaning when 1 < meaning -> fx_skip b start (head + 3)
+          | _                        -> 0;
       fx_hide b (n + 1)
     )
