@@ -1,0 +1,376 @@
+let env.core.(num.(nat), proof.(elim, refl))
+let env.std.proof.numbers.(
+  back, chained, joined, same_number, at_most, at_least, otherwise, quotient, remainder,
+  parts, remainder_below, only_remainder, small,
+)
+let env.cases.(absurd)
+let env.sets.(flag, off, on, weight, count, everybody, changed, changed_at, count_same)
+let env.divisors.(image)
+let env.powers.(pow, pow_add, modulo, modulo_times)
+
+// Modular exponentiation by the binary digits of the exponent, as RSA, Diffie and
+// Hellman, ElGamal and the tests of Fermat and of Miller and Rabin compute their
+// powers. Square and multiply squares the result for each digit, the highest first,
+// and multiplies it by a for each digit 1. The ladder of Montgomery keeps a ^ v and
+// a ^ (v + 1) and takes two products for each digit. Both reduce each product modulo
+// n, so no number reaches n * n, and both give the remainder of a ^ e (Nat.pow_mod).
+// Square and multiply takes one product more for each digit 1, so its time tells the
+// count of the digits 1 of a secret exponent. The ladder takes 2 * k products for
+// each k digits.
+//
+// The number with the binary digits d 0, ..., d (k - 1), the highest first, as
+// Nat.ofDigits 2 of the reversed list.
+let {pub} value : nat -> (nat -> flag) -> nat :=
+  | k d -> elim (| (k : nat) -> nat) 0 (| (i r : nat) -> 2 * r + weight (d i)) k
+
+// Digits that agree below k have the same value.
+let value_same :
+  ∀ (d e : nat -> flag) (k : nat) ->
+    (∀ (i : nat) -> i < k -> weight (d i) = weight (e i)) -> value k d = value k e :=
+  opaque
+    | d e ->
+      elim (
+        | (k : nat) ->
+          (∀ (i : nat) -> i < k -> weight (d i) = weight (e i)) -> value k d = value k e
+      ) (| h -> refl) (
+        | k r h -> joined (joined (r (| i l -> h i l)) (r (| i l -> h i l))) (h k refl)
+      )
+
+// The digit v after the first k.
+let value_next :
+  ∀ (v : flag) (d : nat -> flag) (k : nat) ->
+    value (k + 1) (changed k v d) = 2 * value k d + weight v := opaque
+      | v d k ->
+        joined (
+          joined (
+            value_same (changed k v d) d k (
+              | i l ->
+                changed_at (| (b : flag) -> weight b = weight (d i)) k v d i (
+                  | e -> absurd (weight v = weight (d i)) (at_most e + l)
+                ) (| u -> refl)
+            )
+          ) (
+            value_same (changed k v d) d k (
+              | i l ->
+                changed_at (| (b : flag) -> weight b = weight (d i)) k v d i (
+                  | e -> absurd (weight v = weight (d i)) (at_most e + l)
+                ) (| u -> refl)
+            )
+          )
+        ) (
+          changed_at (| (b : flag) -> weight b = weight v) k v d k (| e -> refl) (
+            | u -> absurd (weight (d k) = weight v) (u refl)
+          )
+        )
+
+// The digit of a remainder r by 2.
+let digit : nat -> flag :=
+  | r -> elim (| (r : nat) -> flag) off (| (s : nat) (b : flag) -> on) r
+
+let digit_weight : ∀ (r : nat) -> r < 2 -> weight (digit r) = r := opaque
+  | r ->
+    elim (
+      | (r : nat) -> r < 2 -> weight (digit r) = r
+    ) (| l -> refl) (| s t l -> same_number 1 (s + 1) refl l) r
+
+// Half of a number below 2 ^ (k + 1) is below 2 ^ k.
+let halved : ∀ (k e : nat) -> e < pow 2 (k + 1) -> quotient e 2 < pow 2 k := opaque
+  | k e l ->
+    otherwise (quotient e 2 + 1) (pow 2 k) (| g -> 2 * g + at_most (parts e 2 refl) + l)
+
+// The digits of half of e, and the remainder of e by 2 after them.
+let extend :
+  ∀ (k e : nat) ->
+    (d : nat -> flag, value k d = quotient e 2) ->
+    (d : nat -> flag, value (k + 1) d = e) := opaque
+      | k e w -> (
+        changed k (digit (remainder e 2)) w.0,
+        same_number (value (k + 1) (changed k (digit (remainder e 2)) w.0)) e (
+          at_most (value_next (digit (remainder e 2)) w.0 k)
+            + 2 * at_most w.1
+            + at_most (digit_weight (remainder e 2) (remainder_below e 2 refl))
+            + at_most (parts e 2 refl)
+        ) (
+          at_least (value_next (digit (remainder e 2)) w.0 k)
+            + 2 * at_least w.1
+            + at_least (digit_weight (remainder e 2) (remainder_below e 2 refl))
+            + at_least (parts e 2 refl)
+        )
+      )
+
+// Nat.digits 2: each number below 2 ^ k has k binary digits.
+let {pub} digits : ∀ (k e : nat) -> e < pow 2 k -> (d : nat -> flag, value k d = e) :=
+  opaque
+    | k ->
+      elim (
+        | (k : nat) -> ∀ (e : nat) -> e < pow 2 k -> (d : nat -> flag, value k d = e)
+      ) (| e l -> (everybody, same_number 0 e refl l)) (
+        | k r e l -> extend k e (r (quotient e 2) (halved k e l))
+      ) k
+
+// A remainder modulo n is congruent to its number.
+let reduced : ∀ (n x : nat) -> 1 ≤ n -> modulo n (remainder x n) x := opaque
+  | n x o -> small n (remainder x n) (remainder x n) refl (remainder_below x n o)
+
+// Nat.ModEq.mul: products of congruent numbers are congruent.
+let multiplied :
+  ∀ (n x y u v : nat) ->
+    1 ≤ n -> modulo n x y -> modulo n u v -> modulo n (x * u) (y * v) := opaque
+      | n x y u v o e f -> chained (modulo_times n x y u o e) (modulo_times n u v y o f)
+
+// The remainder of x * u, for x like a ^ v and u like a ^ w, is like a ^ (v + w).
+let product :
+  ∀ (n a x u v w : nat) ->
+    1 ≤ n -> modulo n x (pow a v) -> modulo n u (pow a w) ->
+    modulo n (remainder (x * u) n) (pow a (v + w)) := opaque
+      | n a x u v w o e f ->
+        chained (reduced n (x * u) o) (
+          chained (multiplied n x (pow a v) u (pow a w) o e f) (
+            image (| (t : nat) -> remainder t n) (pow_add a v w)
+          )
+        )
+
+// One digit of square and multiply: square the result, and multiply it by a for a
+// digit 1. The second number counts the products.
+let {pub} square_step : nat -> nat -> flag -> (nat, nat) -> (nat, nat) :=
+  | n a b r ->
+    elim (| (b : flag) -> (nat, nat)) (remainder (r.0 * r.0) n, r.1 + 1) (
+      remainder (remainder (r.0 * r.0) n * a) n,
+      r.1 + 2
+    ) b
+
+// Square and multiply over the digits d 0, ..., d (k - 1), from the remainder of 1 on.
+let {pub} squared : nat -> nat -> (nat -> flag) -> nat -> (nat, nat) :=
+  | n a d k ->
+    elim (| (k : nat) -> (nat, nat)) (remainder 1 n, 0) (
+      | (i : nat) (r : (nat, nat)) -> square_step n a (d i) r
+    ) k
+
+let square_law :
+  ∀ (n a v : nat) (b : flag) (r : (nat, nat)) ->
+    1 ≤ n -> modulo n r.0 (pow a v) ->
+    modulo n (square_step n a b r).0 (pow a (2 * v + weight b)) := opaque
+      | n a v b r o h ->
+        elim (
+          | (b : flag) -> modulo n (square_step n a b r).0 (pow a (2 * v + weight b))
+        ) (product n a r.0 r.0 v v o h h) (
+          product n a (remainder (r.0 * r.0) n) a (v + v) 1 o (
+            product n a r.0 r.0 v v o h h
+          ) refl
+        ) b
+
+let squared_law :
+  ∀ (n a : nat) (d : nat -> flag) (k : nat) ->
+    1 ≤ n -> modulo n (squared n a d k).0 (pow a (value k d)) := opaque
+      | n a d k o ->
+        elim (
+          | (k : nat) -> modulo n (squared n a d k).0 (pow a (value k d))
+        ) (reduced n 1 o) (
+          | k r -> square_law n a (value k d) (d k) (squared n a d k) o r
+        ) k
+
+// Each step ends with a remainder modulo n.
+let square_below :
+  ∀ (n a : nat) (b : flag) (r : (nat, nat)) -> 1 ≤ n -> (square_step n a b r).0 < n :=
+  opaque
+    | n a b r o ->
+      elim (
+        | (b : flag) -> (square_step n a b r).0 < n
+      ) (remainder_below (r.0 * r.0) n o) (
+        remainder_below (remainder (r.0 * r.0) n * a) n o
+      ) b
+
+let squared_below :
+  ∀ (n a : nat) (d : nat -> flag) (k : nat) -> 1 ≤ n -> (squared n a d k).0 < n :=
+  opaque
+    | n a d k o ->
+      elim (| (k : nat) -> (squared n a d k).0 < n) (remainder_below 1 n o) (
+        | k r -> square_below n a (d k) (squared n a d k) o
+      ) k
+
+// Nat.pow_mod: square and multiply over the digits of e gives the remainder of a ^ e.
+let {pub} squared_power :
+  ∀ (n a : nat) (d : nat -> flag) (k : nat) ->
+    1 ≤ n -> (squared n a d k).0 = remainder (pow a (value k d)) n := opaque
+      | n a d k o ->
+        chained (
+          back (
+            small n (squared n a d k).0 (squared n a d k).0 refl (
+              squared_below n a d k o
+            )
+          )
+        ) (squared_law n a d k o)
+
+let square_cost :
+  ∀ (n a : nat) (b : flag) (r : (nat, nat)) ->
+    (square_step n a b r).1 = r.1 + 1 + weight b := opaque
+      | n a b r ->
+        elim (| (b : flag) -> (square_step n a b r).1 = r.1 + 1 + weight b) refl refl b
+
+// Square and multiply takes k products and one more for each digit 1.
+let {pub} squared_cost :
+  ∀ (n a : nat) (d : nat -> flag) (k : nat) -> (squared n a d k).1 = k + count k d :=
+  opaque
+    | n a d k ->
+      elim (| (k : nat) -> (squared n a d k).1 = k + count k d) refl (
+        | k r ->
+          chained (square_cost n a (d k) (squared n a d k)) (
+            joined r (same_number (1 + weight (d k)) (1 + weight (d k)) refl refl)
+          )
+      ) k
+
+// So its time tells how many digits 1 a secret exponent has.
+let {pub} weight_leaks :
+  ∀ (n a : nat) (d e : nat -> flag) (k : nat) ->
+    (squared n a d k).1 = (squared n a e k).1 -> count k d = count k e := opaque
+      | n a d e k h ->
+        same_number (count k d) (count k e) (
+          at_least (squared_cost n a d k) + at_most h + at_most (squared_cost n a e k)
+        ) (
+          at_most (squared_cost n a d k) + at_least h + at_least (squared_cost n a e k)
+        )
+
+// One rung of the ladder of Montgomery. For a digit 0 the pair (x, y) becomes
+// (x * x, x * y), and for a digit 1 it becomes (x * y, y * y). Both take two products,
+// which the third number counts.
+let {pub} rung : nat -> flag -> (nat, nat, nat) -> (nat, nat, nat) :=
+  | n b s ->
+    elim (| (b : flag) -> (nat, nat, nat)) (
+      remainder (s.0 * s.0) n,
+      remainder (s.0 * s.1.0) n,
+      s.1.1 + 2
+    ) (remainder (s.0 * s.1.0) n, remainder (s.1.0 * s.1.0) n, s.1.1 + 2) b
+
+// The ladder over the digits d 0, ..., d (k - 1), from the remainders of 1 and a on.
+let {pub} ladder : nat -> nat -> (nat -> flag) -> nat -> (nat, nat, nat) :=
+  | n a d k ->
+    elim (| (k : nat) -> (nat, nat, nat)) (remainder 1 n, remainder a n, 0) (
+      | (i : nat) (s : (nat, nat, nat)) -> rung n (d i) s
+    ) k
+
+// The pair stays like a ^ v and a ^ (v + 1).
+let rung_law :
+  ∀ (n a v : nat) (b : flag) (s : (nat, nat, nat)) ->
+    1 ≤ n -> modulo n s.0 (pow a v) -> modulo n s.1.0 (pow a (v + 1)) ->
+    (
+      modulo n (rung n b s).0 (pow a (2 * v + weight b)),
+      modulo n (rung n b s).1.0 (pow a (2 * v + weight b + 1))
+    ) :=
+  opaque
+    | n a v b s o h g ->
+      elim (
+        | (b : flag) -> (
+          modulo n (rung n b s).0 (pow a (2 * v + weight b)),
+          modulo n (rung n b s).1.0 (pow a (2 * v + weight b + 1))
+        )
+      ) (product n a s.0 s.0 v v o h h, product n a s.0 s.1.0 v (v + 1) o h g) (
+        product n a s.0 s.1.0 v (v + 1) o h g,
+        product n a s.1.0 s.1.0 (v + 1) (v + 1) o g g
+      ) b
+
+let ladder_law :
+  ∀ (n a : nat) (d : nat -> flag) (k : nat) ->
+    1 ≤ n ->
+    (
+      modulo n (ladder n a d k).0 (pow a (value k d)),
+      modulo n (ladder n a d k).1.0 (pow a (value k d + 1))
+    ) :=
+  opaque
+    | n a d k o ->
+      elim (
+        | (k : nat) -> (
+          modulo n (ladder n a d k).0 (pow a (value k d)),
+          modulo n (ladder n a d k).1.0 (pow a (value k d + 1))
+        )
+      ) (reduced n 1 o, reduced n a o) (
+        | k r -> rung_law n a (value k d) (d k) (ladder n a d k) o r.0 r.1
+      ) k
+
+let rung_below :
+  ∀ (n : nat) (b : flag) (s : (nat, nat, nat)) -> 1 ≤ n -> (rung n b s).0 < n := opaque
+    | n b s o ->
+      elim (
+        | (b : flag) -> (rung n b s).0 < n
+      ) (remainder_below (s.0 * s.0) n o) (remainder_below (s.0 * s.1.0) n o) b
+
+let ladder_below :
+  ∀ (n a : nat) (d : nat -> flag) (k : nat) -> 1 ≤ n -> (ladder n a d k).0 < n := opaque
+    | n a d k o ->
+      elim (| (k : nat) -> (ladder n a d k).0 < n) (remainder_below 1 n o) (
+        | k r -> rung_below n (d k) (ladder n a d k) o
+      ) k
+
+// The ladder gives the remainder of a ^ e as well.
+let {pub} ladder_power :
+  ∀ (n a : nat) (d : nat -> flag) (k : nat) ->
+    1 ≤ n -> (ladder n a d k).0 = remainder (pow a (value k d)) n := opaque
+      | n a d k o ->
+        chained (
+          back (
+            small n (ladder n a d k).0 (ladder n a d k).0 refl (ladder_below n a d k o)
+          )
+        ) (ladder_law n a d k o).0
+
+// It takes 2 * k products for any k digits, so its time tells nothing of them.
+let {pub} ladder_cost :
+  ∀ (n a : nat) (d : nat -> flag) (k : nat) -> (ladder n a d k).1.1 = 2 * k := opaque
+    | n a d k ->
+      elim (| (k : nat) -> (ladder n a d k).1.1 = 2 * k) refl (
+        | k r ->
+          chained (
+            elim (
+              | (b : flag) -> (rung n b (ladder n a d k)).1.1 = (ladder n a d k).1.1 + 2
+            ) refl refl (d k)
+          ) (joined r (same_number 2 2 refl refl))
+      ) k
+
+// For each e below 2 ^ k both give the remainder of a ^ e.
+let {pub} powers_by_digits :
+  ∀ (n a e k : nat) ->
+    1 ≤ n -> e < pow 2 k ->
+    (
+      d : nat -> flag,
+      (
+        (squared n a d k).0 = remainder (pow a e) n,
+        (ladder  n a d k).0 = remainder (pow a e) n
+      )
+    ) :=
+  opaque
+    | n a e k o l -> (
+      (digits k e l).0,
+      (
+        chained (squared_power n a (digits k e l).0 k o) (
+          image (| (t : nat) -> remainder (pow a t) n) (digits k e l).1
+        ),
+        chained (ladder_power n a (digits k e l).0 k o) (
+          image (| (t : nat) -> remainder (pow a t) n) (digits k e l).1
+        )
+      )
+    )
+
+// The digits 1, 0, 1, ... by turns.
+let turns : nat -> flag :=
+  | i ->
+    elim (| (i : nat) -> flag) on (
+      | (j : nat) (b : flag) -> elim (| (b : flag) -> flag) on off b
+    ) i
+
+// 3 ^ 5 = 243 = 7 * 34 + 5. For the digits 1 0 1 of 5, square and multiply takes
+// 3 + 2 products and the ladder 6, and both give 5.
+let example :
+  (
+    value 3 turns = 5,
+    (squared 7 3 turns 3).1 = 5,
+    (ladder 7 3 turns 3).1.1 = 6,
+    (squared 7 3 turns 3).0 = 5,
+    (ladder  7 3 turns 3).0 = 5
+  ) :=
+  (
+    refl,
+    refl,
+    refl,
+    chained (squared_power 7 3 turns 3 refl) (
+      only_remainder (pow 3 5) 7 34 5 refl refl
+    ),
+    chained (ladder_power 7 3 turns 3 refl) (only_remainder (pow 3 5) 7 34 5 refl refl)
+  )
