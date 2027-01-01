@@ -1,0 +1,312 @@
+// cast h t moves t along h : x = y between two indexes, by chapter 27. It runs nothing.
+//
+// The type of t and the expected one tell the family. Where the two differ, x stands on
+// the left and y on the right, so each such pair is one place of the family. Types that
+// differ in any other way have none. There is no search: h is never read backwards, and
+// no other proof helps. An equation between types can compute, so none moves a value.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// An equation between two types. It holds both as one product of its own, so two such
+// types agree only if they are one record. No part of it is ever instantiated.
+let type_equation := 95
+
+// Nothing tells the family of a cast, or the proof equates types, see reasons.lyr.
+let reason_family    := 194
+
+let reason_type_path := 195
+
+let equates_types : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e left right -> match names_a_type b e left with
+    | true  -> names_a_type b e right
+    | false -> false
+
+let names_a_type : bytes -> bytes -> u32 -> bool :=
+  | b e written -> (
+    let node := unwrapped b written;
+    match node_kind b node with
+      | 1 -> match bound_parameter b e node with
+        | 0         -> type_argument_name b e node type_universe
+        | parameter -> parameter_sort e parameter < sort_level
+      | _ -> false
+  )
+
+let equation_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e left right at -> (
+    let first  := type_of_tree b e left;
+    let second := type_of_tree b e right;
+    let both   := new_type e type_product first second 0 at;
+    new_type e type_equation both 0 0 at
+  )
+
+// Whether a node is a call of cast. A local or a declaration of that name wins.
+let casts : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node = tree_apply with
+    | false -> false
+    | true  -> (
+      let head := first_child b node;
+      match spells_cast b head with
+        | true  -> find_local b e head + find_declaration b e head = 0
+        | false -> false
+    )
+
+// What h shows: the indexes x and y, or a verdict, or neither, as for refl.
+let cast_ends := (
+  | ends_unread
+  | ends_known (u32, u32)
+)
+
+// expected is zero where nothing around the call gives its type.
+let synth_cast : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node expected -> (
+    let head  := first_child b node;
+    let proof := next_sibling b head;
+    let value := next_sibling b proof;
+    let at    := node_start b node;
+    let _     := mark_name e head 0 0;
+    match true with
+      | _ when proof = 0                -> unsupported e missing_expression at
+      | _ when value = 0                -> unsupported e missing_expression at
+      | _ when braced b proof           -> unsupported e missing_expression at
+      | _ when 0 < next_sibling b value -> unsupported e missing_expression at
+      | _ -> (
+        let ends := proof_ends b e (unwrapped b proof) at;
+        let goal := resolve e expected;
+        match true with
+          | _ when elaborate_failed e -> 0
+          | _ when expected = 0   ->
+            reject_because e reason_family 0 rule_ambiguous at
+          | _ when has_gap e goal -> unsupported e missing_expression at
+          | _                     -> cast_value b e value goal ends at
+      )
+  )
+
+let proof_ends : bytes -> bytes -> u32 -> u32 -> cast_ends :=
+  | b e proof at -> (
+    let found := match node_kind b proof = tree_name with
+      | true  -> find_local b e proof
+      | false -> 0;
+    let ty := match found with
+      | 0 -> 0
+      | _ -> resolve e (binding_type e (found - 1));
+    match type_kind e ty with
+      | 95 -> (
+        let _ := reject_because e reason_type_path 0 rule_type at;
+        ends_unread
+      )
+      | 73 -> (
+        let _ := mark_type e proof ty;
+        let _ := mark_local e proof (found - 1);
+        match type_effects e ty with
+          | 0 -> ends_known (type_first e ty, type_second e ty)
+          | _ -> ends_unread
+      )
+      | _  -> (
+        let _ := check_proof b e proof;
+        match type_kind e ty = type_claim with
+          | true  -> claim_ends b e ty
+          | false -> ends_unread
+      )
+  )
+
+// The ends of a proof that an input asks for. What an arm decided is no such proof yet.
+let claim_ends : bytes -> bytes -> u32 -> cast_ends :=
+  | b e claim -> (
+    let node := claim_node b (type_first e claim);
+    let left := first_child b node;
+    let open := match node_detail b node with
+      | _ when 0 < type_second e claim        -> true
+      | 61 when node_kind b node = tree_infix -> false
+      | _                                     -> true;
+    match open with
+      | true  -> ends_unread
+      | false -> (
+        let (one, x) := claimed_index b e left;
+        let (two, y) := claimed_index b e (next_sibling b left);
+        match one with
+          | false -> ends_unread
+          | true  -> match two with
+            | false -> ends_unread
+            | true  -> ends_known (x, y)
+      )
+  )
+
+// The index that a side of the proposition stands for, if it is one. check_term marked
+// each name with its binder, so a local between the two that has its name hides nothing.
+let claimed_index : bytes -> bytes -> u32 -> (bool, u32) :=
+  | b e written -> (
+    let node  := unwrapped b written;
+    let first := first_child b node;
+    match node_kind b node with
+      | 1 -> (
+        let input := index_of_binder e (meaning_mark e node) (binding_count e);
+        (0 < input, index_at e input)
+      )
+      | 2 when closed_numeral b node -> (true, word_value b node)
+      | 6 when branch e (node_start b node) -> (
+        let (one, left)  := claimed_index b e first;
+        let (two, right) := claimed_index b e (next_sibling b first);
+        let _ := ascend e 0;
+        match node_detail b node with
+          | _ when opposite one -> (false, 0)
+          | _ when opposite two -> (false, 0)
+          | 43 -> (true, added_index   e left right)
+          | 42 -> (true, product_index e left right)
+          | _  -> (false, 0)
+      )
+      | _                                   -> (false, 0)
+  )
+
+let index_of_binder : bytes -> u32 -> u32 -> u32 :=
+  | e mark count -> match count with
+    | 0               -> 0
+    | _ when mark = 0 -> 0
+    | _ -> (
+      let index := count - 1;
+      let place := (binding_name e index - syntax_node_base) / 20 + 1;
+      match place = mark with
+        | false -> index_of_binder e mark index
+        | true  -> index_of_binding e index
+    )
+
+// The parameter of {n : nat} or that of a local (n : nat), or zero for any other binding.
+let index_of_binding : bytes -> u32 -> u32 :=
+  | e index -> match local_parameter e (index + 1) with
+    | 0 -> local_index_record e index
+    | found when parameter_sort e found = sort_index -> found
+    | _                                              -> 0
+
+// The value keeps its representation, its owner and its effects, and only its type is
+// another one. A loan, a linear value and a part that no rule here reads stay open.
+let cast_value : bytes -> bytes -> u32 -> u32 -> cast_ends -> u32 -> u32 :=
+  | b e value goal ends at -> (
+    let source := resolve e (synth b e value use_consume);
+    match true with
+      | _ when elaborate_failed e            -> 0
+      | _ when has_gap e source              -> unsupported e missing_expression at
+      | _ when opposite (loan_free e source) -> unsupported e missing_expression at
+      | _ when opposite (loan_free e goal)   -> unsupported e missing_expression at
+      | _ when has_duty e source             -> unsupported e missing_expression at
+      | _ when has_duty e goal               -> unsupported e missing_expression at
+      | _ -> match ends with
+        | ends_unread -> unsupported e missing_expression at
+        | ends_known (x, y) -> match reindexed e x y source goal with
+          | whole_move     -> goal
+          | foreign_move   -> (
+            let _ := note_reason e reason_expects goal source;
+            reject_rule e rule_type at
+          )
+          | undecided_move -> unsupported e missing_expression at
+  )
+
+// What the walk over two types says of their difference. Only a mismatch that no family
+// could explain is an error.
+let reindexing := (
+  | whole_move
+  | foreign_move
+  | undecided_move
+)
+
+let both_parts : reindexing -> reindexing -> reindexing :=
+  | one two -> match one with
+    | whole_move     -> two
+    | foreign_move   -> foreign_move
+    | undecided_move -> match two with
+      | foreign_move -> foreign_move
+      | _            -> undecided_move
+
+let reindexed : bytes -> u32 -> u32 -> u32 -> u32 -> reindexing :=
+  | e x y source goal -> (
+    let s := resolve e source;
+    let t := resolve e goal;
+    match true with
+      | _ when s = t           -> whole_move
+      | _ when s = 0           -> foreign_move
+      | _ when t = 0           -> foreign_move
+      | _ when same_type e s t -> whole_move
+      | _ when is_index_record e s   -> match is_index_record e t with
+        | true  -> moved_index e x y (index_at e s) (index_at e t)
+        | false -> foreign_move
+      | _ when opposite (branch e 0) -> undecided_move
+      | _ -> (
+        let found := reindexed_parts e x y s t;
+        let _     := ascend e 0;
+        found
+      )
+  )
+
+let reindexed_parts : bytes -> u32 -> u32 -> u32 -> u32 -> reindexing :=
+  | e x y s t -> (
+    let kind         := type_kind   e s;
+    let left_first   := type_first  e s;
+    let right_first  := type_first  e t;
+    let left_second  := type_second e s;
+    let right_second := type_second e t;
+    let alike        := left_second = right_second;
+    match kind with
+      | _ when hides_form kind            -> undecided_move
+      | _ when hides_form (type_kind e t) -> undecided_move
+      | _ when 0 < kind - type_kind e t   -> foreign_move
+      | 36 -> moved_index e x y left_first right_first
+      | 46 -> both_parts (reindexed e x y left_first right_first)
+        (moved_index e x y left_second right_second)
+      | 44 when component_label e s = component_label e t ->
+        match dependent_input e s + dependent_input e t with
+          | 0 -> both_parts (reindexed e x y left_first right_first)
+            (reindexed e x y left_second right_second)
+          | _ -> undecided_move
+      | 44            -> foreign_move
+      | 43 when alike -> reindexed e x y left_first right_first
+      | 43            -> foreign_move
+      | 7             -> reindexed e x y left_first right_first
+      | 29 when alike -> reindexed e x y left_first right_first
+      | 30 when alike -> reindexed e x y left_first right_first
+      | 33 when type_effects e s = type_effects e t ->
+        both_parts (reindexed e x y left_first right_first)
+          (reindexed e x y left_second right_second)
+      | 42 -> foreign_move
+      | _ when kind < type_option -> foreign_move
+      | _ when integer_type e s   -> foreign_move
+      | _ when float_type e s     -> foreign_move
+      | _                         -> undecided_move
+  )
+
+// A refinement has a carrier, so its kind alone tells no difference.
+let hides_form : u32 -> bool :=
+  | kind -> match kind = type_refined with
+    | true  -> true
+    | false -> kind = type_stepped
+
+// An index that is a number or one input has no part in which x could stand, so its
+// difference is whole. Another one may hold x in a sum, which the rule leaves open.
+let moved_index : bytes -> u32 -> u32 -> u32 -> u32 -> reindexing :=
+  | e x y left right -> match true with
+    | _ when same_index e left right -> whole_move
+    | _ when opposite (stands_whole e left) -> match same_index e left x with
+      | true  -> reaches_end e y right
+      | false -> undecided_move
+    | _ when same_index e left x  -> reaches_end e y right
+    | _ when stands_whole e right -> foreign_move
+    | _                           -> undecided_move
+
+let reaches_end : bytes -> u32 -> u32 -> reindexing :=
+  | e y right -> match same_index e right y with
+    | true  -> whole_move
+    | false -> match stands_whole e right with
+      | true  -> foreign_move
+      | false -> undecided_move
+
+let stands_whole : bytes -> u32 -> bool :=
+  | e written -> (
+    let index := settled_index e written;
+    match true with
+      | _ when closed_index index -> true
+      | _ when is_factor e index  -> false
+      | _ -> (
+        let (record, count, rest) := index_term e index;
+        match count + rest with
+          | 1 -> type_kind e (resolve e record) = type_parameter
+          | _ -> false
+      )
+  )

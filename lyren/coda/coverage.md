@@ -21,7 +21,7 @@ behavior. A design alone does not establish support.
 | --- | --- | --- |
 | 02, 04, 06, 07, 16 | Products, clauses, patterns, sums, order of evaluation, calls of `default` | Now. A clause of a constructor can fail |
 | [08](../.x/spec/08-recursion.md) | Recursion, delayed fields | Now for recursion. A delayed field is a function without an input. Productivity is the checker's work |
-| [27](../.x/spec/27-transport.md) | Transport of owned values | The [checker of programs](../elaborate/propositions.md#not-supported-yet) takes neither `transport`, `ua` and `glue` nor `cast h t`. See [reindexing](../.x/spec/27-transport.md#reindexing-a-value). Behind it a map that computes is a call |
+| [27](../.x/spec/27-transport.md) | Transport of owned values | The [checker of programs](../elaborate/propositions.md#not-supported-yet) takes no `transport`, `ua` or `glue`. [`cast h t`](../elaborate/propositions.md#moving-a-value-along-a-proof) leaves `t` alone here. See [reindexing](../.x/spec/27-transport.md#reindexing-a-value). Behind it a map that computes is a call |
 | [09](../.x/spec/09-types.md) | `comptime`, constants | Now for the [values](staged.lyr) of `comptime`, and for constants that a program or a library with one thread [fills once](#constants). [Step](#what-can-be-built-now) for a library that several threads call |
 | [10](../.x/spec/10-elaboration.md) | Instances, erasure, use at other types | Now for [reachable instances](programs.md#6-instances) and for a function that [works at many types](links.md#functions-that-work-at-many-types) where a call names it. [Type descriptions](programs.md#types-without-an-instance-of-their-own) wait for a program that needs them: none that ends does |
 | | A size that is known only at run time | Now for an array in a pair with its size: [a place for the longest one](programs.md#places-of-a-size-that-is-an-input). [Step](#what-can-be-built-now) for an [array of a computed length](../.x/spec/10-elaboration.md#runtime-indices), which the checker does not take |
@@ -115,7 +115,7 @@ See the [decision and case index](../.x/spec/39-open.md#implementation-questions
 | --- | --- | --- |
 | Device registers | Implement [mapped loads and stores](hosts.md#devices) and check the [transaction cases](../../coda/.x/tests/extensions.md) | [#3537](https://github.com/lyren-lang/lyren/issues/3537) |
 | Bounds that a source states, chapter 31 | Validate the declared resource bound | [#9355](https://github.com/lyren-lang/lyren/issues/9355) |
-| `cast h t`, `transport`, `ua` and `glue` in a program, `RUN.PROG.148` | Erase only checked integer reindexing. Keep computing maps explicit | [#10255](https://github.com/lyren-lang/lyren/issues/10255) |
+| `transport`, `ua` and `glue` in a program | Keep computing maps explicit. Checked integer reindexing already leaves no code | [#10255](https://github.com/lyren-lang/lyren/issues/10255) |
 | Conversions to `float 16` and to `float 128` | Handle destination widths symmetrically | [#9352](https://github.com/lyren-lang/lyren/issues/9352) |
 | Rounding with a mode that the source names | Lower each rounding mode and flags | [#9353](https://github.com/lyren-lang/lyren/issues/9353) |
 | `decimal p s` | Keep arithmetic exact until an explicit rounding operation | [#9354](https://github.com/lyren-lang/lyren/issues/9354) |
