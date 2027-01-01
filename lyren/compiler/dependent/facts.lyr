@@ -352,7 +352,7 @@ let copy_symbols : bytes -> bytes -> u32 -> u32 :=
       copy_symbols pool text (i + 1)
     )
 
-let scope_top : bytes -> u32 :=
+let {super} scope_top : bytes -> u32 :=
   | pool -> size pool - 2
 
 let elision_slot : bytes -> u32 :=
@@ -486,27 +486,6 @@ let {super} push_key : bytes -> u32 -> u32 :=
 let {super} pop_key : bytes -> u32 -> u32 :=
   | pool old -> put (pool, scope_top pool, old)
 
-// Follow keys for identity, but compare and print the same saved spelling.
-let {super} show_reference : bytes -> bytes -> u32 -> u32 :=
-  | b pool key -> (
-    let id := third b key;
-    let _  := match id with
-      | 0 -> 0
-      | _ -> hidden_by b pool key id (get (pool, scope_top pool));
-    show_id b pool id
-  )
-
-let hidden_by : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b pool key id depth -> match depth with
-    | 0 -> 0
-    | _ -> (
-      let inner := get4 (pool, scope_top pool - depth);
-      match true with
-        | _ when inner = key -> 0
-        | _ when same_name b id (third b inner) -> print_text "outer "
-        | _                                     -> hidden_by b pool key id (depth - 4)
-    )
-
 let {super} print_text : bytes -> u32 :=
   | text -> print_slice text 0 (size text)
 
@@ -528,53 +507,80 @@ let {super} pair_note : bytes -> u32 -> u32 -> pair_detail :=
     let a      := third b x;
     let c      := third b y;
     let labels := same_labels b p q;
-    match matching b u v 0 0 8 with
+    let keys   := alloc 72;
+    let _      := put4 (keys, 0, p);
+    let _      := put4 (keys, 4, q);
+    // u and v lie outside the pair's binder, so their table omits its labels.
+    match matching b u v (alloc 72) 0 8 with
       | true  -> match true with
-        | _ when labels               -> endpoint_field b a c p q
-        | _ when matching b a c p q 8 -> only_labels
-        | _                           -> no_pair_detail
+        | _ when labels -> endpoint_field b a c keys 1
+        | _ when matching b a c keys 1 8 -> only_labels
+        | _                              -> no_pair_detail
       | false -> match labels with
         | false -> no_pair_detail
-        | true  -> match matching b a c p q 8 with
-          | true  -> endpoint_field b u v 0 0
+        | true  -> match matching b a c keys 1 8 with
+          | true  -> endpoint_field b u v keys 0
           | false -> no_pair_detail
   )
 
-let endpoint_field : bytes -> u32 -> u32 -> u32 -> u32 -> pair_detail :=
-  | b a c p q -> match tag_of b a with
+let endpoint_field : bytes -> u32 -> u32 -> bytes -> u32 -> pair_detail :=
+  | b a c keys n -> match tag_of b a with
     | 70 when tag_of b c = 70 -> order_field (a, c)
-    | 36 when tag_of b c = 36 -> match matching b (first b a) (first b c) p q 8 with
+    | 36 when tag_of b c = 36 -> match matching b (first b a) (first b c) keys n 8 with
       | true  -> path_field (a, c)
       | false -> no_pair_detail
     | _                       -> no_pair_detail
 
-let matching : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b x y p q fuel -> match true with
+let matching : bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | b x y keys n fuel -> match bound_at x y keys n n with
     | _ when fuel = 0 -> false
-    | _ when x = p    -> y = q
-    | _ when y = q    -> false
+    | i when i < n    -> match x = get4 (keys, 8 * i) with
+      | true  -> y = get4 (keys, 8 * i + 4)
+      | false -> false
     | _ when x = y    -> true
     | _ when tag_of b x = tag_of b y -> match tag_of b x with
       | 2    -> compare_nat b (first b x) (first b y) 0 = 0
       | 3    -> same_constant_universe b x y
-      | 10   -> matching_arguments b x y p q (fuel - 1)
-      | 36   -> matching_fields    b x y p q (fuel - 1)
-      | 68   -> matching_fields    b x y p q (fuel - 1)
-      | 69   -> matching_arguments b x y p q (fuel - 1)
-      | 70   -> matching_arguments b x y p q (fuel - 1)
+      | 10   -> matching_arguments b x y keys n (fuel - 1)
+      | 11   -> matching_binder    b x y keys n (fuel - 1)
+      | 36   -> matching_fields    b x y keys n (fuel - 1)
+      | 68   -> matching_fields    b x y keys n (fuel - 1)
+      | 69   -> matching_arguments b x y keys n (fuel - 1)
+      | 70   -> matching_arguments b x y keys n (fuel - 1)
       | kind -> primitive_type kind
     | _                              -> false
 
+let bound_at : u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | x y keys i n -> match i with
+    | 0 -> n
+    | _ when x = get4 (keys, 8 * i - 8) -> i - 1
+    | _ when y = get4 (keys, 8 * i - 4) -> i - 1
+    | _                                 -> bound_at x y keys (i - 1) n
+
+let matching_binder : bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | b x y keys n fuel -> (
+    let r := first b x;
+    let s := first b y;
+    let _ := put4 (keys, 8 * n, r);
+    let _ := put4 (keys, 8 * n + 4, s);
+    match second b r + second b s with
+      | 0 when arena.braces b r = arena.braces b s ->
+        match matching b (second b x) (second b y) keys n fuel with
+          | false -> false
+          | true  -> matching b (third b x) (third b y) keys (n + 1) fuel
+      | _                                          -> false
+  )
+
 // A sum stores a product, its coefficient and the remaining sum.
 // Check all three fields just as for a path's carrier and endpoints.
-let matching_fields : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b x y p q fuel -> match matching b (third b x) (third b y) p q fuel with
-    | true  -> matching_arguments b x y p q fuel
+let matching_fields : bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | b x y keys n fuel -> match matching b (third b x) (third b y) keys n fuel with
+    | true  -> matching_arguments b x y keys n fuel
     | false -> false
 
-let matching_arguments : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b x y p q fuel -> match matching b (first b x) (first b y) p q fuel with
-    | true  -> matching b (second b x) (second b y) p q fuel
+let matching_arguments : bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | b x y keys n fuel -> match matching b (first b x) (first b y) keys n fuel with
+    | true  -> matching b (second b x) (second b y) keys n fuel
     | false -> false
 
 // The two prefixes supply binding positions for every usage encountered
