@@ -11,7 +11,7 @@ const dir = mkdtempSync('.work/test-command-')
 after(() => rmSync(dir, { recursive: true, force: true }))
 const tasks = ['paired', 'timers', 'batches', 'deadlines']
 const names = ['given', 'moment', 'drawn', ...tasks, 'lanes', 'varied', 'refill', 'twice',
-  'repeated', 'filed', 'heaped']
+  'repeated', 'filed', 'heaped', 'both']
 mkdirSync(dir + '/app')
 writeFileSync(dir + '/.config.lyr', `let env.std.build.(full, member, profile, wasip1, workspace)
 
@@ -128,8 +128,9 @@ function slowly(name, most, { event = 0, fails = 0, last = 6 } = {}) {
   return { ...answer, taken, calls }
 }
 
-// A few lines, a file, and a text that grows on the heap.
-const writers = ['repeated', 'filed', 'heaped']
+// A few lines, a file, a text that grows on the heap, and both streams. The last one writes
+// in two places, and the others in one, which has the loop that waits.
+const writers = ['repeated', 'filed', 'heaped', 'both']
 
 test('a full output is waited for, and every byte comes once', () => {
   for (const name of writers) {
@@ -138,7 +139,7 @@ test('a full output is waited for, and every byte comes once', () => {
       const { taken, calls, status, trapped } = slowly(name, most)
       assert.equal(trapped, false)
       assert.equal(status, 0)
-      assert.equal(taken, whole.out)
+      assert.equal(taken, whole.out + whole.error)
       assert.ok(calls.includes('poll'), name)
       // One call that finds no room comes before a poll, and none turns.
       assert.ok(calls.every((call, i) => call === 'write' || calls[i + 1] === 'write'))

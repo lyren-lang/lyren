@@ -33,6 +33,8 @@ let env.package.graph.wasm
 
 let env.package.graph.setting
 
+let env.package.graph.sends
+
 let env.package.graph.wasm_types
 
 let env.package.graph.room_inputs
@@ -119,10 +121,10 @@ let command : bytes -> u32 -> bool -> u32 -> u32 :=
     let imported    := host_type.number b (streams + wasi_start.wasm_imports b);
     let sender      := imported + count + reads + writes;
     let own         := setting.has_sender b;
-    let waiter      := sender + own;
-    let stopper     := wasi_start.bind b streams (waiter + waits);
+    let helps       := own + setting.has_waiter b;
+    let stopper     := wasi_start.bind b streams (sender + helps);
     // Without a function of its own a `send` calls the one that waits, or `fd_write`.
-    let _ := match own + waits with
+    let _ := match helps with
       | 0 -> setting.set_ends b reads  stopper
       | _ -> setting.set_ends b sender stopper;
     let pages := cells.load4 b places.memory;
@@ -162,7 +164,7 @@ let emit_module :
     let streams     := reads + writes + setting.has_sender b;
     let has_io      := nonzero (streams + setting.has_send b);
     let helpers     := wasi_start.helper_count b;
-    let defined     := count + streams + setting.waits b + helpers;
+    let defined     := count + streams + setting.has_waiter b + helpers;
     let types       := places.other_code;
     let start_types := count + streams + has_io;
     let host_types  := start_types + wasi_start.type_count b;
@@ -172,8 +174,16 @@ let emit_module :
       |> io_types b reads writes has_io
       |> wasi_start.types b
       |> host_type.types b
-      |> table.types b first_ref;
-    let foreign   := wasm_types.section b (first_ref + signatures.number b) types;
+      |> table.types b first_ref
+      |> sends.loop_type b;
+    let last    := first_ref + signatures.number b;
+    let foreign := match setting.sends_alone b with
+      | false -> wasm_types.section b last types
+      | true  -> (
+        let end := wasm_types.section b (last + 1) types;
+        let _   := wasm_types.of b last |> setting.set_turn_type b;
+        end
+      );
     let functions := import_section b reads writes imported (count + streams)
       start_types host_types foreign;
     let main_fn  := names.mark b main_name;
@@ -317,7 +327,7 @@ let polled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let build_code : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b count reads writes scratch codes -> (
-    let own := count + reads + writes + setting.has_sender b + setting.waits b;
+    let own := count + reads + writes + setting.has_sender b + setting.has_waiter b;
     wasm.bodies b (imports.stop b) sizes codes
       |> helper_bodies b count reads writes scratch
       |> wasi_start.bodies b sizes own scratch
@@ -440,7 +450,7 @@ let maybe_import : bytes -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
 let function_section : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b count reads writes start_types start_type to -> (
     let sends := setting.has_sender b;
-    let waits := setting.waits b;
+    let waits := setting.has_waiter b;
     let own   := count + reads + writes + sends;
     let all   := own + waits + wasi_start.helper_count b;
     binary.number b all (setting.checked to)
@@ -588,7 +598,7 @@ let copy_text : bytes -> bytes -> u32 -> u32 -> u32 :=
 let helper_bodies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b count reads writes limit to -> (
     let sends := setting.has_sender b;
-    let waits := setting.waits b;
+    let waits := setting.has_waiter b;
     // What the others call, and the place of the function that waits.
     let host := match waits with
       | 0 -> reads
