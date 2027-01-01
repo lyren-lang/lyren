@@ -138,7 +138,8 @@ See [the room check](../coda/README.md#room-for-next_coda).
     [regions.lyr](regions.lyr), [result_places.lyr](result_places.lyr),
     [boxes.lyr](boxes.lyr), [counts.lyr](counts.lyr) ([counts.md](counts.md)),
     [cells.lyr](cells.lyr), [atomics.lyr](atomics.lyr), [mutexes.lyr](mutexes.lyr)
-    ([local](counts.md#local-mutexes)/[shared](counts.md#shared-mutexes)).
+    ([local](counts.md#local-mutexes)/[shared](counts.md#shared-mutexes)),
+    [channels.lyr](channels.lyr), [met_items.lyr](met_items.lyr).
   - *Numbers & layout:* [comparisons.lyr](comparisons.lyr),
     [operators.lyr](operators.lyr), [bits.lyr](bits.lyr), [integers.lyr](integers.lyr),
     [exact.lyr](exact.lyr), [conversions.lyr](conversions.lyr), [told.lyr](told.lyr),

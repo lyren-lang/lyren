@@ -1,0 +1,104 @@
+// The item of a channel.new that nothing around it tells. Its ends are open, and their
+// origin says which call made them. The first use that tells the item gives it to every
+// local with an end of that origin, in each function that is being lowered.
+//
+// The body of a future can be that use, where the function around it made the channel.
+// The body is lowered once, so a later pass over the function would not meet the item
+// again. The captures of its next future would then be open, and ask for an instance
+// that no pass writes. Keep what was met beside the origin, and lower the function again
+// with it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Owners of entries that are no types, below send_error_owner.
+let channel_start_owner := 65486
+
+let met_item_owner      := 65485
+
+// The origin of open ends: a place behind the entry of the node of a channel.new and the
+// instance that runs it. Two instances of a generic function can send other items
+// through the channel of the same node.
+let channel_start : bytes -> u32 -> u32 -> u32 :=
+  | g node at -> (
+    let _ := wait_part g node at;
+    let _ := wait_part g (load_word g 92) at;
+    entry_kept g channel_start_owner 2 at + 1
+  )
+
+// The node of the channel.new that an origin stands for.
+let channel_start_node : bytes -> u32 -> u32 :=
+  | g origin -> load_word g (product_word (origin + 1))
+
+let met_open_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g ty expected at -> (
+    let from := unlent ty;
+    let into := unlent expected;
+    let _    := match takes_channel g from into with
+      | true  -> meet_channel g (channel_origin g from) (channel_item g into) at
+      | false -> 0;
+    expected
+  )
+
+let meet_channel : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g origin item at -> match true with
+    | _ when origin = 0 -> 0
+    | _ when item = 0   -> 0
+    | _ -> (
+      let _ := keep_met_item g origin item at;
+      retype_channel_locals g origin item 0 (local_count g) at
+    )
+
+let retype_channel_locals : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g origin item i count at -> match i < count with
+    | false -> 0
+    | true  -> (
+      let _ := retype_channel_one g i (local_type g i) origin item at;
+      retype_channel_locals g origin item (i + 1) count at
+    )
+
+let retype_channel_one : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g i ty origin item at -> (
+    let inner := unplaced ty;
+    match true with
+      | _ when opposite (is_channel_end inner) -> 0
+      | _ when 0 < channel_item g inner        -> 0
+      | _ when opposite (channel_origin g inner = origin) -> 0
+      | _ -> (
+        let base := match is_sender inner with
+          | true  -> type_sender_base
+          | false -> type_receiver_base;
+        let fresh := channel_end_type g base item at;
+        let made  := match true with
+          | _ when is_storage ty -> place_of_type fresh
+          | _ when is_loan ty    -> ty - unlent ty + fresh
+          | _                    -> fresh;
+        store_word g (local_record i + 4) made
+      )
+  )
+
+let keep_met_item : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g origin item at -> match met_item g origin 0 with
+    | 0 -> (
+      let _ := wait_part g origin at;
+      let _ := wait_part g item   at;
+      let _ := entry_kept g met_item_owner 2 at;
+      match load_word g (product_word (origin + 2)) with
+        | 0     -> 0
+        | index -> mark_stale g (index - 1)
+    )
+    | _ -> 0
+
+// The item that was met for an origin, or zero, from the entry at place on.
+let met_item : bytes -> u32 -> u32 -> u32 :=
+  | g origin place -> match place < load_word g generate_product_base with
+    | false -> 0
+    | true  -> (
+      let entry := product_word place;
+      let met   := match load_word g (entry + 4) = met_item_owner with
+        | true  -> load_word g (entry + 8) = origin
+        | false -> false;
+      match met with
+        | true  -> load_word g (entry + 12)
+        | false -> met_item g origin (place + 2 + load_word g entry)
+    )
