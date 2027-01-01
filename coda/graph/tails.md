@@ -239,6 +239,11 @@ call. There each word that an arm keeps over a call gets a name, however few the
 Then the way without a call has no value in a saved register or a slot, and
 [the frame](../machine/framing.lyr) opens behind it.
 
+Each new row in a split also needs a value number in the function. Reserve
+the names on entry and exit together. With only the first, the original
+value would still live across the call. Arms that share an exit can use
+one name there, so a single free number can still suffice for another arm.
+
 Where an arm with a call leads back to the other way, the frame is open behind it on both
 ways. So new names there would only move values, and `groups` of
 [the library](../../.x/bench/std/README.md) took 1.9% more instructions with them. In
