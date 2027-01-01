@@ -1,0 +1,365 @@
+let env.core.(proof.(elim, refl), universe.(type))
+let env.std.proof.path.(symm, trans)
+let env.lawful_monads.(
+  lawful, identity, state, stateful, unit, done, put, option, none, some, optional,
+)
+
+// Monad transformers add an effect to any lawful monad m. StateT passes a state
+// along, OptionT lets a computation fail, and ReaderT reads an environment. Each gives
+// a lawful monad again, and each lift of a computation of m keeps pure and bind, so a
+// program can use the laws of m inside the larger monad. StateT keeps the laws of
+// reads and writes. The order of two transformers matters: over Option a failure
+// forgets the writes before it, while OptionT over the state keeps them, as a parser
+// that backtracks must choose.
+
+// funext, as in logic.lyr.
+let funext :
+  ∀ {a : type 0} {b : a -> type 0} {f g : ∀ (x : a) -> b x} ->
+    (∀ (x : a) -> f x = g x) -> f = g :=
+  | h -> (| i x -> h x i)
+
+// Two continuations that agree at each value give the same bind.
+let under :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) (x : m a) (k l : a -> m b) ->
+    (∀ (y : a) -> k y = l y) -> t.bind a b x k = t.bind a b x l := opaque
+      | m t a b x k l h -> (| i -> t.bind a b x (| (y : a) -> h y i))
+
+// StateT: a computation with a state s in m takes the state to a computation of m of
+// a result and the next state.
+let {pub} state_t : type 0 -> (type 0 -> type 0) -> type 0 -> type 0 :=
+  | s m a -> s -> m (a, s)
+
+// StateT.instLawfulMonad
+let {pub} state_lawful :
+  ∀ (s : type 0) (m : type 0 -> type 0) -> lawful m -> lawful (state_t s m) :=
+  | s m t -> (
+    | a x q     -> t.pure (a, s) (x, q),
+    | a b x f q -> t.bind (a, s) (b, s) (x q) (| (p : (a, s)) -> f p.0 p.1),
+    | a b x f   ->
+      funext (
+        | (q : s) -> t.pure_bind (a, s) (b, s) (x, q) (| (p : (a, s)) -> f p.0 p.1)
+      ),
+    | a x -> funext (| (q : s) -> t.bind_pure (a, s) (x q)),
+    | a b c x f g ->
+      funext (
+        | (q : s) ->
+          t.bind_assoc (a, s) (b, s) (c, s) (x q) (| (p : (a, s)) -> f p.0 p.1) (
+            | (p : (b, s)) -> g p.0 p.1
+          )
+      ),
+  )
+
+// StateT.lift runs a computation of m and keeps the state.
+let {pub} state_lift :
+  ∀ (s : type 0) (m : type 0 -> type 0) (t : lawful m) (a : type 0) ->
+    m a -> state_t s m a :=
+  | s m t a x q -> t.bind a (a, s) x (| (y : a) -> t.pure (a, s) (y, q))
+
+// The lift keeps pure (LawfulMonadLift.monadLift_pure).
+let {pub} state_lift_pure :
+  ∀ (s : type 0) (m : type 0 -> type 0) (t : lawful m) (a : type 0) (x : a) ->
+    state_lift s m t a (t.pure a x) = (state_lawful s m t).pure a x := opaque
+      | s m t a x ->
+        funext (| (q : s) -> t.pure_bind a (a, s) x (| (y : a) -> t.pure (a, s) (y, q)))
+
+// And bind (LawfulMonadLift.monadLift_bind).
+let {pub} state_lift_bind :
+  ∀ (s : type 0) (m : type 0 -> type 0) (t : lawful m) (a b : type 0) (x : m a)
+      (f : a -> m b) ->
+    state_lift s m t b (
+      t.bind a b x f
+    ) = (state_lawful s m t).bind a b (state_lift s m t a x) (
+      | (y : a) -> state_lift s m t b (f y)
+    ) :=
+  opaque
+    | s m t a b x f ->
+      funext (
+        | (q : s) ->
+          trans (t.bind_assoc a b (b, s) x f (| (z : b) -> t.pure (b, s) (z, q))) (
+            symm (
+              trans (
+                t.bind_assoc a (a, s) (b, s) x (| (y : a) -> t.pure (a, s) (y, q)) (
+                  | (p : (a, s)) -> state_lift s m t b (f p.0) p.1
+                )
+              ) (
+                under m t a (b, s) x (
+                  | (y : a) ->
+                    t.bind (a, s) (b, s) (t.pure (a, s) (y, q)) (
+                      | (p : (a, s)) -> state_lift s m t b (f p.0) p.1
+                    )
+                ) (| (y : a) -> state_lift s m t b (f y) q) (
+                  | (y : a) ->
+                    t.pure_bind (a, s) (b, s) (y, q) (
+                      | (p : (a, s)) -> state_lift s m t b (f p.0) p.1
+                    )
+                )
+              )
+            )
+          )
+      )
+
+// Over the identity monad StateT has the pure and bind of the state monad of
+// lawful_monads.lyr.
+let {pub} state_of_identity :
+  ∀ (s : type 0) ->
+    (
+      (state_lawful s (| (a : type 0) -> a) identity).pure = (stateful s).pure,
+      (state_lawful s (| (a : type 0) -> a) identity).bind = (stateful s).bind,
+    ) :=
+  opaque
+    | s -> (refl, refl)
+
+// Reads and writes of the state in StateT.
+let {pub} get_t :
+  ∀ (s : type 0) (m : type 0 -> type 0) (t : lawful m) -> state_t s m s :=
+  | s m t q -> t.pure (s, s) (q, q)
+
+let {pub} put_t :
+  ∀ (s : type 0) (m : type 0 -> type 0) (t : lawful m) -> s -> state_t s m unit :=
+  | s m t v q -> t.pure (unit, s) (done, v)
+
+// The laws of Gibbons and Hinze hold in StateT over each lawful monad. The second write
+// wins.
+let {pub} put_put_t :
+  ∀ (s : type 0) (m : type 0 -> type 0) (t : lawful m) (v w : s) ->
+    (state_lawful s m t).bind unit unit (put_t s m t v) (| (z : unit) -> put_t s m t w)
+      = put_t s m t w :=
+  opaque
+    | s m t v w ->
+      funext (
+        | (q : s) ->
+          t.pure_bind (unit, s) (unit, s) (done, v) (
+            | (p : (unit, s)) -> put_t s m t w p.1
+          )
+      )
+
+// A read after a write gives what was written.
+let {pub} put_get_t :
+  ∀ (s : type 0) (m : type 0 -> type 0) (t : lawful m) (v : s) ->
+    (state_lawful s m t).bind unit s (put_t s m t v) (
+      | (z : unit) -> get_t s m t
+    ) = (state_lawful s m t).bind unit s (put_t s m t v) (
+      | (z : unit) -> (state_lawful s m t).pure s v
+    ) :=
+  opaque
+    | s m t v ->
+      funext (
+        | (q : s) ->
+          trans (
+            t.pure_bind (unit, s) (s, s) (done, v) (
+              | (p : (unit, s)) -> get_t s m t p.1
+            )
+          ) (
+            symm (
+              t.pure_bind (unit, s) (s, s) (done, v) (
+                | (p : (unit, s)) -> t.pure (s, s) (v, p.1)
+              )
+            )
+          )
+      )
+
+// Writing back what was read changes nothing.
+let {pub} get_put_t :
+  ∀ (s : type 0) (m : type 0 -> type 0) (t : lawful m) ->
+    (state_lawful s m t).bind s unit (get_t s m t) (put_t s m t)
+      = (state_lawful s m t).pure unit done :=
+  opaque
+    | s m t ->
+      funext (
+        | (q : s) ->
+          t.pure_bind (s, s) (unit, s) (q, q) (| (p : (s, s)) -> put_t s m t p.0 p.1)
+      )
+
+// Two reads give the same value.
+let {pub} get_get_t :
+  ∀ (s : type 0) (m : type 0 -> type 0) (t : lawful m) (a : type 0)
+      (k : s -> s -> state_t s m a) ->
+    (state_lawful s m t).bind s a (get_t s m t) (
+      | (v : s) -> (state_lawful s m t).bind s a (get_t s m t) (k v)
+    ) = (state_lawful s m t).bind s a (get_t s m t) (| (v : s) -> k v v) :=
+  opaque
+    | s m t a k ->
+      funext (
+        | (q : s) ->
+          trans (
+            t.pure_bind (s, s) (a, s) (q, q) (
+              | (p : (s, s)) -> (state_lawful s m t).bind s a (get_t s m t) (k p.0) p.1
+            )
+          ) (
+            trans (t.pure_bind (s, s) (a, s) (q, q) (| (p : (s, s)) -> k q p.0 p.1)) (
+              symm (t.pure_bind (s, s) (a, s) (q, q) (| (p : (s, s)) -> k p.0 p.0 p.1))
+            )
+          )
+      )
+
+// OptionT: a computation of m whose result may be missing.
+let {pub} option_t : (type 0 -> type 0) -> type 0 -> type 0 :=
+  | m a -> m (option a)
+
+// What OptionT does with a result: stop if there is none, or go on with the value.
+let {pub} next :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) ->
+    (a -> m (option b)) -> option a -> m (option b) :=
+  | m t a b f o -> elim (| (y : option a) -> m (option b)) (t.pure (option b) none) f o
+
+// OptionT.instLawfulMonad
+let {pub} option_lawful : ∀ (m : type 0 -> type 0) -> lawful m -> lawful (option_t m) :=
+  | m t -> (
+    | a x     -> t.pure (option a) (some x),
+    | a b x f -> t.bind (option a) (option b) x (next m t a b f),
+    | a b x f -> t.pure_bind (option a) (option b) (some x) (next m t a b f),
+    | a x     ->
+      trans (
+        under m t (option a) (option a) x (
+          next m t a a (| (y : a) -> t.pure (option a) (some y))
+        ) (t.pure (option a)) (
+          | (o : option a) ->
+            elim (
+              | (y : option a) ->
+                next m t a a (| (z : a) -> t.pure (option a) (some z)) y
+                  = t.pure (option a) y
+            ) refl (| (z : a) -> refl) o
+        )
+      ) (t.bind_pure (option a) x),
+    | a b c x f g ->
+      trans (
+        t.bind_assoc (option a) (option b) (option c) x (next m t a b f) (
+          next m t b c g
+        )
+      ) (
+        under m t (option a) (option c) x (
+          | (o : option a) ->
+            t.bind (option b) (option c) (next m t a b f o) (next m t b c g)
+        ) (
+          next m t a c (
+            | (y : a) -> t.bind (option b) (option c) (f y) (next m t b c g)
+          )
+        ) (
+          | (o : option a) ->
+            elim (
+              | (y : option a) ->
+                t.bind (option b) (option c) (
+                  next m t a b f y
+                ) (
+                  next m t b c g
+                ) = next m t a c (
+                  | (z : a) -> t.bind (option b) (option c) (f z) (next m t b c g)
+                ) y
+            ) (
+              t.pure_bind (option b) (option c) none (next m t b c g)
+            ) (| (z : a) -> refl) o
+        )
+      ),
+  )
+
+// OptionT.fail: a computation without a result.
+let {pub} failure :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a : type 0) -> option_t m a :=
+  | m t a -> t.pure (option a) none
+
+// A failure skips what follows.
+let {pub} failure_skips :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) (f : a -> option_t m b) ->
+    (option_lawful m t).bind a b (failure m t a) f = failure m t b := opaque
+      | m t a b f -> t.pure_bind (option a) (option b) none (next m t a b f)
+
+// OptionT.lift gives each result of m.
+let {pub} option_lift :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a : type 0) -> m a -> option_t m a :=
+  | m t a x -> t.bind a (option a) x (| (y : a) -> t.pure (option a) (some y))
+
+// The lift keeps pure and bind.
+let {pub} option_lift_pure :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a : type 0) (x : a) ->
+    option_lift m t a (t.pure a x) = (option_lawful m t).pure a x := opaque
+      | m t a x -> t.pure_bind a (option a) x (| (y : a) -> t.pure (option a) (some y))
+
+let {pub} option_lift_bind :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) (x : m a) (f : a -> m b) ->
+    option_lift m t b (
+      t.bind a b x f
+    ) = (option_lawful m t).bind a b (option_lift m t a x) (
+      | (y : a) -> option_lift m t b (f y)
+    ) :=
+  opaque
+    | m t a b x f ->
+      trans (
+        t.bind_assoc a b (option b) x f (| (z : b) -> t.pure (option b) (some z))
+      ) (
+        symm (
+          trans (
+            t.bind_assoc a (option a) (option b) x (
+              | (y : a) -> t.pure (option a) (some y)
+            ) (next m t a b (| (y : a) -> option_lift m t b (f y)))
+          ) (
+            under m t a (option b) x (
+              | (y : a) ->
+                t.bind (option a) (option b) (t.pure (option a) (some y)) (
+                  next m t a b (| (z : a) -> option_lift m t b (f z))
+                )
+            ) (| (y : a) -> option_lift m t b (f y)) (
+              | (y : a) ->
+                t.pure_bind (option a) (option b) (some y) (
+                  next m t a b (| (z : a) -> option_lift m t b (f z))
+                )
+            )
+          )
+        )
+      )
+
+// ReaderT: a computation of m that reads an environment r.
+let {pub} reader_t : type 0 -> (type 0 -> type 0) -> type 0 -> type 0 :=
+  | r m a -> r -> m a
+
+// ReaderT.instLawfulMonad
+let {pub} reader_lawful :
+  ∀ (r : type 0) (m : type 0 -> type 0) -> lawful m -> lawful (reader_t r m) :=
+  | r m t -> (
+    | a x e     -> t.pure a x,
+    | a b x f e -> t.bind a b (x e) (| (y : a) -> f y e),
+    | a b x f   -> funext (| (e : r) -> t.pure_bind a b x (| (y : a) -> f y e)),
+    | a x       -> funext (| (e : r) -> t.bind_pure a (x e)),
+    | a b c x f g ->
+      funext (
+        | (e : r) -> t.bind_assoc a b c (x e) (| (y : a) -> f y e) (| (z : b) -> g z e)
+      ),
+  )
+
+// ReaderT.lift ignores the environment. It keeps pure and bind by computation.
+let {pub} reader_lift :
+  ∀ (r : type 0) (m : type 0 -> type 0) (t : lawful m) (a : type 0) ->
+    m a -> reader_t r m a :=
+  | r m t a x e -> x
+
+let {pub} reader_lift_laws :
+  ∀ (r : type 0) (m : type 0 -> type 0) (t : lawful m) (a b : type 0) (x : a) (y : m a)
+      (f : a -> m b) ->
+    (
+      reader_lift r m t a (t.pure a x) = (reader_lawful r m t).pure a x,
+      reader_lift r m t b (
+        t.bind a b y f
+      ) = (reader_lawful r m t).bind a b (reader_lift r m t a y) (
+        | (z : a) -> reader_lift r m t b (f z)
+      ),
+    ) :=
+  opaque
+    | r m t a b x y f -> (refl, refl)
+
+// The order of two transformers matters. StateT over Option forgets the write before a
+// failure, since the state comes with the result.
+let {pub} failure_forgets :
+  ∀ (s : type 0) (v q : s) ->
+    (state_lawful s option optional).bind unit unit (put_t s option optional v) (
+      | (z : unit) (u : s) -> none
+    ) q = none :=
+  opaque
+    | s v q -> refl
+
+// OptionT over the state keeps it, since the state comes with each outcome.
+let {pub} failure_keeps :
+  ∀ (s : type 0) (v q : s) ->
+    (option_lawful (state s) (stateful s)).bind unit unit (
+      option_lift (state s) (stateful s) unit (put s v)
+    ) (| (z : unit) -> failure (state s) (stateful s) unit) q = (none, v) :=
+  opaque
+    | s v q -> refl

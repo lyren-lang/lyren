@@ -147,6 +147,7 @@ must fail in its last line:
 | `reject/streams` | E38 at `map_iterate` for the stream of iterate from the same start, although map moves each value one step on |
 | `reject/lawful_monads` | E38 at `put_put` for two writes in the other order, although the second write wins |
 | `reject/lenses` | E38 at `put_put` for the lens that counts the writes that change the view, although this lens satisfies `get_put` |
+| `reject/transformers` | E38 at `bind_pure` at each state for a StateT bind that runs the rest from the first state, which forgets each write |
 | `reject/excluded_middle` | E38 at a proof by contradiction for a type that is no proposition |
 | `reject/bernstein` | E38 at a bijection between two sets that have any functions to each other |
 | `reject/small` | E38 at the intersection of a set of sets in the universe of these sets |
