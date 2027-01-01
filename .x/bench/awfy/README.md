@@ -55,6 +55,9 @@ with `--interpret` to check the version windows, including a failed command.
 To check that a round still does all its work, try these changes in separate
 scratch copies and build each with `lyr build --dialect full`.
 
+- In [bounce.lyr](bounce.lyr), replace `horizontal | vertical` with
+  `horizontal + vertical`. Expect `Bounce 0`. A ball that crosses two walls
+  in one step must reverse both velocities but count as just one bounce.
 - In [sieve.lyr](sieve.lyr), change the 125 batches of 40 flags to 124 or 126.
   Both must print `Sieve 0`. An extra batch leaves the first 5,000 flags and the
   count of 669 primes unchanged.
