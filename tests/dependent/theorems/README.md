@@ -127,6 +127,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [algebras.lyr](algebras.lyr) | adjoints.lyr | The map of an initial algebra of a functor is an isomorphism (Lambek), and an arrow that keeps the maps of two algebras takes the fold of the initial one to the other fold (fusion). So an inductive type is the same as one step of it |
 | [folds.lyr](folds.lyr) | algebras.lyr, list_sets.lyr | Lists are the initial algebra of one step, which is the end or an element and the rest. So foldr is the only function with its two equations (Hutton), a function that turns each step of one foldr into a step of another passes through it, and a map and then a fold are one loop (deforestation) |
 | [streams.lyr](streams.lyr) | path.lyr | Streams are the final coalgebra of a value and what follows: a state machine that gives a value and its next state unfolds into exactly one stream that keeps both, and two streams that a bisimulation relates are equal (`Stream'.corec`, `Stream'.eq_of_bisim`). So equations of lazy streams hold if the two sides step alike, as `map f (iterate f x) = iterate f (f x)`. The Fibonacci numbers come from a machine that keeps two of them, and no bisimulation relates the numbers from 0 to those from 1 |
+| [lawful_monads.lyr](lawful_monads.lyr) | path.lyr, sequence.lyr | The three laws of pure and bind give the laws of map, seq and Kleisli composition (`LawfulMonad.mk'`, `KleisliCat`), and join flattens two layers with the laws of a monoid. Identity, state, failure, counted steps, continuations and lists are lawful monads, and reads and writes of a state have the laws of Gibbons and Hinze. A traversal with one step for each element takes as many steps as the list has elements |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
 | [bernstein.lyr](bernstein.lyr) | excluded_middle.lyr | With that input, two sets with a one-to-one function to each other have one that also reaches each element (Schröder and Bernstein) |
 | [small.lyr](small.lyr) | excluded_middle.lyr | With that input, each proposition of `type 1` has an equivalent one in `type 0` |
@@ -663,6 +664,14 @@ fails, the log shows the first line of the reply of the checker below its name.
   takes the value there. `unique` relates a stream that keeps the machine to its unfold
   at the same state, which is a bisimulation. `apart` shows that no bisimulation relates
   the numbers from 0 to those from 1, whose heads differ.
+- **Lawful monads.** lawful_monads.lyr takes a monad on `type 0` by its pure and bind,
+  as `Monad` in Lean, and defines map and seq by them. So `bind_pure_comp` and
+  `bind_map` hold by definition, and `id_map` follows from `bind_pure`, because the
+  checker has eta for functions. `under` turns a path at each value into a path between
+  two binds. The laws of the state, counting and continuation monads hold by `refl`,
+  with eta for pairs. The list monad needs `append_nil` for `pure_bind` and induction for
+  the other two laws. The applicative laws are those of Haskell; with `pure_seq` the
+  last one is `seq_assoc` of Lean.
 - **Parallel loops.** The third homomorphism theorem in lists.lyr takes one more input:
   a function that gives some list for each result, so that the loop has this result for
   the list again. Classical logic with choice always has one. The operation that joins

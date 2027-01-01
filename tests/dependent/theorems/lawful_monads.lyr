@@ -1,0 +1,584 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.sequence.(list, nil, cons)
+let env.std.proof.path.(cong, symm, trans)
+
+// Lawful monads on types, as Lean states them. pure returns a value, and bind runs a
+// computation and passes its result on. The three laws of the two give the laws of
+// the functor, the applicative functor and the Kleisli category of the monad
+// (LawfulMonad.mk'), and join flattens two layers with the laws of a monoid. Do
+// notation and the rewrites of a compiler rely on these laws.
+//
+// Identity, state with the laws of reads and writes, failure, counted steps,
+// continuations and lists each have a lawful monad. A traversal of a list with one
+// step for each element takes as many steps as the list has elements.
+
+// Monad.pure, Monad.bind and LawfulMonad.pure_bind, bind_pure and bind_assoc.
+let {pub} lawful : (type 0 -> type 0) -> type 1 :=
+  | m -> (
+    pure       : ∀ (a : type 0) -> a -> m a,
+    bind       : ∀ (a b : type 0) -> m a -> (a -> m b) -> m b,
+    pure_bind  : ∀ (a b : type 0) (x : a) (f : a -> m b) -> bind a b (pure a x) f = f x,
+    bind_pure  : ∀ (a : type 0) (x : m a) -> bind a a x (pure a) = x,
+    bind_assoc :
+      ∀ (a b c : type 0) (x : m a) (f : a -> m b) (g : b -> m c) ->
+        bind b c (bind a b x f) g = bind a c x (| (y : a) -> bind b c (f y) g),
+  )
+
+// LawfulMonad.bind_pure_comp as the definition of Functor.map.
+let {pub} map :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) -> (a -> b) -> m a -> m b :=
+  | m t a b f x -> t.bind a b x (| (y : a) -> t.pure b (f y))
+
+// LawfulFunctor.id_map
+let {pub} id_map :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a : type 0) (x : m a) ->
+    map m t a a (| (y : a) -> y) x = x := opaque
+      | m t a x -> t.bind_pure a x
+
+// Two continuations that agree at each value give the same bind.
+let under :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) (x : m a) (k l : a -> m b) ->
+    (∀ (y : a) -> k y = l y) -> t.bind a b x k = t.bind a b x l := opaque
+      | m t a b x k l h -> (| i -> t.bind a b x (| (y : a) -> h y i))
+
+// bind_map_left: a bind after a map applies the function first.
+let {pub} bind_map_left :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b c : type 0) (f : a -> b) (x : m a)
+      (k : b -> m c) ->
+    t.bind b c (map m t a b f x) k = t.bind a c x (| (y : a) -> k (f y)) := opaque
+      | m t a b c f x k ->
+        trans (t.bind_assoc a b c x (| (y : a) -> t.pure b (f y)) k) (
+          under m t a c x (
+            | (y : a) -> t.bind b c (t.pure b (f y)) k
+          ) (| (y : a) -> k (f y)) (| (y : a) -> t.pure_bind b c (f y) k)
+        )
+
+// LawfulFunctor.comp_map
+let {pub} comp_map :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b c : type 0) (f : a -> b) (g : b -> c)
+      (x : m a) ->
+    map m t a c (| (y : a) -> g (f y)) x = map m t b c g (map m t a b f x) := opaque
+      | m t a b c f g x ->
+        symm (bind_map_left m t a b c f x (| (z : b) -> t.pure c (g z)))
+
+// map_bind: a map after a bind applies to each result.
+let {pub} map_bind :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b c : type 0) (x : m a) (k : a -> m b)
+      (f : b -> c) ->
+    map m t b c f (t.bind a b x k) = t.bind a c x (| (y : a) -> map m t b c f (k y)) :=
+  opaque
+    | m t a b c x k f -> t.bind_assoc a b c x k (| (z : b) -> t.pure c (f z))
+
+// Seq runs the functions, then the values, and applies each function to each value.
+// LawfulMonad.bind_map holds by this definition.
+let {pub} ap :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) -> m (a -> b) -> m a -> m b :=
+  | m t a b g x -> t.bind (a -> b) b g (| (h : a -> b) -> map m t a b h x)
+
+// LawfulApplicative.pure_seq
+let {pub} pure_seq :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) (g : a -> b) (x : m a) ->
+    ap m t a b (t.pure (a -> b) g) x = map m t a b g x := opaque
+      | m t a b g x -> t.pure_bind (a -> b) b g (| (h : a -> b) -> map m t a b h x)
+
+// LawfulApplicative.map_pure
+let {pub} map_pure :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) (g : a -> b) (x : a) ->
+    map m t a b g (t.pure a x) = t.pure b (g x) := opaque
+      | m t a b g x -> t.pure_bind a b x (| (y : a) -> t.pure b (g y))
+
+// The four laws of an applicative functor in Haskell. Identity: pure id <*> v = v
+let {pub} ap_identity :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a : type 0) (x : m a) ->
+    ap m t a a (t.pure (a -> a) (| (y : a) -> y)) x = x := opaque
+      | m t a x ->
+        trans (
+          t.pure_bind (a -> a) a (| (y : a) -> y) (| (h : a -> a) -> map m t a a h x)
+        ) (id_map m t a x)
+
+// Homomorphism: pure f <*> pure x = pure (f x)
+let {pub} ap_homomorphism :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) (f : a -> b) (x : a) ->
+    ap m t a b (t.pure (a -> b) f) (t.pure a x) = t.pure b (f x) := opaque
+      | m t a b f x ->
+        trans (
+          t.pure_bind (a -> b) b f (| (h : a -> b) -> map m t a b h (t.pure a x))
+        ) (t.pure_bind a b x (| (y : a) -> t.pure b (f y)))
+
+// Interchange: u <*> pure y = pure (| h -> h y) <*> u
+let {pub} ap_interchange :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) (u : m (a -> b)) (y : a) ->
+    ap m t a b u (t.pure a y)
+      = ap m t (a -> b) b (t.pure ((a -> b) -> b) (| (h : a -> b) -> h y)) u :=
+  opaque
+    | m t a b u y ->
+      trans (
+        under m t (a -> b) b u (
+          | (h : a -> b) -> map m t a b h (t.pure a y)
+        ) (| (h : a -> b) -> t.pure b (h y)) (
+          | (h : a -> b) -> t.pure_bind a b y (| (z : a) -> t.pure b (h z))
+        )
+      ) (
+        symm (
+          t.pure_bind ((a -> b) -> b) b (| (h : a -> b) -> h y) (
+            | (k : (a -> b) -> b) -> map m t (a -> b) b k u
+          )
+        )
+      )
+
+let {pub} compose : ∀ (a b c : type 0) -> (b -> c) -> (a -> b) -> a -> c :=
+  | a b c f g x -> f (g x)
+
+// Both sides of the law of composition run u, then v, then w.
+let nested :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b c : type 0) ->
+    m (b -> c) -> m (a -> b) -> m a -> m c :=
+  | m t a b c u v w ->
+    t.bind (b -> c) c u (
+      | (f : b -> c) ->
+        t.bind (a -> b) c v (| (g : a -> b) -> map m t a c (compose a b c f g) w)
+    )
+
+// pure compose <*> u <*> v
+let composed_first :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b c : type 0) (u : m (b -> c))
+      (v : m (a -> b)) ->
+    ap m t (a -> b) (a -> c) (
+      ap m t (b -> c) ((a -> b) -> a -> c) (
+        t.pure ((b -> c) -> (a -> b) -> a -> c) (compose a b c)
+      ) u
+    ) v = t.bind (b -> c) (a -> c) u (
+      | (f : b -> c) -> map m t (a -> b) (a -> c) (compose a b c f) v
+    ) :=
+  opaque
+    | m t a b c u v ->
+      trans (
+        cong (| (z : m ((a -> b) -> a -> c)) -> ap m t (a -> b) (a -> c) z v) (
+          t.pure_bind (
+            (b -> c) -> (a -> b) -> a -> c
+          ) ((a -> b) -> a -> c) (compose a b c) (
+            | (h : (b -> c) -> (a -> b) -> a -> c) ->
+              map m t (b -> c) ((a -> b) -> a -> c) h u
+          )
+        )
+      ) (
+        bind_map_left m t (b -> c) ((a -> b) -> a -> c) (a -> c) (compose a b c) u (
+          | (k : (a -> b) -> a -> c) -> map m t (a -> b) (a -> c) k v
+        )
+      )
+
+let composed_left :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b c : type 0) (u : m (b -> c))
+      (v : m (a -> b)) (w : m a) ->
+    ap m t a c (
+      ap m t (a -> b) (a -> c) (
+        ap m t (b -> c) ((a -> b) -> a -> c) (
+          t.pure ((b -> c) -> (a -> b) -> a -> c) (compose a b c)
+        ) u
+      ) v
+    ) w = nested m t a b c u v w :=
+  opaque
+    | m t a b c u v w ->
+      trans (
+        cong (| (z : m (a -> c)) -> ap m t a c z w) (composed_first m t a b c u v)
+      ) (
+        trans (
+          t.bind_assoc (b -> c) (a -> c) c u (
+            | (f : b -> c) -> map m t (a -> b) (a -> c) (compose a b c f) v
+          ) (| (h : a -> c) -> map m t a c h w)
+        ) (
+          under m t (b -> c) c u (
+            | (f : b -> c) ->
+              t.bind (a -> c) c (
+                map m t (a -> b) (a -> c) (compose a b c f) v
+              ) (| (h : a -> c) -> map m t a c h w)
+          ) (
+            | (f : b -> c) ->
+              t.bind (a -> b) c v (| (g : a -> b) -> map m t a c (compose a b c f g) w)
+          ) (
+            | (f : b -> c) ->
+              bind_map_left m t (a -> b) (a -> c) c (compose a b c f) v (
+                | (h : a -> c) -> map m t a c h w
+              )
+          )
+        )
+      )
+
+let composed_right :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b c : type 0) (u : m (b -> c))
+      (v : m (a -> b)) (w : m a) ->
+    ap m t b c u (ap m t a b v w) = nested m t a b c u v w := opaque
+      | m t a b c u v w ->
+        under m t (b -> c) c u (| (f : b -> c) -> map m t b c f (ap m t a b v w)) (
+          | (f : b -> c) ->
+            t.bind (a -> b) c v (| (g : a -> b) -> map m t a c (compose a b c f g) w)
+        ) (
+          | (f : b -> c) ->
+            trans (map_bind m t (a -> b) b c v (| (g : a -> b) -> map m t a b g w) f) (
+              under m t (a -> b) c v (
+                | (g : a -> b) -> map m t b c f (map m t a b g w)
+              ) (
+                | (g : a -> b) -> map m t a c (compose a b c f g) w
+              ) (| (g : a -> b) -> symm (comp_map m t a b c g f w))
+            )
+        )
+
+// Composition: pure compose <*> u <*> v <*> w = u <*> (v <*> w). With pure_seq this is
+// LawfulApplicative.seq_assoc.
+let {pub} ap_composition :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b c : type 0) (u : m (b -> c))
+      (v : m (a -> b)) (w : m a) ->
+    ap m t a c (
+      ap m t (a -> b) (a -> c) (
+        ap m t (b -> c) ((a -> b) -> a -> c) (
+          t.pure ((b -> c) -> (a -> b) -> a -> c) (compose a b c)
+        ) u
+      ) v
+    ) w = ap m t b c u (ap m t a b v w) :=
+  opaque
+    | m t a b c u v w ->
+      trans (composed_left m t a b c u v w) (symm (composed_right m t a b c u v w))
+
+// Kleisli composition, f >=> g, and its laws as a category
+// (CategoryTheory.KleisliCat).
+let {pub} fish :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b c : type 0) ->
+    (a -> m b) -> (b -> m c) -> a -> m c :=
+  | m t a b c f g y -> t.bind b c (f y) g
+
+let {pub} pure_fish :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) (f : a -> m b) ->
+    fish m t a a b (t.pure a) f = f := opaque
+  | m t a b f -> (| i -> | (y : a) -> t.pure_bind a b y f i)
+
+let {pub} fish_pure :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) (f : a -> m b) ->
+    fish m t a b b f (t.pure b) = f := opaque
+  | m t a b f -> (| i -> | (y : a) -> t.bind_pure b (f y) i)
+
+let {pub} fish_assoc :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b c d : type 0) (f : a -> m b)
+    (g : b -> m c) (h : c -> m d) ->
+      fish m t a c d (fish m t a b c f g) h =
+        fish m t a b d f (fish m t b c d g h) :=
+  opaque
+    | m t a b c d f g h -> (| i -> | (y : a) -> t.bind_assoc b c d (f y) g h i)
+
+// Monad.join flattens two layers. With pure it has the laws of a monoid, as a monad on
+// a category has them (monads.lyr).
+let {pub} join :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a : type 0) -> m (m a) -> m a :=
+  | m t a x -> t.bind (m a) a x (| (y : m a) -> y)
+
+let {pub} join_pure :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a : type 0) (x : m a) ->
+    join m t a (t.pure (m a) x) = x := opaque
+      | m t a x -> t.pure_bind (m a) a x (| (y : m a) -> y)
+
+let {pub} join_map_pure :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a : type 0) (x : m a) ->
+    join m t a (map m t a (m a) (t.pure a) x) = x := opaque
+      | m t a x ->
+        trans (
+          bind_map_left m t a (m a) a (t.pure a) x (| (y : m a) -> y)
+        ) (t.bind_pure a x)
+
+let {pub} join_join :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a : type 0) (x : m (m (m a))) ->
+    join m t a (join m t (m a) x)
+      = join m t a (map m t (m (m a)) (m a) (join m t a) x) :=
+  opaque
+    | m t a x ->
+      trans (
+        t.bind_assoc (m (m a)) (m a) a x (| (y : m (m a)) -> y) (| (y : m a) -> y)
+      ) (symm (bind_map_left m t (m (m a)) (m a) a (join m t a) x (| (y : m a) -> y)))
+
+// And bind is a map followed by join.
+let {pub} bind_join :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) (x : m a) (f : a -> m b) ->
+    t.bind a b x f = join m t b (map m t a (m b) f x) := opaque
+      | m t a b x f -> symm (bind_map_left m t a (m b) b f x (| (y : m b) -> y))
+
+// Instances. The identity monad runs a plain function.
+let {pub} identity : lawful (| (a : type 0) -> a) := (
+  | a x         -> x,
+  | a b x f     -> f x,
+  | a b x f     -> refl,
+  | a x         -> refl,
+  | a b c x f g -> refl,
+)
+
+// A computation with a state s takes the state to a result and the next state.
+let {pub} state : type 0 -> type 0 -> type 0 :=
+  | s a -> s -> (a, s)
+
+let {pub} stateful : ∀ (s : type 0) -> lawful (state s) :=
+  | s -> (
+    | a x u       -> (x, u),
+    | a b x f u   -> f (x u).0 (x u).1,
+    | a b x f     -> refl,
+    | a x         -> refl,
+    | a b c x f g -> refl,
+  )
+
+let {pub} unit : type 0 := (
+  | done
+)
+
+let {pub} get : ∀ (s : type 0) -> state s s :=
+  | s u -> (u, u)
+
+let {pub} put : ∀ (s : type 0) -> s -> state s unit :=
+  | s v u -> (done, v)
+
+// then x y runs x and then y, and keeps the result of y.
+let {pub} then :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) -> m a -> m b -> m b :=
+  | m t a b x y -> t.bind a b x (| (z : a) -> y)
+
+// The laws of reads and writes that equational reasoning about a state uses (Gibbons
+// and Hinze). The second write wins.
+let {pub} put_put :
+  ∀ (s : type 0) (v w : s) ->
+    then (state s) (stateful s) unit unit (put s v) (put s w) = put s w := opaque
+      | s v w -> refl
+
+// A read after a write gives what was written.
+let {pub} put_get :
+  ∀ (s : type 0) (v : s) ->
+    then (state s) (stateful s) unit s (put s v) (get s)
+      = then (state s) (stateful s) unit s (put s v) ((stateful s).pure s v) :=
+  opaque
+    | s v -> refl
+
+// Writing back what was read changes nothing.
+let {pub} get_put :
+  ∀ (s : type 0) ->
+    (stateful s).bind s unit (get s) (put s) = (stateful s).pure unit done := opaque
+      | s -> refl
+
+// Two reads give the same value.
+let {pub} get_get :
+  ∀ (s a : type 0) (k : s -> s -> state s a) ->
+    (stateful s).bind s a (get s) (| (v : s) -> (stateful s).bind s a (get s) (k v))
+      = (stateful s).bind s a (get s) (| (v : s) -> k v v) :=
+  opaque
+    | s a k -> refl
+
+// A computation that may fail. A failure skips the rest.
+let {pub} option :=
+  | (a : type u) : type u -> (
+    | none
+    | some a
+  )
+
+let {pub} attempt : ∀ (a b : type 0) -> option a -> (a -> option b) -> option b :=
+  | a b x f -> elim (| (y : option a) -> option b) none f x
+
+let {pub} optional : lawful option := (
+  | a x -> some x,
+  attempt,
+  | a b x f -> refl,
+  | a x     ->
+    elim (
+      | (y : option a) -> attempt a a y (| (z : a) -> some z) = y
+    ) refl (| (z : a) -> refl) x,
+  | a b c x f g ->
+    elim (
+      | (y : option a) ->
+        attempt b c (attempt a b y f) g
+          = attempt a c y (| (w : a) -> attempt b c (f w) g)
+    ) refl (| (z : a) -> refl) x,
+)
+
+// A failure skips what follows.
+let {pub} failed : ∀ (a b : type 0) (f : a -> option b) -> attempt a b none f = none :=
+  opaque
+    | a b f -> refl
+
+// A computation that counts its steps gives its result and the number of steps. Each
+// bind adds the steps of both parts, as in the analysis of the running time of lazy
+// programs by Danielsson.
+let {pub} costed : type 0 -> type 0 :=
+  | a -> (a, nat)
+
+let {pub} counting : lawful costed := (
+  | a x         -> (x, 0),
+  | a b x f     -> ((f x.0).0, x.1 + (f x.0).1),
+  | a b x f     -> refl,
+  | a x         -> refl,
+  | a b c x f g -> refl,
+)
+
+let {pub} tick : costed unit := (done, 1)
+
+// The steps of two computations in a row add up.
+let {pub} steps_add :
+  ∀ (a b : type 0) (x : costed a) (y : costed b) ->
+    (then costed counting a b x y).1 = x.1 + y.1 := opaque
+      | a b x y -> refl
+
+// A computation in continuation-passing style takes what to do with its result
+// (ContT.instLawfulMonad).
+let {pub} continued : type 0 -> type 0 -> type 0 :=
+  | r a -> (a -> r) -> r
+
+let {pub} continuing : ∀ (r : type 0) -> lawful (continued r) :=
+  | r -> (
+    | a x k       -> k x,
+    | a b x f k   -> x (| (y : a) -> f y k),
+    | a b x f     -> refl,
+    | a x         -> refl,
+    | a b c x f g -> refl,
+  )
+
+// A nondeterministic computation lists every result.
+let {pub} append : ∀ (a : type 0) -> list a -> list a -> list a :=
+  | a xs ys ->
+    elim (| (zs : list a) -> list a) ys (
+      | (p : (a, list a)) (r : list a) -> cons (p.0, r)
+    ) xs
+
+let append_nil : ∀ (a : type 0) (xs : list a) -> append a xs nil = xs := opaque
+  | a xs ->
+    elim (| (zs : list a) -> append a zs nil = zs) refl (
+      | (p : (a, list a)) (r : append a p.1 nil = p.1) ->
+        cong (| (zs : list a) -> cons (p.0, zs)) r
+    ) xs
+
+let append_assoc :
+  ∀ (a : type 0) (xs ys zs : list a) ->
+    append a (append a xs ys) zs = append a xs (append a ys zs) := opaque
+      | a xs ys zs ->
+        elim (
+          | (ws : list a) -> append a (append a ws ys) zs = append a ws (append a ys zs)
+        ) refl (
+          | (p : (a, list a))
+            (r : append a (append a p.1 ys) zs = append a p.1 (append a ys zs)) ->
+              cong (| (ws : list a) -> cons (p.0, ws)) r
+        ) xs
+
+// Each element gives a list of results, and bind joins them in order.
+let {pub} each : ∀ (a b : type 0) -> list a -> (a -> list b) -> list b :=
+  | a b xs f ->
+    elim (| (zs : list a) -> list b) nil (
+      | (p : (a, list a)) (r : list b) -> append b (f p.0) r
+    ) xs
+
+let each_pure :
+  ∀ (a : type 0) (xs : list a) -> each a a xs (| (y : a) -> cons (y, nil)) = xs :=
+  opaque
+    | a xs ->
+      elim (| (zs : list a) -> each a a zs (| (y : a) -> cons (y, nil)) = zs) refl (
+        | (p : (a, list a)) (r : each a a p.1 (| (y : a) -> cons (y, nil)) = p.1) ->
+          cong (| (zs : list a) -> cons (p.0, zs)) r
+      ) xs
+
+// bind distributes over append.
+let each_append :
+  ∀ (a b : type 0) (xs ys : list a) (g : a -> list b) ->
+    each a b (append a xs ys) g = append b (each a b xs g) (each a b ys g) := opaque
+      | a b xs ys g ->
+        elim (
+          | (zs : list a) ->
+            each a b (append a zs ys) g = append b (each a b zs g) (each a b ys g)
+        ) refl (
+          | (p : (a, list a)) (
+            r : each a b (append a p.1 ys) g = append b (each a b p.1 g) (each a b ys g)
+          ) ->
+            trans (cong (| (zs : list b) -> append b (g p.0) zs) r) (
+              symm (append_assoc b (g p.0) (each a b p.1 g) (each a b ys g))
+            )
+        ) xs
+
+let each_assoc :
+  ∀ (a b c : type 0) (xs : list a) (f : a -> list b) (g : b -> list c) ->
+    each b c (each a b xs f) g = each a c xs (| (y : a) -> each b c (f y) g) := opaque
+      | a b c xs f g ->
+        elim (
+          | (zs : list a) ->
+            each b c (each a b zs f) g = each a c zs (| (y : a) -> each b c (f y) g)
+        ) refl (
+          | (p : (a, list a)) (
+            r : each b c (
+              each a b p.1 f
+            ) g = each a c p.1 (| (y : a) -> each b c (f y) g)
+          ) ->
+            trans (each_append b c (f p.0) (each a b p.1 f) g) (
+              cong (| (zs : list c) -> append c (each b c (f p.0) g) zs) r
+            )
+        ) xs
+
+let {pub} listed : lawful list := (
+  | a x -> cons (x, nil),
+  each,
+  | a b x f -> append_nil b (f x),
+  each_pure,
+  each_assoc,
+)
+
+// Traversable.traverse for lists: run f on each element in order and list the results.
+let {pub} traverse :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) ->
+    (a -> m b) -> list a -> m (list b) :=
+  | m t a b f xs ->
+    elim (| (zs : list a) -> m (list b)) (t.pure (list b) nil) (
+      | (p : (a, list a)) (r : m (list b)) ->
+        t.bind b (list b) (f p.0) (
+          | (y : b) -> map m t (list b) (list b) (| (ys : list b) -> cons (y, ys)) r
+        )
+    ) xs
+
+let {pub} length : ∀ (a : type 0) -> list a -> nat :=
+  | a xs -> elim (| (zs : list a) -> nat) 0 (| (p : (a, list a)) (r : nat) -> r + 1) xs
+
+// With one step for each element, a traversal takes as many steps as the list is long.
+let {pub} traverse_steps :
+  ∀ (a b : type 0) (g : a -> b) (xs : list a) ->
+    (traverse costed counting a b (| (y : a) -> (g y, 1)) xs).1 = length a xs := opaque
+      | a b g xs ->
+        elim (
+          | (zs : list a) ->
+            (traverse costed counting a b (| (y : a) -> (g y, 1)) zs).1 = length a zs
+        ) refl (
+          | (p : (a, list a)) (
+            r : (
+              traverse costed counting a b (| (y : a) -> (g y, 1)) p.1
+            ).1 = length a p.1
+          ) -> cong (| (k : nat) -> 1 + k) r
+        ) xs
+
+// Traversable.pure_traverse: traversing with pure only wraps the list.
+let {pub} pure_traverse :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a : type 0) (xs : list a) ->
+    traverse m t a a (t.pure a) xs = t.pure (list a) xs := opaque
+      | m t a xs ->
+        elim (
+          | (zs : list a) -> traverse m t a a (t.pure a) zs = t.pure (list a) zs
+        ) refl (
+          | (p : (a, list a))
+            (r : traverse m t a a (t.pure a) p.1 = t.pure (list a) p.1) ->
+              trans (
+                t.pure_bind a (list a) p.0 (
+                  | (y : a) ->
+                    map m t (list a) (list a) (| (ys : list a) -> cons (y, ys)) (
+                      traverse m t a a (t.pure a) p.1
+                    )
+                )
+              ) (
+                trans (
+                  cong (
+                    | (z : m (list a)) ->
+                      map m t (list a) (list a) (| (ys : list a) -> cons (p.0, ys)) z
+                  ) r
+                ) (
+                  t.pure_bind (list a) (list a) p.1 (
+                    | (ys : list a) -> t.pure (list a) (cons (p.0, ys))
+                  )
+                )
+              )
+        ) xs
