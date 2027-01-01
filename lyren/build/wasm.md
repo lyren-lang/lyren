@@ -287,7 +287,7 @@ The [command fixtures](../../tests/next/commands) also measure the runtime
 routines each program uses. The [paired UTF-8 loads](../coda/text_rt.lyr)
 increased the Preview 1 sizes of `pi` and `ends`. The [decimal digit
 count](../coda/dec_powers.lyr) costs bytes in `timers`. The
-[number of a block size](../coda/command.md#blocks) takes 24 bytes in each program with a
+[number of a block size](../coda/command.md#blocks) takes 12 bytes in each program with a
 heap, where a loop took 99. The last line of `paired` interpolates the results of the join and race.
 [Checking its storage effects](../elaborate/literals.lyr) adds 42 bytes to the
 Preview 1 command, 167 to Preview 2 and 165 to Preview 3. A text with holes

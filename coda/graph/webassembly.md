@@ -75,6 +75,8 @@ end
 | `x = 0` / `x = 1` (boolean) / `switch`/`chk` on nonzero | `eqz` / no-op (or `eqz` for `x = 0`) / word directly |
 | `× 2^k`, `÷u 2^k`, `remu 2^k` / `(x >> k) << k`, `(x / 2^k) * 2^k` | `shl`, `shr_u`, `and` / single `and` |
 | `x + 64`, `x - -64`, `x < 64` (7-bit signed LEB128 boundary) | `x - -64`, `x + -64`, `x <= 63` |
+| `wrap (bits (u2f.f64 x) ≫u 52) - 1025`, where `x` is an `i32` with a bit set by an `or` | `29 - clz x`: the exponent of a float says which bit is the highest, and Coda has no count of zeros |
+| The same, `≪ k`, plus a literal `n`, as the place in a table | `(n + (29 ≪ k)) - (clz x ≪ k)` |
 
 Signed division by any literal `≠ -1` skips overflow guards. [truths.lyr](truths.lyr) propagates `{0, 1}` boolean facts module-wide for up to 16 rounds (local-only on [long modules](#a-module-that-is-long) or non-convergence; tracks first 8 results as bitmasks, skipping cleared functions via their [address](#one-place-for-many-functions); self tail calls preserve bits; re-sweeps a function only when a backward edge changes an input, since [verified operands](sight.lyr) precede uses).
 

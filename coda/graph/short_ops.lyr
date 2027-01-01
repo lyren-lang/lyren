@@ -87,15 +87,15 @@ let up_to : u32 -> u32 -> u32 :=
     | false -> 32
 
 // The last operand if it is a literal, or else 0.
-let last_literal : bytes -> u32 -> u32 :=
-  | b place -> (
-    let right := cells.load b (place + 4) |> slots.place b;
-    match right with
-      | 0 -> 0
-      | _ -> match code.operation b right with
-        | 0 when code.high b right = 0 -> cells.load4 b (right + 2)
-        | _                            -> 0
-  )
+let {pub} last_literal : bytes -> u32 -> u32 :=
+  | b place -> cells.load b (place + 4) |> slots.place b |> own_literal b
+
+let own_literal : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | 0 -> 0
+    | _ -> match code.operation b at with
+      | 0 when code.high b at = 0 -> cells.load4 b (at + 2)
+      | _                         -> 0
 
 // The number with zeros in so many bits, or 0 if there are no such ones.
 let {pub} mask : u32 -> u32 :=
@@ -123,4 +123,132 @@ let {pub} is_replaced : bytes -> u32 -> bool :=
   | b place -> (
     let (op, _) := find b place;
     0 < op
+  )
+
+// The mask of a product or a shift that puts zeros where a quotient or a shift just in front
+// of it has taken the bits away, or 0.
+let {pub} rounding : bytes -> u32 -> u32 :=
+  | b place -> (
+    let left := cells.load b (place + 2);
+    match slots.home b left with
+      | 1 -> (
+        let from := slots.place b left;
+        let by   := shift b place 11 3;
+        match shift b from 12 4 = by with
+          | false -> 0
+          | true  -> match code.type b from = code.type b place with
+            | true  -> mask by
+            | false -> 0
+      )
+      | _ -> 0
+  )
+
+let no_word := 65535
+
+// `u2f` from an i32 to an f64.
+let from_word := 56 + 256 * 48
+
+// WebAssembly counts the zeros in front of a word, and Coda has no instruction for that. It
+// gets the number of the highest bit from a float, whose exponent is greater by 1023:
+//
+//   v1 = or v0 7                   const 29 ; get 0 ; const 7 ; or
+//   v2 = u2f v1                    i32.clz ; sub
+//   v3 = shr_u (bits v2) 52
+//   v4 = sub (wrap v3) 1025
+//
+// The float of 0 has no such exponent, so the word needs a bit.
+let {pub} tells : bytes -> u32 -> bool :=
+  | b place -> match cells.load b place with
+    | 2 -> match last_literal b place with
+      | 0 -> false
+      | _ -> (
+        let word := cells.load b (place + 2) |> told b;
+        word < no_word
+      )
+    | _ -> false
+
+// That word, or no_word. Nothing else needs what comes in between.
+let {pub} told : bytes -> u32 -> u32 :=
+  | b v -> (
+    let shifted := through b v       18;
+    let bits    := through b shifted 12;
+    let real    := through b bits    54;
+    let word    := through b real    from_word;
+    match word with
+      | _ when word = no_word -> no_word
+      | _ -> match slots.place b shifted |> last_literal b with
+        | 52 when has_bit b word -> word
+        | _                      -> no_word
+  )
+
+// The first operand of an instruction that stands where its only reader takes it.
+let through : bytes -> u32 -> u32 -> u32 :=
+  | b v cell -> match v with
+    | _ when v = no_word -> no_word
+    | _ -> match slots.home b v with
+      | 1 -> (
+        let place := slots.place b v;
+        let all   := match cell < 256 with
+          | true  -> code.operation b place
+          | false -> cells.load b place;
+        match all with
+          | _ when all = cell -> cells.load b (place + 2)
+          | _                 -> no_word
+      )
+      | _ -> no_word
+
+let has_bit : bytes -> u32 -> bool :=
+  | b v -> match slots.place b v with
+    | 0  -> false
+    | at -> match cells.load b at with
+      | 9 -> 0 < last_literal b at
+      | _ -> false
+
+// Whether a value is the literal 0 of a word.
+let {pub} is_zero : bytes -> u32 -> bool :=
+  | b v -> match slots.home b v with
+    | 2 -> (
+      let place := slots.place b v;
+      match cells.load4 b (place + 2) with
+        | 0 when code.high b place = 0 -> code.type b place < 2
+        | _                            -> false
+    )
+    | _ -> false
+
+// A literal and that difference with K bits more at its end, as the place in a table of words:
+//
+//   v5 = add (shl v4 2) 4292       const 4408 ; get 0 ; const 7 ; or
+//                                  i32.clz ; const 2 ; shl ; sub
+let {pub} is_scaled : bytes -> u32 -> bool :=
+  | b place -> (
+    let (_, _, word) := scaled b place;
+    word < no_word
+  )
+
+// The literal in front, K and the word. The word is no_word if this is another sum.
+let {pub} scaled : bytes -> u32 -> (u32, u32, u32) :=
+  | b place -> match cells.load b place with
+    | 1 -> match last_literal b place with
+      | 0    -> (
+        let first := cells.load b (place + 2) |> slots.place b |> own_literal b;
+        cells.load b (place + 4) |> moved_by b first
+      )
+      | last -> cells.load b (place + 2) |> moved_by b last
+    | _ -> (0, 0, no_word)
+
+let moved_by : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | b base v -> (
+    let less := through b v 11;
+    let by   := slots.place b v |> last_literal b;
+    let high := match base with
+      | 0 -> no_word
+      | _ -> through b less 2;
+    match by < 8 with
+      | false -> (0, 0, no_word)
+      | true  -> match told b high with
+        | word when word = no_word -> (0, 0, no_word)
+        | word -> (
+          let least := 1054 - last_literal b (slots.place b less);
+          (base + least * doubled by 1, by, word)
+        )
   )

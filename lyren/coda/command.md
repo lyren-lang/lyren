@@ -78,8 +78,10 @@ bytes in the module.
 The blocks of a command have the sizes 8 * 2^k up to 128 MiB, and no table for runs of units.
 
 - **The size.** The number k is read from the exponent of the size as an `f64`, see
-  `req_class_bits` in [requests.lyr](requests.lyr). That takes 24 bytes and no loop. A
-  library and a processor keep the loop, which needs no registers for floats.
+  `req_class_bits` in [requests.lyr](requests.lyr). The writer of WebAssembly makes
+  [a count of zeros](../../coda/graph/webassembly.md#shorter-instructions) of that, so it
+  takes 12 bytes and no loop. Nobody asks for a block of no bytes. A library and a
+  processor keep the loop, which needs no registers for floats.
 - **Growth.** All vecs grow in `rt_buffer_grow`, which a `push` calls only when there is no
   room. It doubles the slots if it gets 0 for their number. The code for that at each `push`
   took 1,300 bytes of the 13,000 in Havlak.
