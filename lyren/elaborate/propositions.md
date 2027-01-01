@@ -234,6 +234,55 @@ An input in front of the proof keeps the name that the signature gives it, as in
 is unsupported. By [chapter 4](../.x/spec/04-typed-clauses.md#usage-annotations) the
 `@ 0` in `{n m @ 0 : nat}` belongs to `m` alone.
 
+## Moving a value along a proof
+
+`cast h t` gives `t` another index by [chapter 27](../.x/spec/27-transport.md#reindexing-a-value):
+
+```lyren
+let env.core.num.(nat, u32)
+let env.core.proof.(cast)
+
+let token :=
+  | (n : nat) -> new u32
+
+let move :
+  {n m @ 0 : nat} -> {h @ 0 : n = m} -> (token n, token n) -> (token m, token n) :=
+  | {h := h} t -> cast h t
+```
+
+[casts.lyr](casts.lyr) compares the type of `t` with the expected one. Where they differ,
+the left side of `h` has to stand in the first and the right side in the second. An equal
+part stays as it is, so the result above moves one token of the two.
+
+| Call | Verdict |
+| --- | --- |
+| `h : n = m`, from `token n` to `token m` | Accepted |
+| `h : m = n` or `h : n = k`, from `token n` to `token m` | `rejected type` at the call. No proof is read backwards |
+| From `(token n, token n)` to `(token m, u32)`, or from `array u8 n` to `array u32 m` | `rejected type` at the call |
+| `let u := cast h t;` without a type for `u` | `rejected ambiguous` at the call. No later use tells the family |
+| `h : u32 = u32` or another equation of types | `rejected type` at the call, since such a path can compute |
+
+The walk goes through arrays, `fin`, products, options, results, boxes, vecs and declared
+families. `h` is a proof input of the function or an input of type `path n m`. These give
+unsupported `expression`:
+
+- a family in braces, as in `cast {p := token} h t`, and `refl`, a lemma or a witness in
+  the place of `h`,
+- a value that holds a loan, or a type letter that could stand for one, a linear value,
+  and a function or a refinement whose index changes,
+- a difference inside of a sum or a product, as from `array u8 (n + 1)` to
+  `array u8 (m + 1)`,
+- a `t` or an expected type that is not known yet.
+
+When the program runs, `cast h t` is `t`. [erased_casts.lyr](../syntax/erased_casts.lyr)
+opens the calls for the evaluator, the generator and Coda. It has no scopes, so a unit that
+also uses the name `cast` for something else is unsupported there.
+
+An equation of types, as in `(h @ 0 : u32 = u32)`, is the type of an input and nothing
+more. No argument proves it yet.
+
+[TYP.PROOF.039–060](../.x/tests/types/proofs/casts.lyr) show each rule.
+
 ## Not supported yet
 
 - Apart from the trailing equality on a template and the [signatures](#proofs-in-a-signature)
@@ -248,6 +297,7 @@ is unsupported. By [chapter 4](../.x/spec/04-typed-clauses.md#usage-annotations)
 - A proof other than those of the [list](#what-a-call-gives): `expression` at the proof.
 - A lemma with a signature, as `let positive : (n : nat) -> 0 < n + 1`, `type` at the
   proposition, or with an index in braces, `binder` there.
-- `cast h t`, which moves an owner along a proof, as in
-  [RUN.PROG.148](../.x/tests/evaluation/programs/proofs.lyr). The [target rule](../.x/spec/27-transport.md#reindexing-a-value) is pending here
+- [RUN.PROG.148](../.x/tests/evaluation/programs/proofs.lyr), which opens a `token n` by
+  value. As any `new` of an owner it opens behind a loan only, and the evaluator and the
+  generator do not run a [nominal type with an index](declarations.md) yet. Coda does
   ([#10255](https://github.com/lyren-lang/lyren/issues/10255)).
