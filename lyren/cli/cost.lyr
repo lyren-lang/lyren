@@ -155,28 +155,55 @@ let coda_target :
     match coda_answer "lsp_check" (end_of marks) with
       | direct_skipped why   -> direct_skipped why
       | direct_object marked -> (
-        let input  := [marked, image];
-        let result := match (kib, stack) with
-          | (0, 0) -> direct_program plain input
-          | (0, _) -> stacked_program plain framed input stack
-          | _      -> direct_program framed [sep_u32 kib, ..input];
-        match result with
-          | direct_skipped why   -> direct_skipped why
-          | direct_object module -> lowered_coda target module stack log
+        let input := [marked, image];
+        match stack with
+          | _ when 0 < kib -> (
+            let module := direct_program framed [sep_u32 kib, ..input];
+            direct_lowered target module stack log
+          )
+          | 0 -> direct_lowered target (direct_program plain input) 0 log
+          | _ -> stacked_program target plain framed input (stack, log)
       )
 
-// Only a recursion beside frames gets a second request here. It leaves 32 KiB of the stack
-// for the system and 32 KiB for calls outside of cycles. native_single takes care that at
-// least 64 KiB remain for the first check. The lowerer still checks the machine frames
-// against the full limit. A plain module may omit the charges of its frames, so it goes to
-// the generator.
-let stacked_program : bytes -> bytes -> [u32] -> u32 -> direct_result :=
-  | plain framed input stack -> match direct_steps plain input with
-    | direct_object _    -> direct_skipped direct_stack
-    | direct_skipped why -> match why with
-      | direct_refused (_, reply) when asks_for_depth plain reply ->
-        direct_program framed [sep_u32 (stack - 64), ..input]
-      | _ -> direct_skipped why
+let direct_lowered : bytes -> direct_result -> u32 -> u32 -> direct_result :=
+  | target module stack log -> match module with
+    | direct_skipped why   -> direct_skipped why
+    | direct_object object -> lowered_coda target object stack log
+
+// With --stack alone a recursion beside frames gets a second request. A plain module may
+// omit the charges of its frames, so it goes to the generator.
+let stacked_program :
+  bytes -> bytes -> bytes -> [u32] -> (u32, u32) -> direct_result :=
+  | target plain framed input (stack, log) ->
+    match direct_steps plain input with
+      | direct_object _    -> direct_skipped direct_stack
+      | direct_skipped why -> match why with
+        | direct_refused (_, reply) -> match asks_for_depth plain reply with
+          | true  -> fitted_program target framed input stack log (stack - 64)
+          | false -> direct_skipped why
+        | _                         -> direct_skipped why
+
+// The first room leaves 32 KiB of the stack for the system and 32 KiB for calls outside of
+// cycles. native_single takes care that at least 64 KiB remain for the check before the
+// first call. A processor can need more stack for a call than the call takes of the room,
+// and only the lowerer knows how much. So a room that does not fit is halved, down to an
+// eighth of the stack.
+let fitted_program :
+  bytes -> bytes -> [u32] -> u32 -> u32 -> u32 -> direct_result :=
+  | target framed input stack log room -> (
+    let module := direct_program framed [sep_u32 room, ..input];
+    let result := direct_lowered target module stack log;
+    match result with
+      | direct_object _    -> result
+      | direct_skipped why -> match why with
+        | direct_refused (_, reply) -> match true with
+          | _ when room < 128       -> result
+          | _ when room * 4 < stack -> result
+          | _ when starts reply "unsupported size of the stack" ->
+            fitted_program target framed input stack log (room / 2)
+          | _                                                   -> result
+        | _                         -> result
+  )
 
 // A frame request cannot fall back to a generator with a fixed capacity.
 let frame_refusal : bytes -> direct_reason -> u32 :=
