@@ -425,7 +425,7 @@ The second table has what is only not built. No chapter speaks against it.
 | A call of a generic function that gives one with a letter in its row, such as `let h := same again`, in a program whose function values can fail | None yet |
 | An operation of the host that the program declares itself, and `oom` as the name of a declared function | `EFF.HOST.014` to `029`, `EFF.JOIN.058` |
 | The name of a scalar as an input, clauses that a pipe fills, a decimal constant without a type at `float 16` and `float 128` | `TYP.ARITH.066`, `TYP.CLAUSE.351`, `RUN.NUM.684` |
-| A pair with its size whose array has a length `m * n` of two unknown numbers or lies in another type than a new box, and one of indices | `sized_boxed_before`, `indices_in_a_pair` |
+| A pair whose array has a length `m * n` of two unknown numbers or needs a count inside a box made earlier | `sized_boxed_before` |
 | For `next_coda` without the word that lets a [recursion run](depth.md) unchecked, which the driver adds on a second try: a recursion whose measure goes both ways, stays in a frame or is another input, or whose frames take more than 1 MiB, and a record that lends a text of the frame to a last call | `depth_both_ways`, `depth_kept_measure`, `depth_other_number`, `depth_too_wide`, `record_lends_a_local` |
 | A function that outlives a block whose values it lends, in a program with a destructor, a guard or a channel. Without one the values [last longer](programs.md#functions-that-outlive-a-block) | None yet |
 | A sum of decimals with a name that is used at another format | `ratio_named_sum` |

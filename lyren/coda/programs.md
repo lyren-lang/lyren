@@ -102,10 +102,11 @@ address and drops the count. If the height belongs to an inner tuple and
 the width to an outer one, selecting the inner tuple closes just the width.
 The loop then uses the stored height and leaves that count in place.
 
-A `fin n` is a word in a tuple. An array that gains or loses a count can
-store each index with the width of its destination. A fixed array of those
-indices or a previously made box still gives `unsupported memory` when the
-index widths disagree. See `sized_parts`, `sized_boxed`, `sized_matched`,
+A `fin n` is a word in a tuple. When an array moves into or out of the
+tuple, each index takes the width of its destination, even when the array
+length stays fixed. A previously made box still gives `unsupported memory`
+when the index widths disagree. See `indices_in_a_pair`, `sized_fixed_indices`,
+`sized_index_rows`, `sized_parts`, `sized_boxed`, `sized_matched`,
 `sized_lent`, `sized_matrix`, `sized_after_row` and `sized_partial_rows` in
 [entry_array_programs.txt](../../tests/compiler/coda/next/entry_array_programs.txt).
 
