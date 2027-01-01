@@ -110,6 +110,9 @@ A number without a name (`same 5`, `add (n + 1)`) needs no such row: its place l
 
 ## Open parts
 
+[What inference of borrows would accept](inferred_loans.md) sorts valid programs that are
+refused here by the reason, and names the change that would accept most of them.
+
 The following produce `unsupported region` (never accepted):
 
 - Functions from calls or opaque sums keeping loans past mutation/scope (`fail (make h)`); whether higher-order functions/futures retain loans after returning one; [callbacks](#what-a-callback-gives) returning unregioned loans through type parameters (`with_handle (handle 1) view`); unsupported [unnamed owners](#owners-without-a-name); [storing](#what-a-call-stores) local borrows in local cells or untyped stores; unannotated [failure loans](rules.md); per-part loans in sum payloads, past depth 4 or part 30, or in `f a` for `f = result t`; moving an unsolved-type name while lent (`let n := none; let r := view n; let p := n;`); losing a loan on an unsolved type that resolves to hold loans.
