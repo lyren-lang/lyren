@@ -104,10 +104,17 @@ copies of `n + m` alone determine neither input. If a multiplier turns
 out to be zero, `n * 0` also says nothing about `n`. See the
 [linked indices](../../../tests/compiler/evidence/proofs.lyr).
 
-A natural endpoint of a path can also supply the input. The filled
-term must still check against both endpoints. An unannotated
-`1000000000 = 1000000000` compares words and cannot supply a natural
-index. See the [inference cases](../../../tests/compiler/evidence/indices.lyr).
+Either endpoint of a path can supply an input. For example, given
+`h : 0 = f a` at a domain `0 = f n`, try `a` for `n`. The matcher reads
+the arguments of the same call, including a constructor, and the
+components of a pair just as it does in an index. It does not use a
+proof of `f a = f b` to conclude that `a = b`. The filled term must
+still check against [both endpoints](../../.x/tests/evidence/paths/points.lyr).
+
+A natural endpoint can also determine a shifted input or a square.
+An unannotated `1000000000 = 1000000000` compares words and cannot
+supply a natural index. See the
+[inference cases](../../../tests/compiler/evidence/indices.lyr).
 
 When the explicit domain is already `nat` or `u32`, it determines the type
 of a numeral even if a later argument will supply the implicit inputs.
