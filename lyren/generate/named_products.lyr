@@ -53,7 +53,7 @@ let leaves_error : bytes -> bytes -> u32 -> bool :=
   | g b value -> 0 < partial_result g b value
 
 // Whether a declaration names a product or an applied type. A signature
-// that describes a value rules out an alias.
+// that describes a value rules out an alias, and a selector such as attempt u32 is one.
 let names_type_alias : bytes -> bytes -> u32 -> bool :=
   | g b index -> match alias_signature_ok g b index with
     | false -> false
@@ -61,15 +61,9 @@ let names_type_alias : bytes -> bytes -> u32 -> bool :=
       let node := unwrapped b (declared_value g index);
       match node_kind b node = tree_apply with
         | false -> writes_product_parts g b node 64
-        | true  -> (
-          // A selector such as attempt u32 is a value. In a type
-          // application every argument must itself write a type.
-          let head := first_child b node;
-          match true with
-            | _ when opposite (writes_applied_type g b node 64) -> false
-            | _ when prelude_code b (unwrapped b head) = 40     -> false
-            | _ -> writes_type_parts g b (next_sibling b head) 64
-        )
+        | true  -> match prelude_code b (unwrapped b (first_child b node)) with
+          | 40 -> false
+          | _  -> writes_applied_type g b node 64
     )
 
 // The first part of a product that a written type or a product type alias stands for,
@@ -236,26 +230,35 @@ let writes_applied_type : bytes -> bytes -> u32 -> u32 -> bool :=
       | _ when 0 < written_width g b node              -> true
       | _ when opposite (node_kind b head = tree_name) -> false
       | _ when arg = 0 -> false
-      | _ -> match find_declared g b head with
-        | 0     -> writes_prelude_applied g b head arg fuel
-        | found -> writes_declared_applied g b (found - 1) arg fuel
+      | _              -> writes_behind_head g b head arg fuel
   )
+
+let writes_behind_head : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b head arg fuel -> match find_declared g b head with
+    | 0     -> writes_prelude_applied g b head arg fuel
+    | found -> writes_declared_applied g b (found - 1) arg fuel
 
 let writes_declared_applied : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | g b index arg fuel -> (
     let kind := declared_kind g index;
     match true with
-      | _ when kind = kind_sum    -> writes_type_node g b arg fuel
-      | _ when kind = kind_record -> writes_type_node g b arg fuel
-      | _ when kind = kind_alias  ->
-        match leaves_error g b (unwrapped b (declared_value g index)) with
-          | true  -> writes_type_node g b arg fuel
-          | false -> false
-      | _ when kind = 0 ->
-        match leaves_error g b (unwrapped b (declared_value g index)) with
-          | true  -> writes_type_node g b arg fuel
-          | false -> false
-      | _               -> false
+      | _ when fuel = 0           -> false
+      | _ when kind = kind_sum    -> writes_type_parts g b arg fuel
+      | _ when kind = kind_record -> writes_type_parts g b arg fuel
+      | _ when kind = kind_alias  -> writes_renamed_applied g b index arg fuel
+      | _ when kind = 0           -> writes_renamed_applied g b index arg fuel
+      | _                         -> false
+  )
+
+// Behind another name of option, as in let maybe := option, or of result u8.
+let writes_renamed_applied : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b index arg fuel -> (
+    let value := unwrapped b (declared_value g index);
+    match true with
+      | _ when node_kind b value = tree_name ->
+        writes_behind_head g b value arg (fuel - 1)
+      | _ when leaves_error g b value -> writes_type_node g b arg fuel
+      | _                             -> false
   )
 
 let writes_prelude_applied : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
@@ -276,6 +279,7 @@ let writes_prelude_applied : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     | 57 -> 0 < float_width b arg
     | 68 -> writes_result_args g b arg fuel
     | 81 -> writes_type_node   g b arg fuel
+    | 82 -> writes_type_node   g b arg fuel
     | 94 -> true
     | 0  -> writes_named_applied g b head arg fuel
     | _  -> false
