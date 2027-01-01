@@ -28,7 +28,7 @@ evaluator say of them.
 | write_unproved | `a[i] := 1` where nothing bounds `i`, so the program checks it. | `value 1` |
 | write_closed | A clause value that writes through a loan that it captured. | `value 4` |
 | write_place | `mut xs[0]` of an array that a plain `let` bound gives a new place with a copy of the element. | `value 1` |
-| write_lent | `mut x` of a mutable place lends `x`, and without the answers of the checker the generator cannot tell. | unsupported expression at `q` |
+| write_lent, write_lent_tail | `mut x` lends the mutable place `x` directly or at the end of a block. Without the checker's answers the generator cannot distinguish the loan from a copy. | unsupported name at `mut` |
 
 The checker accepts write_elements, kinds, loans, failure and loop. The first, the third
 and the fourth run there and give the same values, the same log and the same failure.
@@ -38,4 +38,6 @@ write_fields, write_beside, write_arrays, write_captured and write_closed pass t
 checker and the evaluator gives the same values. The checker gives the same verdicts as
 the generator, at the same offsets, for the rejected programs. It accepts
 write_unproved, whose clause without a result gets `fail bounds` from its body,
-write_place and write_lent, which gives 5.
+write_place and write_lent, which gives 5. The checker rejects write_lent_tail
+at the write to `x` while `q` still borrows it. The generator alone must stop
+at `mut` in both programs. Copying the old word would hide the conflict.
