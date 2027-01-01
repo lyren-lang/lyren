@@ -302,13 +302,76 @@ let look : u32 -> u32 -> u32 -> u32 -> u32 :=
       | stopped _ -> 0
       | finished files -> (
         let place := cat (digits kib) (literal "\t") work;
-        let start := cat place (literal "/\n") (append graph (lf 0));
-        let input := append start (cat notes (lf 0) files);
-        match end_of (run_image (tool "evict") input) with
-          | stopped _ -> 0
-          | finished reply -> match length reply with
-            | 0 -> 0
-            | _ -> clear dir reply (buffer reply)
+        let rest  := cat notes (lf 0) files;
+        clear_around dir (append place (literal "/\n")) graph (append (lf 0) rest)
+      )
+  )
+
+// A program that still runs has to keep its file, see start_program. So look at what
+// would go, and choose again around the running ones. Nobody starts one meanwhile, since
+// that takes the lock of the directory.
+let clear_around : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | dir head graph rest -> (
+    let input := cat head graph rest;
+    match end_of (run_image (tool "evict") input) with
+      | stopped _ -> 0
+      | finished reply -> match length reply with
+        | 0 -> 0
+        | _ -> (
+          let b := buffer reply;
+          // The path of .work begins behind the tab of the first line.
+          let root := length head - stop (buffer head) 0 - 2;
+          let held := held_rows reply b (rows_end b 0 + 1) root;
+          match length held with
+            | 0 -> clear dir reply b
+            | _ -> clear_around dir head (append held graph) rest
+        )
+  )
+
+// A row for each file that a process holds.
+let held_rows : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | reply b at root -> match at < length reply with
+    | false -> literal ""
+    | true  -> (
+      let next := after_zero b at;
+      let path := slice reply at next;
+      let more := held_rows reply b next root;
+      match runs_still path with
+        | false -> more
+        | true  -> (
+          let name := slice path root (next - at - 1);
+          append (cat (literal "running\t") name (lf 0)) more
+        )
+    )
+
+let after_zero : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 0 -> i + 1
+    | _ -> after_zero b (i + 1)
+
+let runs_still : u32 -> bool :=
+  | path -> (
+    let fd := host_open (0, 0, buffer path);
+    match fd < 2147483648 with
+      | false -> false
+      | true  -> (
+        let taken := host_lock (fd, 6);
+        let _     := host_close fd;
+        0 < taken
+      )
+  )
+
+// Hold a program for as long as it or a child of it runs. macOS kills a process whose
+// file goes while it starts. The copy of the descriptor stays open over the start, and its
+// number is out of the way of those that the program opens.
+let hold_program : u32 -> u32 :=
+  | path -> (
+    let fd := host_open (0, 0, buffer path);
+    match fd < 2147483648 with
+      | false -> 0
+      | true  -> (
+        let _ := host_lock (fd, 1);
+        host_dup (fd, 200)
       )
   )
 

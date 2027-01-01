@@ -203,7 +203,10 @@ and external files stay (budget `0` also evicts rows and plans, keeping only pro
 `.work/.config/use.log` tracks usage. Scan sizes only when a new entry appears,
 the budget changes or `--linked` runs. Eviction requires an exclusive lock
 on the parent of `.work`. Commands hold a shared lock. A symlink locks the
-owner directory without following links into another cache.
+owner directory without following links into another cache. `lyr exec --native` and
+`lyr run` become the program, so they hand on a shared lock of its file alone, as
+descriptor 200. An eviction keeps each file that somebody holds, since macOS kills a
+process whose file goes.
 
 The [full-dialect helpers](capacity/capacity.lyr) compare complete notes, find
 the boundaries of a line in either direction and compact the log in place.
