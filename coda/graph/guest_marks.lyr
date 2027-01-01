@@ -8,7 +8,7 @@
 // when it comes to the calls.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
 
 let env.package.graph.features
@@ -24,6 +24,8 @@ let env.package.graph.flow
 let env.package.graph.stand
 
 let env.package.graph.starts
+
+let env.package.graph.outgoing
 
 let env.package.graph.nest
 
@@ -106,16 +108,17 @@ let each : bytes -> u32 -> u32 -> u32 :=
       each b reached (left - 1)
     )
 
-// A call or tail call to the function at hand is a way back to its first block.
+// A call or tail call to the function at hand or to a member of its mutual-recursion
+// cycle is a way back to its first block.
 let calls_itself : bytes -> u32 -> u32 -> bool :=
   | b last at -> (
     let open := code.next_open b at;
     match open with
       | _ when open = last -> match code.operation b last with
-        | 25 -> cells.load b (last + 2) = stand.name b
+        | 25 -> same_cycle b (stand.name b) (cells.load b (last + 2))
         | _  -> false
       | _ -> match code.operation b open with
-        | 21 when cells.load b (open + 2) = stand.name b -> true
+        | 21 when same_cycle b (stand.name b) (cells.load b (open + 2)) -> true
         | _ -> code.after b open |> calls_itself b last
   )
 
@@ -301,7 +304,7 @@ let loop_span : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       let back_self := match self with
         | true  -> true
         | false -> match code.operation b last with
-          | 25 -> cells.load b (last + 2) = f
+          | 25 -> same_cycle b f (cells.load b (last + 2))
           | _  -> false;
       let (head0, tail0) := match back_self with
         | true  -> (0, n)
@@ -318,8 +321,8 @@ let scan_self : bytes -> u32 -> u32 -> (u32, bool) :=
     match next = open with
       | true  -> (open, false)
       | false -> match code.operation b open with
-        | 21 when cells.load b (open + 2) = f -> (code.ending b next, true)
-        | _                                   -> scan_self b f next
+        | 21 when same_cycle b f (cells.load b (open + 2)) -> (code.ending b next, true)
+        | _                                                -> scan_self b f next
   )
 
 let edge_span : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -365,3 +368,161 @@ let count_calls_in : bytes -> u32 -> u32 -> u32 :=
         count_calls_in b table next
       )
   )
+
+// Strongly connected components of the call graph, in free scratch behind embed's tables.
+// Only components of two or more functions get a non-zero id in `cycle_comp`.
+let cycle_comp := places.notes + 80000
+
+let scc_disc   := cycle_comp + 2 * places.name_room
+
+let scc_low    := scc_disc + 2 * places.name_room
+
+let scc_stk    := scc_low  + 2 * places.name_room
+
+let scc_on     := scc_stk  + 2 * places.name_room
+
+let scc_at     := scc_on + places.name_room
+
+let scc_dfs    := scc_at + 4 * places.name_room
+
+let same_cycle : bytes -> u32 -> u32 -> bool :=
+  | b f g -> match g = f with
+    | true  -> true
+    | false -> match cells.load b (cycle_comp + 2 * f) with
+      | 0 -> false
+      | c -> c = cells.load b (cycle_comp + 2 * g)
+
+let {pub} clear_cycles : bytes -> u32 :=
+  | b -> cells.clear b cycle_comp scc_disc
+
+let {pub} find_cycles : bytes -> u32 -> u32 :=
+  | b count -> (
+    let _ := cells.clear b cycle_comp scc_dfs;
+    let _ := fill_at b count;
+    let _ := tarjan_all b count 1 1 0;
+    0
+  )
+
+let fill_at : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let at := starts.at b (left - 1);
+      let _  := cells.load b at |> store_at b at;
+      fill_at b (left - 1)
+    )
+
+let store_at : bytes -> u32 -> u32 -> u32 :=
+  | b at f -> cells.store4 b (scc_at + 4 * f) at
+
+let tarjan_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b left timer cid tsp -> match left with
+    | 0 -> 0
+    | _ -> (
+      let f := starts.at b (left - 1) |> cells.load b;
+      match cells.load b (scc_disc + 2 * f) with
+        | 0 -> (
+          let (d1, t1, s1) := tarjan_enter b f 0 timer tsp;
+          let (t2, c2, s2) := tarjan_loop b d1 t1 cid s1;
+          tarjan_all b (left - 1) t2 c2 s2
+        )
+        | _ -> tarjan_all b (left - 1) timer cid tsp
+    )
+
+let tarjan_enter : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b u depth timer tsp -> (
+    let _     := cells.store b (scc_disc + 2 * u)   timer;
+    let _     := cells.store b (scc_low  + 2 * u)   timer;
+    let _     := cells.store b (scc_stk  + 2 * tsp) u;
+    let _     := put (b, scc_on + u, 1);
+    let frame := scc_dfs + 8 * depth;
+    let _     := cells.store b frame u;
+    let _     := cells.store b (frame + 2) 65535;
+    let _     := cells.store b (frame + 4) 0;
+    (depth + 1, timer + 1, tsp + 1)
+  )
+
+let tarjan_loop : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b depth timer cid tsp -> match depth with
+    | 0 -> (timer, cid, tsp)
+    | _ -> (
+      let frame := scc_dfs + 8 * (depth - 1);
+      let u     := cells.load b frame;
+      let child := cells.load b (frame + 2);
+      let _     := match child = 65535 with
+        | true  -> 0
+        | false -> (
+          let _ := cells.store b (frame + 2) 65535;
+          cells.load b (scc_low + 2 * child) |> lower_low b u
+        );
+      let idx  := cells.load b (frame + 4);
+      let list := cells.load4 b (scc_at + 4 * u) |> outgoing.list_of b u;
+      let len  := match list with
+        | 0 -> 0
+        | _ -> cells.load b list;
+      match idx < len with
+        | true  -> tarjan_edge b frame u list idx depth timer cid tsp
+        | false -> tarjan_exit b u depth timer cid tsp
+    )
+
+let tarjan_edge :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b frame u list idx depth timer cid tsp -> (
+    let _    := cells.store b (frame + 4) (idx + 1);
+    let edge := list + 2 + 2 * idx;
+    match outgoing.is_call b edge with
+      | false -> tarjan_loop b depth timer cid tsp
+      | true  -> (
+        let v := outgoing.name_of b edge;
+        match cells.load4 b (scc_at + 4 * v) with
+          | 0 -> tarjan_loop b depth timer cid tsp
+          | _ -> tarjan_visit b frame u v depth timer cid tsp
+      )
+  )
+
+let tarjan_visit :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b frame u v depth timer cid tsp -> match cells.load b (scc_disc + 2 * v) with
+    | 0  -> (
+      let _ := cells.store b (frame + 2) v;
+      let (d1, t1, s1) := tarjan_enter b v depth timer tsp;
+      tarjan_loop b d1 t1 cid s1
+    )
+    | dv -> (
+      let _ := match get (b, scc_on + v) with
+        | 0 -> 0
+        | _ -> lower_low b u dv;
+      tarjan_loop b depth timer cid tsp
+    )
+
+let tarjan_exit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b u depth timer cid tsp ->
+    match cells.load b (scc_low + 2 * u) = cells.load b (scc_disc + 2 * u) with
+      | false -> tarjan_loop b (depth - 1) timer cid tsp
+      | true  -> (
+        let top := cells.load b (scc_stk + 2 * (tsp - 1));
+        match top = u with
+          | true  -> (
+            let _ := put (b, scc_on + u, 0);
+            tarjan_loop b (depth - 1) timer cid (tsp - 1)
+          )
+          | false -> (
+            let s1 := tarjan_pop b u cid tsp;
+            tarjan_loop b (depth - 1) timer (cid + 1) s1
+          )
+      )
+
+let tarjan_pop : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b u cid tsp -> (
+    let w := cells.load b (scc_stk + 2 * (tsp - 1));
+    let _ := put (b, scc_on + w, 0);
+    let _ := cells.store b (cycle_comp + 2 * w) cid;
+    match w = u with
+      | true  -> tsp - 1
+      | false -> tarjan_pop b u cid (tsp - 1)
+  )
+
+let lower_low : bytes -> u32 -> u32 -> u32 :=
+  | b u cand -> match cand < cells.load b (scc_low + 2 * u) with
+    | true  -> cells.store b (scc_low + 2 * u) cand
+    | false -> 0
