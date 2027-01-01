@@ -40,7 +40,9 @@ code as they run any function.
 expression there, with a new name for each local. The new tree is checked like any source.
 So a tail call in a quotation is one of the function that splices it, makers by recursion
 work in a native program, and no closure is left for the optimizer. Code that holds an
-owner stays a function, and so does code over the limit of a build, which `N39` names.
+owner stays a function, and so does code of a maker that takes sums or records apart
+([what stays](../coda/splices/README.md#what-stays-a-function)). Code over the limit of a
+build does too, and `N39` names it.
 [Code without closures](closure_free.md) measures it.
 
 | Filter | Its part |

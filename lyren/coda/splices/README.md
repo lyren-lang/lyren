@@ -20,11 +20,15 @@ is a [tree image](../../elaborate/images.md) or one line:
 ## The steps
 
 1. [values.lyr](values.lyr) computes the argument of a splice. It runs the functions that
-   make code, over the checked tree: functions, numbers, bools, `match`, `let` and code. A
-   name of the running program is a value without a content.
+   make code, over the checked tree: functions, numbers, bools, tuples, `match` with guards,
+   `let` and code. A name of the running program is a value without a content.
+   [numbers.lyr](numbers.lyr) has the integers of up to 64 bits with each operator and
+   `div`, `mod`, `quot` and `rem`. They wrap as in the [evaluator](../../interpret/README.md),
+   whose [words](../../interpret/words/radix.lyr) they share.
 2. [copies.lyr](copies.lyr) copies the whole declaration and writes the expression of the
    code in the place of the splice. Each local that the copy binds gets a name that nothing
-   else has, as `x#7`. So no binder takes a name of another scope.
+   else has, as `x#7`. So no binder takes a name of another scope. A value of the build in
+   code becomes a literal, see [literals.lyr](literals.lyr).
 3. [expand.lyr](expand.lyr) goes over the declarations and writes the image.
 
 The [driver](../../cli/spliced.lyr) gives the new image to the same filters as one from
@@ -32,19 +36,28 @@ the parser: the group filter, the checker and the settling filter. Nothing here 
 with a rule of types, owners or effects. If one of them or the lowering refuses the new
 tree, the driver takes the program as it was, where code is a function.
 
+Code that reads a place gives its value. So `mut (splice c)` with `quote n` for `c` becomes
+`mut (let value#8 := n; value#8)`, since `mut n` would lend the place of `n` itself
+(`spliced_places`).
+
 ## What stays a function
 
-The copy must never mean anything else, so a declaration keeps its splices if
+The copy must never mean anything else, so a splice stays if
 
 - **code holds an owner.** Code from `quote (read a)` gives `a` back when the code is
   dropped, also if it never ran. The expression would keep `a` to the end of its scope,
   where a weak handle can still find it (`spliced_kept_owner`).
 - **a number in code has no scalar type.** In its place nothing may ask for the type that
   it had, so the copy writes `u8 200` for the 200 of a `u8` (`spliced_widths`). The other
-  types of numbers have no such word here.
+  types of numbers, as `nat`, have no such word here.
 - **a type or an unknown name is spelled like a local.**
-- **a maker needs more** than step 1 knows: a guard, a text, a record, a number of 32768 or
-  more (128 or more in 8 bits), or an operator other than `+`, `-`, `*`, `<`, `>` and `=`.
+- **a maker needs more** than step 1 knows: a sum or a record, what a text holds, a number
+  of more than 64 bits, arithmetic on a `nat`, an `int` or a float, or an effect.
+- **code holds a function or a tuple** of the build, which has no literal here.
+
+The splice then stands as it was, with its maker and all splices in its argument, and the
+others of the declaration still have their code in place (`spliced_partly_sum`). If the
+checker or the lowering refuses the new tree, all splices of the program stay.
 
 Programs that `lyr` [splits](../../build/next.md) into modules, `--origins`, the generator
 and the evaluator always run code as functions. The evaluator is the reference for the

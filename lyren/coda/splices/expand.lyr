@@ -61,8 +61,8 @@ let number_declarations : bytes -> u32 -> u32 :=
       number_declarations e (index + 1)
     )
 
-// A declaration whose splices are unknown stays as it is, and so does the room that it
-// took. A limit ends the walk.
+// A declaration without a splice whose code found its place stays as it is, and its
+// copy gives back its room. A limit ends the walk.
 let expand_declarations : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e x node done -> match node with
     | 0 -> done
@@ -108,24 +108,47 @@ let expand_declaration : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e x node value -> (
     let nodes  := load_word b 20;
     let length := source_length b;
+    let placed := load_word x splice_placed;
     let _      := store_word x splice_scope      0;
     let _      := store_word x splice_in_pattern 0;
     let _      := store_word x splice_under_type 0;
     let copy   := splice_copy b e x value 0;
     match load_word x splice_state with
-      | 0   -> (
+      | 0 when placed < load_word x splice_placed -> (
         let _ := store_word b (slot_of b node value) copy;
+        let _ := forget_stages b value;
         1
       )
-      | why -> (
-        let _ := store_word b 20 nodes;
-        let _ := store_word b 8  length;
-        let _ := match why = splice_unknown with
-          | true  -> store_word x splice_state 0
-          | false -> 0;
+      | why when why = splice_limit -> 0
+      | _ -> (
+        let _ := store_word x splice_placed placed;
+        let _ := forget_copy b x nodes length;
         0
       )
   )
+
+// The image keeps the nodes that nothing leads to any more. Request K of next_run finds
+// the comptime expressions by their fact alone, and the checker marks none of those. The
+// copy shares the types, so they keep theirs.
+let forget_stages : bytes -> u32 -> u32 :=
+  | b node -> match node_kind b node with
+    | 11 -> forget_stages b (first_child b node)
+    | 15 -> 0
+    | 19 -> 0
+    | 8 when node_detail b node = 123 -> 0
+    | 8 when node_fact   b node = stage_value -> (
+      let _ := put (b, node + 3, 0);
+      forget_each b (first_child b node)
+    )
+    | _                                       -> forget_each b (first_child b node)
+
+let forget_each : bytes -> u32 -> u32 :=
+  | b node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := forget_stages b node;
+      forget_each b (next_sibling b node)
+    )
 
 // The word that leads to a child of a node.
 let slot_of : bytes -> u32 -> u32 -> u32 :=
