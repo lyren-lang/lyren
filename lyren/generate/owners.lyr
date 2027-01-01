@@ -12,9 +12,9 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// A guarded record cannot lose a field. A field move found by spelling
-// alone belongs to a later binding of the name. Keep the usual scan
-// whenever addresses or writes might require a place.
+// A whole-record guard can ignore field moves found by spelling alone.
+// A partial guard needs the usual place scan so a moved box leaves an
+// empty slot for the destructor, even across a pause.
 let record_uses : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b binding body -> match true with
     | _ when opposite (node_fact b binding = cleanup_value) -> body
@@ -22,9 +22,9 @@ let record_uses : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when names_writers g b   -> body
     | _                          -> 0
 
-// Until the planned discard takes this local, unwinding must call its
-// destructor with the whole record. Only the unwind entry uses this
-// one-part product. The callee drops the ordinary fields of its input.
+// Only the unwind entry uses this one-part product. For a record in a
+// place, wrap the contents so cleanup reads the current words. The
+// checked destructor sees its required fields and drops the live rest.
 let guard_record : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b name ty -> (
     let at   := node_start b name;
@@ -34,20 +34,28 @@ let guard_record : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when ty = type_never     -> 0
       | _ when local_count g = 0   -> lacking g lacking_input at
       | _ when opposite (local_name g slot = name) -> lacking g lacking_input at
-      | _ when opposite (local_type g slot = ty)   -> lacking g lacking_input at
       | _ when opposite (is_product ty)            -> lacking g lacking_input at
       | _ when local_entry g slot = 0              -> lacking g lacking_input at
       | _ when declared_owner g ty = 0             -> lacking g lacking_input at
       | _ -> (
-        let owner := declared_name g (declared_owner g ty - 1);
+        let owner  := declared_name g (declared_owner g ty - 1);
+        let held   := local_type g slot;
+        let stored := held = place_of_type ty;
+        let valid  := match stored with
+          | true  -> only_slots g ty
+          | false -> held = ty;
         match find_nominal_drop g b owner 0 with
-          | 0    -> lacking g lacking_input at
+          | 0 -> lacking g lacking_input at
+          | _ when opposite valid -> lacking g lacking_input at
           | drop -> (
-            let _   := mark_callee g (drop - 1);
-            let _   := hold_part g ty lacking_input at;
-            let tag := record_guard_base + drop - 1;
-            let row := close_product g tag 1 lacking_input at;
-            store_word g (unwind_record (local_entry g slot)) row
+            let _      := mark_callee g (drop - 1);
+            let _      := hold_part g ty lacking_input at;
+            let tag    := record_guard_base + drop - 1;
+            let row    := close_product g tag 1 lacking_input at;
+            let action := match stored with
+              | true  -> place_of_type row
+              | false -> row;
+            store_word g (unwind_record (local_entry g slot)) action
           )
       )
   )

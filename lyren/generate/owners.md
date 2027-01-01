@@ -41,6 +41,12 @@ let main :=
   reserved product owners and below label nodes. Its helper passes every
   word to the destructor. The record itself keeps its ordinary type so the
   destructor's frame drops just the remaining fields.
+  For a [partial move](../elaborate/owned_paths.md#return-and-branch)
+  the guard wraps the contents of a place. A field move empties its own
+  slots. A whole move must take the unwind entry as well. In a loop,
+  [refills](pointers.lyr) therefore asks whether the guarded contents
+  can represent absence. Empty slots alone would run the destructor
+  again when the caller unwinds.
 - A pattern takes a value apart, in a `let`, an arm or an input. Each name owns its part
   from then on. What no name takes keeps an entry for each part, below those of the
   names. So the names go first and the rest after them, as the

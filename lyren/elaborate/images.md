@@ -24,6 +24,10 @@ On a local binding, `cleanup_value` protects a whole record until a
 [later discard](owned_paths.md#discarding-a-named-owner). This duty
 starts after initialization and ends with the move into the checked
 destructor call. The same fact on an application marks a construction.
+The `cleanup_partial` binding has the same duty but can lose a field if
+the [checker](field_moves.lyr) proves that the destructor can run without
+it. The [evaluator](../interpret/locals.lyr) keeps the resource live and
+the [generator](../generate/owners.md#who-drops-it) guards its storage.
 For a fresh mutable record, `cleanup_mutable` marks the outer application.
 [initial_value](places.lyr) must resolve and unwrap the prelude `mut`.
 Only the inner constructor has `cleanup_value` and needs a destination.
