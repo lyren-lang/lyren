@@ -310,9 +310,7 @@ let {pub} row : bytes -> [bytes] -> u32 :=
     write 10
   )
 
-// What every kind of target publishes: its row name, its own name, the
-// source of a compiled target, the output of a generated one or the owner
-// of an external one, and its direct dependencies.
+// A target publishes its kind, name, source (or output or owner) and dependencies.
 let kind := (
   | library_row
   | binary_row
@@ -354,23 +352,21 @@ let checked_targets : [target] -> u32 :=
       checked_targets rest
     )
 
-// A generated target also pins its tool. An external target belongs to
-// another package, so a package cannot list it as its own.
+// A package cannot list an external target as its own.
 let checked_target : target -> u32 :=
   | item -> (
     let parts (_, name, path, _) := target_parts item;
     let _ := checked_name name;
     let _ := checked_path path;
     match item with
-      | lib (..)      -> 0
-      | binary (..)   -> 0
-      | suite (..)    -> 0
-      | external (..) -> refuse_field 5 name
+      | lib (contracts := names, ..) -> checked_names false names
+      | external (..)                -> refuse_field 5 name
       | generated (tool := pin, arguments := arguments, inputs := inputs, ..) -> (
         let _ := checked_tool pin;
         let _ := checked_arguments arguments;
         checked_inputs inputs
       )
+      | _                                                                     -> 0
   )
 
 // Each input is a file below the package, named once.
@@ -430,23 +426,18 @@ let checked_dependencies : [target] -> [target] -> u32 :=
       checked_dependencies items rest
     )
 
-// A row names a dependency only by label, so a local one must be the same
-// library value that the package lists under that name. Otherwise the plan
-// would silently describe a different graph. C8 is a missing dependency or
-// one that is not a library. The planner resolves an external label across
-// packages.
+// A row names only the label. Reject a missing or different local library
+// with C8. The planner resolves external labels across packages.
 let checked_dependency : [target] -> target -> u32 :=
   | items dependency -> (
     let parts (row_kind, name, owner, _) := target_parts dependency;
     match row_kind with
-      | external_row  -> (
+      | external_row -> (
         let _ := checked_package owner;
         checked_name name
       )
-      | library_row   -> local_dependency items dependency name
-      | binary_row    -> refuse_field 8 name
-      | suite_row     -> refuse_field 8 name
-      | generated_row -> refuse_field 8 name
+      | library_row  -> local_dependency items dependency name
+      | _            -> refuse_field 8 name
   )
 
 let resolution := (
@@ -478,9 +469,7 @@ let target_name : target -> bytes :=
     | generated (name := name, ..) -> name
     | external (name := name, ..)  -> name
 
-// Two targets are the same value when they are one record, or when their kind,
-// name, path and dependencies agree. A generated target also carries a tool, but
-// no dependency can resolve to one.
+// Local dependencies must agree in kind, name, path, contracts and dependencies.
 let compare_target : target -> target -> comparison :=
   | item compared -> match one_target item compared with
     | true  -> same
@@ -492,14 +481,20 @@ let compare_target : target -> target -> comparison :=
 let one_target : target -> target -> bool :=
   | _ _ -> false
 
+let contracts_of : target -> [bytes] :=
+  | item -> match item with
+    | lib (contracts := names, ..) -> names
+    | _                            -> []
+
 let compare_parts : target -> target -> comparison :=
   | item compared -> (
     let parts (row_kind, name, path, deps) := target_parts item;
     let parts (compared_kind, compared_name, compared_path, compared_deps) :=
       target_parts compared;
-    let kinds := compare_text (kind_text row_kind) (kind_text compared_kind);
-    let named := both kinds (compare_text name compared_name);
-    match both named (compare_text path compared_path) with
+    let kinds     := compare_text (kind_text row_kind) (kind_text compared_kind);
+    let named     := both kinds (compare_text name compared_name);
+    let contracts := compare_texts (contracts_of item) (contracts_of compared);
+    match both (both named contracts) (compare_text path compared_path) with
       | different -> different
       | same      -> compare_targets deps compared_deps
   )
@@ -512,7 +507,7 @@ let kind_text : kind -> bytes :=
     | generated_row -> "generate"
     | external_row  -> "external"
 
-// Both child names and the qualified names of axioms must be unique.
+// Child, contract and qualified axiom names must each be unique.
 let checked_names : bool -> [bytes] -> u32 :=
   | qualified items -> match items with
     | [] -> 0
@@ -605,6 +600,7 @@ let target_rows : bytes -> [target] -> u32 :=
       let _ := fields (kind_text row_kind) [name, path];
       let _ := finish_row item;
       let _ := dependency_rows name label deps;
+      let _ := input_rows "contract" path (contracts_of item);
       target_rows label rest
     )
 
@@ -622,19 +618,16 @@ let finish_row : target -> u32 :=
         | utf8_text -> "text"
         | raw_bytes -> "bytes";
       let _ := row "expects" [name, form];
-      input_rows name paths
+      input_rows "input" name paths
     )
-    | lib (..)      -> write 10
-    | binary (..)   -> write 10
-    | suite (..)    -> write 10
-    | external (..) -> write 10
+    | _ -> write 10
 
-let input_rows : bytes -> [bytes] -> u32 :=
-  | name paths -> match paths with
+let input_rows : bytes -> bytes -> [bytes] -> u32 :=
+  | tag name paths -> match paths with
     | [] -> 0
     | [path, ..rest] -> (
-      let _ := row "input" [name, path];
-      input_rows name rest
+      let _ := row tag [name, path];
+      input_rows tag name rest
     )
 
 // A local dependency carries this package's label and an external one the
@@ -646,11 +639,8 @@ let dependency_rows : bytes -> bytes -> [target] -> u32 :=
       let parts (row_kind, name, other_label, _) := target_parts item;
       let _ := fields "depends" [owner, "//"];
       let _ := match row_kind with
-        | external_row  -> host_text other_label
-        | library_row   -> host_text label
-        | binary_row    -> host_text label
-        | suite_row     -> host_text label
-        | generated_row -> host_text label;
+        | external_row -> host_text other_label
+        | _            -> host_text label;
       let _ := write 58;
       let _ := host_text name;
       let _ := write 10;
