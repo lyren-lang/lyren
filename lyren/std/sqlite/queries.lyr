@@ -19,7 +19,7 @@ let env.std.(
   sqlite.(statement, integer, value),
   sqlite.evaluate.(accepts, evaluate),
   sqlite.expr.(expression),
-  sqlite.tree.(alias, grow, at_slot, fixed, folds_in, plant, tree),
+  sqlite.tree.(alias, grow, nest, at_slot, fixed, folds_in, plant, tree),
   sqlite.folds.(
     all_values, end_of, fold_all, natural, passing, pick, sorted, through, unique
   ),
@@ -76,14 +76,17 @@ let {pub} run :
   | args q db ->
     q.at := 0
     match take "select" q with
-      | true  -> query args q db
+      | true  -> query 0 args q db
       | false -> perform args q db
 
-let query : ref (vec value) -> mut prepared -> ref database -> answer / work :=
-  | args q db ->
+// open counts the SELECTs around this one.
+let query : u32 -> ref (vec value) -> mut prepared -> ref database -> answer / work :=
+  | open _ _ _ when innermost < open -> fail unsupported
+  | open args q db ->
     let t := mut (plant db.counts)
+    nested open 0 q.at args q db t
     let s := mut (empty ())
-    let p := parsed args q db.tables t s
+    let p := parsed (0 < open) args q db.tables t s
     // One table needs no copy of its rows.
     match only s with
       | k when k < vec.len db.tables -> answered p q t db.tables[k].rows
@@ -92,6 +95,30 @@ let query : ref (vec value) -> mut prepared -> ref database -> answer / work :=
         push (empty ()) first
         let rows := joined 0 first t s db.tables
         answered p q t rows
+
+// Keeps the evaluator of a SELECT in a SELECT within the stack.
+let innermost : u32 := 100
+
+// Run each SELECT in parentheses before the one around it is read. It sees no column of
+// that one, so it has the same rows for all of its rows.
+let nested :
+  u32 -> u32 -> u32 -> ref (vec value) -> mut prepared -> ref database -> mut tree ->
+    () / work :=
+  | open n i args q db t when at_word "(" i q ∧ at_word "select" (i + 1) q ->
+    let at := q.at
+    q.at := i + 2
+    let found := query (open + 1) args q db
+    let stop  := q.at
+    q.at := at
+    push (
+      nest (start := i + 1, stop := stop, width := found.width, rows := found.rows)
+    ) t.nests
+    nested open n (stop + 1) args q db t
+  | open n i args q db t when at_word "(" i q -> nested open (n + 1) (i + 1) args q db t
+  | _ 0 i _ q _ _ when at_word ")" i q        -> ()
+  | open n i args q db t when at_word ")" i q -> nested open (n - 1) (i + 1) args q db t
+  | open n i args q db t when i < vec.len q.tokens -> nested open n (i + 1) args q db t
+  | _ _ _ _ _ _ _ -> ()
 
 let only : ref (vec source) -> u32 :=
   | s when (vec.len s = 1) ∧ 0 < vec.len s -> (
@@ -102,9 +129,9 @@ let only : ref (vec source) -> u32 :=
   | _                                      -> absent
 
 let parsed :
-  ref (vec value) -> mut prepared -> ref (vec table) -> mut tree -> mut (vec source) ->
-    clauses / work :=
-  | args q ts t s ->
+  bool -> ref (vec value) -> mut prepared -> ref (vec table) -> mut tree ->
+    mut (vec source) -> clauses / work :=
+  | inner args q ts t s ->
     let distinct := take "distinct" q
     let _        := take "all" q
     let start    := q.at
@@ -154,7 +181,10 @@ let parsed :
       | false -> ()
     t.folding := false
     let (skip, limit) := bounds_of args q t
-    finish q
+    match inner with
+      | false               -> finish q
+      | true when has ")" q -> ()
+      | true                -> wrong q
     clauses (
       items    := items,
       distinct := distinct,
@@ -171,6 +201,7 @@ let parsed :
 // The FROM of this SELECT stands outside of parentheses, and IS DISTINCT FROM is none.
 let locate : u32 -> u32 -> ref prepared -> u32 / diverge :=
   | 0 i q when at_word "from" i q ∧ ¬at_word "distinct" (i - 1) q -> i
+  | 0 i q when at_word ")" i q         -> absent
   | n i q when at_word "(" i q         -> locate (n + 1) (i + 1) q
   | n i q when at_word ")" i q ∧ 0 < n -> locate (n - 1) (i + 1) q
   | n i q when i < vec.len q.tokens    -> locate n (i + 1) q
@@ -299,6 +330,7 @@ let lone : u32 -> ref prepared -> bool :=
   | i q when i < vec.len q.tokens ->
     at_word "," i q
       ∨ at_word ";" i q
+      ∨ at_word ")" i q
       ∨ at_word "asc" i q
       ∨ at_word "desc" i q
       ∨ at_word "nulls" i q

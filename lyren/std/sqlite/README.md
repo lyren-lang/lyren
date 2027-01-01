@@ -221,9 +221,14 @@ everywhere and adds:
 - Inner, cross and left joins with `ON`, names of tables with or without `AS`, and columns
   such as `t.id` and `t.*`. A join tries each pair of rows.
 
-It has no subqueries, `UNION`, `USING`, windows or collations. A real cannot become a text,
-since that takes the 15 digits of SQLite. Such statements fail with `unsupported SQL`, and
-so does a column outside of the groups, unless one `min` or `max` selects its row.
+- A SELECT in parentheses as a value, `EXISTS (SELECT ...)` and `IN (SELECT ...)`, up to
+  100 inside each other. Each runs once, before the SELECT around it, and sees only the
+  tables of its own `FROM`. A value is the first row, or NULL without one.
+
+It has no derived tables, `UNION`, `USING`, windows or collations. A real cannot become a
+text, since that takes the 15 digits of SQLite. Such statements fail with `unsupported SQL`,
+and so does a column outside of the groups, unless one `min` or `max` selects its row. A
+subquery that names a column of the SELECT around it fails with `no such column`.
 
 Each statement reads the rows of its tables from the first one. The engine has indexes and
 prepared listings, so it is faster at what it supports. Both modules give `open`, `prepare`
@@ -239,7 +244,7 @@ lists above. The SQLike revision is the one of the [cases](#sqlike-cases-and-ben
 
 | Step | Forms |
 | --- | --- |
-| Queries in queries | Scalar and correlated subqueries, `EXISTS`, `IN (SELECT ...)`, derived tables, `UNION` and its kin, `WITH`, also recursive |
+| Queries in queries | Subqueries that read the row around them, derived tables, `UNION` and its kin, `WITH`, also recursive |
 | Values | BLOB literals, bindings and files, the affinity and collation of a column in comparisons, groups, keys and indexes, a real as a text |
 | Writes from queries | `INSERT ... SELECT`, `UPDATE ... FROM`, `CREATE TABLE ... AS SELECT` |
 | Schema | Columns without a type, `STRICT`, keys of several columns, `WITHOUT ROWID`, any `CHECK`, computed defaults, generated columns, views |

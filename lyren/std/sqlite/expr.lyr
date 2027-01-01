@@ -1,6 +1,7 @@
 // Reads the expressions of a SELECT into a tree. Names and bindings are resolved here,
 // before any row is read.
 let env.core.(
+  arith.(div),
   array.(vec),
   bool.(bool, false, true),
   effect.(diverge, fail, state),
@@ -23,6 +24,7 @@ let env.std.(
   sqlite.parser.(
     at_word, atom, constant, has, identifier, need, numeric, prepared, take, wrong
   ),
+  sqlite.predicate.(cell),
   sqlite.store.(
     filling, work, absent, duplicate, empty, no_column, problem, push, unsupported
   ),
@@ -200,12 +202,11 @@ let special : u32 -> u32 -> ref (vec value) -> mut prepared -> mut tree -> u32 /
       need "in" q
       need "("  q
       let xs := mut (empty ())
-      match has "select" q ∨ has "with" q ∨ has "values" q with
-        | true  -> fail unsupported
-        | false -> ()
-      match has ")" q with
-        | true  -> ()
-        | false -> list open args q t xs
+      match inner q with
+        | true  -> members 0 (column_of q t) t xs
+        | false -> match has ")" q with
+          | true  -> ()
+          | false -> list open args q t xs
       need ")" q
       let (start, tall) := keep xs t
       grow (among (x, start, vec.len xs)) (larger tall (high x t)) t
@@ -265,6 +266,7 @@ let start := (
   | conversion
   | constant_value
   | call_of
+  | test_of_rows
   | name_of
 )
 
@@ -299,7 +301,8 @@ let unary : u32 -> ref (vec value) -> mut prepared -> mut tree -> u32 / work :=
       let name := identifier q
       need "(" q
       called open (string.view name) args q t
-    | name_of -> named q t
+    | test_of_rows -> exists q t
+    | name_of      -> named q t
 
 let start_of : ref prepared -> start :=
   | q when has "-" q ∧ ¬digits_next q -> dash
@@ -310,7 +313,8 @@ let start_of : ref prepared -> start :=
   | q when constant q                 -> constant_value
   | q when at_word "(" (q.at + 1) q -> (
     match has "cast" q with
-      | true  -> conversion
+      | true -> conversion
+      | false when has "exists" q -> test_of_rows
       | false -> call_of
   )
   | _                               -> name_of
@@ -318,12 +322,68 @@ let start_of : ref prepared -> start :=
 let grouped : u32 -> ref (vec value) -> mut prepared -> mut tree -> u32 / work :=
   | open args q t ->
     need "(" q
-    match has "select" q ∨ has "with" q ∨ has "values" q with
-      | true  -> fail unsupported
-      | false -> ()
-    let x := level (open + 1) 1 args q t
+    let x := match inner q with
+      | true  ->
+        let k := column_of q t
+        grow (fixed (entry_of 0 k t)) 0 t
+      | false -> level (open + 1) 1 args q t
     need ")" q
     x
+
+let inner : ref prepared -> bool :=
+  | q -> has "select" q ∨ has "with" q ∨ has "values" q
+
+let column_of : mut prepared -> ref tree -> u32 / fail problem, state, diverge :=
+  | q t ->
+    let k := nest_of q t
+    match k < vec.len t.nests with
+      | true when t.nests[k].width = 1 -> k
+      | _                              -> fail unsupported
+
+// The SELECT that starts here. Its rows stand in the tree before anything is read.
+let nest_of : mut prepared -> ref tree -> u32 / fail problem, state, diverge :=
+  | q t -> match nest_at q.at 0 (vec.len t.nests) t with
+    | k when k < vec.len t.nests ->
+      q.at := t.nests[k].stop
+      k
+    | _                          -> fail unsupported
+
+// The nests stand in the order of their tokens.
+let nest_at : u32 -> u32 -> u32 -> ref tree -> u32 / diverge :=
+  | at low high t when low < high ->
+    let i := low + div (high - low) 2
+    (
+      match i < vec.len t.nests with
+        | true when t.nests[i].start = at -> i
+        | true when t.nests[i].start < at -> nest_at at (i + 1) high t
+        | _                               -> nest_at at low i t
+    )
+  | _ _ _ _ -> absent
+
+let entry_of : u32 -> u32 -> ref tree -> value / alloc, fail oom :=
+  | i k t when k < vec.len t.nests -> head_of i t.nests[k].rows
+  | _ _ _ -> null
+
+let head_of : u32 -> ref (vec (vec value)) -> value / alloc, fail oom :=
+  | i rows when i < vec.len rows -> cell 0 rows[i]
+  | _ _ -> null
+
+let members : u32 -> u32 -> mut tree -> mut (vec u32) -> () / work :=
+  | i k t xs when k < vec.len t.nests ∧ i < vec.len t.nests[k].rows ->
+    let v := entry_of i k t
+    push (grow (fixed v) 0 t) xs
+    members (i + 1) k t xs
+  | _ _ _ _ -> ()
+
+let exists : mut prepared -> mut tree -> u32 / work :=
+  | q t ->
+    need "exists" q
+    need "(" q
+    let k := nest_of q t
+    need ")" q
+    match k < vec.len t.nests with
+      | true when 0 < vec.len t.nests[k].rows -> grow (fixed (integer 1)) 0 t
+      | _                                     -> grow (fixed (integer 0)) 0 t
 
 // The smallest integer has its sign in front of a number that is too large without it.
 let digits_next : ref prepared -> bool :=
