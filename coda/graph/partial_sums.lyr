@@ -1,0 +1,282 @@
+// Independent sums of a regular unsigned stream. The loop
+// counts upwards by one and reads exactly one item per turn. The only
+// other carried word is an i32 sum. The old loop handles the tail.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.even
+
+let env.package.graph.ahead
+
+let env.package.graph.totals
+
+let env.package.graph.fast
+
+let env.package.graph.annex
+
+// Called after abreast checked the header, the latch and all inputs.
+// The same operation adds the item directly to the carried sum.
+let {pub} span : bytes -> u32 -> u32 -> u32 :=
+  | b h target -> match target with
+    | 37 when get (b, places.threads) = 0 -> match fast.inputs_of b h with
+      | 2 when cells.load b totals.count = 1 -> (
+        let v := flow.first_value b h;
+        let s := cells.load b totals.rows;
+        match cells.load b even.from with
+          | i when i = v + 1 - (s - v) -> width b h (item b s)
+          | _                          -> 0
+      )
+      | _                                    -> 0
+    | _                                   -> 0
+
+let item : bytes -> u32 -> u32 :=
+  | b s -> (
+    let d := cells.load b (totals.rows + 2) |> stand.definition b;
+    match cells.load b d with
+      | 1 -> (
+        let x := cells.load b (d + 2);
+        let y := cells.load b (d + 4);
+        match true with
+          | _ when x = s -> stand.definition b y
+          | _ when y = s -> stand.definition b x
+          | _            -> 0
+      )
+      | _ -> 0
+  )
+
+let width : bytes -> u32 -> u32 -> u32 :=
+  | b h d -> match d with
+    | 0 -> 0
+    | _ -> (
+      let n          := cells.load b even.latch;
+      let start      := flow.start b n |> code.after_list b;
+      let last       := flow.ending b n;
+      let bytes_read := match cells.load b d with
+        | 27 -> 1
+        | 40 -> 2
+        | 28 -> 4
+        | _  -> 0;
+      match true with
+        | _ when bytes_read = 0 -> 0
+        | _ when d < start      -> 0
+        | _ when last < d + 1   -> 0
+        | _ when even.is_steady b (cells.load b even.to) ->
+          stream b start last d bytes_read (ahead.most_rounds b h)
+        | _                                              -> 0
+    )
+
+// A span of eight denotes every other word. Keep a later scalar
+// access as a witness for the last four bytes of the vector load.
+let stream : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start last d size rounds -> (
+    let addr := cells.load b (d + 2);
+    match true with
+      | _ when rounds < 64 / size      -> 0
+      | _ when ahead.is_by b addr size -> accept b start last d size
+      | _ when size = 4 -> match rounds with
+        | 16 -> 0
+        | _ when ahead.is_by b addr 8 -> accept b start last d 8
+        | _                           -> 0
+      | _               -> 0
+  )
+
+let accept : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start last d size -> match plain b start last d 96 with
+    | true  -> size
+    | false -> 0
+
+// Never skip a second access, a possible trap, or an effect.
+let plain : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at last d left -> match at with
+    | _ when at = last -> true
+    | _ when left = 0  -> false
+    | _ -> (
+      let ok := match at with
+        | _ when at = d -> true
+        | _ -> match code.form b at with
+          | words.literal -> true
+          | words.pair    -> 3 < code.operation b at - 4
+          | _             -> false;
+      match ok with
+        | true  -> plain b (code.after b at) last d (left - 1)
+        | false -> false
+    )
+
+// The guard also handles an empty interval in which end - i would wrap.
+// Each turn takes 64 bytes of data. abreast excludes full
+// 4 GiB memories, where a scalar address can wrap without trapping.
+let {pub} write_loop : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h first size -> (
+    let _     := fast.open_like b h;
+    let index := cells.load b even.from;
+    let total := cells.load b totals.rows;
+    let start := fast.now b index;
+    let seed  := fast.now b total;
+    let stop  := cells.load b even.to |> fast.again b;
+    let (count, gap) := match size with
+      | 8 -> (16, 1)
+      | _ -> (64 / size, 0);
+    let step  := annex.number b count;
+    let limit := annex.number b (count + gap - 1);
+    let room  := annex.pair b 2 stop start |> annex.pair b 16 limit;
+    let more  := annex.pair b 16 start stop;
+    let zero  := annex.number b 0 |> annex.single b 584;
+    let (mask, half) := match size with
+      | 1 -> (annex.number b 16711935 |> annex.single b 584,
+              annex.number b 65535    |> annex.single b 584)
+      | _ -> (zero, zero);
+    let _    := annex.pair b 8 room more |> fast.back_or b h;
+    let arms := match size with
+      | 2 -> 2
+      | _ -> 1;
+    let _    := edge b (first + 1) start arms 0 zero zero zero zero;
+    let i    := open_head b (4 * arms);
+    let a    := i + 1;
+    let _    := fast.move b index i;
+    let left := annex.pair b 2  stop  i;
+    let test := annex.pair b 16 limit left;
+    let _    := annex.choose_alone b test (first + 3);
+    let _    := annex.edge_alone b (first + 2);
+    let _    := annex.put_cell b 0;
+    let base := cells.load b (item b total + 2) |> fast.again b;
+    let x    := add b size mask half a base;
+    let hop  := 16 + gap * 16;
+    let y    := add b size mask half (a + arms) (offset b base hop);
+    let z    := add b size mask half (a + 2 * arms) (offset b base (2 * hop));
+    let w    := add b size mask half (a + 3 * arms) (offset b base (3 * hop));
+    let next := annex.pair b 1 i step;
+    let _    := annex.put_cell b 23;
+    let _    := edge b (first + 1) next arms 1 x y z w;
+    let _    := annex.put_cell b 0;
+    let lo   := four b a;
+    let sum  := match arms with
+      | 1 -> lo
+      | _ -> four b (a + 4) |> annex.pair b 588 lo;
+    let _ := annex.put_cell b 23;
+    let _ := annex.edge_alone b (first + 4);
+    // Keep lane first in the last block so rings.is_rest recognizes it.
+    let _ := annex.put_cell b 0;
+    let _ := reduce b sum 0 seed |> fast.move b total;
+    let _ := annex.put_cell b 23;
+    fast.edge b h (flow.first_value b h) 2
+  )
+
+let four : bytes -> u32 -> u32 :=
+  | b a -> (
+    let lo := annex.pair b 588 a (a + 1);
+    let hi := annex.pair b 588 (a + 2) (a + 3);
+    annex.pair b 588 lo hi
+  )
+
+// Each load feeds one or two sums. At entry both start at zero.
+// On the back edge the two new halfword sums have adjacent numbers.
+let edge :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b dest i arms gap x y z w -> (
+    let _ := annex.put_cell b dest;
+    let _ := annex.put_cell b (1 + 4 * arms);
+    let _ := annex.put_cell b i;
+    let _ := outputs b arms gap x;
+    let _ := outputs b arms gap y;
+    let _ := outputs b arms gap z;
+    outputs b arms gap w
+  )
+
+let outputs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b arms gap x -> (
+    let _ := annex.put_cell b x;
+    match arms with
+      | 1 -> 0
+      | _ -> annex.put_cell b (x + gap)
+  )
+
+let open_head : bytes -> u32 -> u32 :=
+  | b arms -> (
+    let _ := annex.put_cell b (1 + arms);
+    let _ := annex.put_cell b 0;
+    let i := annex.new_value b;
+    let _ := inputs b arms;
+    i
+  )
+
+let inputs : bytes -> u32 -> u32 :=
+  | b n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := annex.put_cell b words.vector;
+      let _ := annex.new_value b;
+      inputs b (n - 1)
+    )
+
+let offset : bytes -> u32 -> u32 -> u32 :=
+  | b base by -> annex.number b by |> annex.pair b 1 base
+
+// Split each pair into its low and high halves before adding. No
+// intermediate sum exceeds 510 in i16 or 131070 in i32. Only the
+// carried i32 sums wrap, exactly as in the scalar loop.
+let add : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b size mask half acc at -> (
+    let v := annex.single b 98 at;
+    match size with
+      | 1 -> widen b 256 8 mask v |> widen b 512 16 half |> annex.pair b 588 acc
+      | 2 -> (
+        let low := shuffle b v mask 0;
+        let hi  := shuffle b v mask 8;
+        let x   := annex.pair b 588 acc low;
+        let _   := annex.pair b 588 (acc + 1) hi;
+        x
+      )
+      | 8 -> (
+        let next := offset b at 16 |> annex.single b 98;
+        shuffle b v next 32 |> annex.pair b 588 acc
+      )
+      | _ -> annex.pair b 588 acc v
+  )
+
+// Interleave halfwords with zero (ZIP1/2), or collect the even
+// words of two vectors (UZP1). Select bytes in little-endian order.
+let shuffle : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x y mode -> (
+    let _ := annex.put_cell b 75;
+    let _ := indices b mode 0;
+    let _ := annex.put_cell b x;
+    let _ := annex.put_cell b y;
+    annex.new_value b
+  )
+
+let indices : bytes -> u32 -> u32 -> u32 :=
+  | b mode k -> match k with
+    | 8 -> 0
+    | _ -> (
+      let byte := match mode with
+        | 32 -> 8 * (k / 2) + 2 * (k % 2)
+        | _  -> mode + 2 * (k / 2) + 16 * (k % 2);
+      let _ := annex.put_cell b (byte + 256 * (byte + 1));
+      indices b mode (k + 1)
+    )
+
+let widen : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b shape bits mask v -> (
+    let low  := annex.pair b 83 v mask;
+    let high := annex.pair b (87 + shape) v (annex.number b bits);
+    annex.pair b (76 + shape) low high
+  )
+
+let reduce : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b sum k s -> match k with
+    | 4 -> s
+    | _ -> annex.single b (585 + 2048 * k) sum
+      |> annex.pair b 1 s
+      |> reduce b sum (k + 1)

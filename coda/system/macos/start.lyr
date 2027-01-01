@@ -4,6 +4,7 @@
 //
 //   16 KiB    a guard page without access
 //   the stack, which grows down, see capacity.lyr
+//   64 KiB    optional counters in a training build
 //   64 KiB    the buffers of streams.lyr
 //   x28       the pages of the module
 //   the rest of 4 GiB and 16 MiB more without access, see outside.lyr of the processor
@@ -11,6 +12,7 @@
 // The run ends with a status. That is 0 after a return, 1 after a trap or if
 // the input or the output fails, 1 with a line if no units are left, and 2
 // with a line if the stack is full.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, size)
 let env.package.graph.places
@@ -18,6 +20,8 @@ let env.package.graph.places
 let env.package.graph.cells
 
 let env.package.graph.names
+
+let env.package.graph.heat
 
 let env.package.arch.bank
 
@@ -56,8 +60,6 @@ let env.package.system.order
 let env.package.arch.start_data
 
 let env.package.arch.streams
-
-let stack_pages := 16
 
 // The ways out that all functions share, the routines for the streams, and the code
 // that calls the imports of the module.
@@ -132,7 +134,14 @@ let {pub} prepare : bytes -> allowance.progress -> u32 -> allowance.answer :=
 let {pub} main : bytes -> u32 -> u32 -> (u32, u32) :=
   | b f to -> (
     let (from, behind) := data.table b order.lowest to;
-    let entry := faults.handler b behind;
+    let (field, line, code) := match heat.recording b with
+      | false -> (behind, behind, behind)
+      | true  -> (
+        let one := text b "N1 %u %u" 0 behind;
+        let end := text b " %u" 0 one;
+        (one, end, text b "\n" 0 end)
+      );
+    let entry := faults.handler b code;
     let _     := jumps.steps entry |> names.set_values b f;
     let (low, high) := budget.pages_of b |> budget.units_of;
     let stop := frame.open b frame.all entry
@@ -155,13 +164,49 @@ let {pub} main : bytes -> u32 -> u32 -> (u32, u32) :=
       |> depth.ask b
       |> charges.begin b low high
       |> encoder.literal b bank.room (cells.load4 b places.room) 0
-      |> encoder.sub_pages b encoder.stack bank.memory stack_pages
+      |> encoder.sub_pages b encoder.stack bank.memory (capacity.stack_pages b)
       |> jumps.to_function b branches.call f
       |> threads.finish b
       |> jumps.to_known b branches.call tables.closing
+      |> profile b behind field line
       |> status b 0;
     (entry, stop)
   )
+
+// Write a native profile on descriptor 3 only after successful return
+// and stream flush. Use the host stack for Darwin variadic arguments.
+// x19 advances over counters, x20 holds the remaining count, x21 the
+// saturation limit. A failed write is a failed training run.
+let profile : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b header field line to -> match heat.recording b with
+    | false -> to
+    | true  -> (
+      let start := encoder.add_number b 1 encoder.stack 29 0 to
+        |> encoder.sub_pages b 19 bank.memory (capacity.stack_pages b)
+        |> encoder.literal b 20 (heat.count b) 0
+        |> encoder.literal b 21 heat.maximum 0
+        |> encoder.literal b 16 (heat.identity b) 0
+        |> encoder.push_two b 16 20 2
+        |> print_field b header;
+      encoder.load b 16 19 0 start
+        |> encoder.compare b 1 16 21
+        |> encoder.choose b 16 16 21 encoder.not_above
+        |> encoder.push_two b 16 16 2
+        |> print_field b field
+        |> encoder.add_number b 1 19 19 8
+        |> encoder.take_number b 0 20 20 1
+        |> branches.back b (branches.jump_if encoder.different) start
+        |> print_field b line
+    )
+
+let print_field : bytes -> u32 -> u32 -> u32 :=
+  | b format to ->
+    branches.back b (encoder.address 1) format to
+      |> encoder.literal b 0 3 0
+      |> calls.enter b calls.dprintf
+      |> encoder.add_number b 1 encoder.stack 29 0
+      |> encoder.compare_number b 0 0 0
+      |> jumps.to_known b (branches.jump_if encoder.negative) tables.broken
 
 // Copy the start data out of the code, if there is any.
 let bring : bytes -> u32 -> u32 -> u32 -> u32 :=

@@ -61,6 +61,69 @@ Shown for aarch64 (`s0` = slot; unspotted literals `1` and `5` are omitted; `%1`
 | `unsupported live-in lists` | `1` | Function needs >= 12,288 distinct nonempty lists (entry 0 is empty -> 12,287 max); prints needed count and limit |
 | `unsupported number of slots` | `1` | > 200 simultaneous slots (vectors count as 2); non-wide targets allow 222 slots |
 
+The standalone `spots` command checks allocation on the supplied graph.
+Native AArch64 [preparation](../arch/aarch64/lower.lyr) can also move
+loop literals and comparisons or share constants before allocation.
+Check the final object when measuring stack traffic. A spot count alone
+cannot tell how often a load executes.
+
+## Block profiles
+
+Use the **same final module** for training and allocation, after any
+optimization. The evaluator counts each function entry and each taken
+edge into a block. This example trains the second arm of a high-pressure
+branch. Run it with the release graph and target tools from the repository root.
+
+```bash
+G=.work/release/coda+graph
+T=.work/release/coda+targets
+D=$(mktemp -d .work/profile.XXXXXXXX)
+"$G/coda_asm" < tests/compiler/coda/graph/modules/pressure_arms.coda > "$D/arms.cw"
+{ echo 'P 1000 main'; cat "$D/arms.cw"; printf Z; } | "$G/evaluate" > "$D/run"
+tail -n 1 "$D/run" > "$D/counts"
+"$T/spots" < "$D/arms.cw"
+cat "$D/arms.cw" "$D/counts" | "$T/spots"
+cat "$D/arms.cw" "$D/counts" | "$T/aarch64_macos" > "$D/arms.o"
+```
+
+[heat.lyr](../graph/heat.lyr) prints `P1 STAMP N C0 ...` after the
+result, before any `spent` line. Take that line only. Check the result
+first, since a run that stops early counts only its prefix. Here the four
+counts are `1 1 0 1`. The order is function order, then block number.
+One profile may follow the wire module in a single lowering request.
+The reader checks the code-cell checksum and block count, accepts
+0 to 3,000,000 visits per block and refuses trailing input. The checksum
+catches stale code, but does not identify input data or prove correctness.
+Training requires a flat, single-threaded module without imports, at most
+8,192 blocks, code ending before the interpreter block table and the
+usual evaluator limits. Continuation requests cannot carry a profile.
+
+For [native training](../../lyren/build/next.md#native-block-profiles)
+append a lone `T` to a single `aarch64_macos` wire request. Use the
+same flat, single-threaded layout, without owned values or roots, and
+at most 8,192 blocks. Imports contribute to the checksum and have no
+counters. The stamp is taken before target-specific substitutions.
+A training executable reserves 64 KiB for 64-bit visit counters next
+to the stream buffers. It keeps all entries visible to the counter,
+including repeated loop headers and calls otherwise expanded in place.
+After a normal return and stream flush it writes `N1 STAMP N C0 ...`
+to descriptor 3. A failed write fails training. Keep only a complete
+line from a successful run.
+
+Supply that line in place of `T` for the guided build. The native
+format caps each printed count at 477,218,588, the largest value
+that can safely be multiplied by nine in a word. The reader rejects
+larger counts, extra or missing fields and stale modules. Neither
+ordinary nor guided executables reserve the counter space.
+
+On a spill search the weight of a visited function's block becomes
+`clamp(floor(9 × visits / entries), 1, 81)`. The loop-input bonus,
+lifetime divisor, register constraints and witness checks stay in force.
+Without counts or with zero entries the static estimate still applies.
+The profile is never evidence for a memory or control-flow rewrite.
+[Suite 55](../../tests/compiler/coda/machine/profiles.txt) checks the
+counts, the chosen slots and rejection of stale or malformed counts.
+
 ## Branches
 
 Blocks emit in [flow.lyr](../graph/flow.lyr) order to maximize fall-through; functions without a short latch or a chain of loop corrections put [rare arms](#rare-arms) last, and x86-64 always does. [jumps.lyr](jumps.lyr) chains unresolved forward branches until the target address is known. For targets with short conditional/forward branches, [nearby.lyr](nearby.lyr) lowers each function twice: pass 1 uses long branches to record conservative block positions, and pass 2 narrows branches whose targets fit (shrinking cannot invalidate reach). Targets without short branches emit once.

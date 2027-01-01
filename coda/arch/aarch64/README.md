@@ -103,6 +103,13 @@ can split one product across two shifted additions or subtractions.
 
 [Floats](../../graph/floats.md) and [vectors](../../graph/vectors.md) live in `v` registers or [slots](../../machine/README.md#where-values-live) (2 words per vector; `f32` upper bits are unspecified). Values live across calls spill to slots (`v8`–`v15` are unused so C calls need no float callee-saves).
 
+- **Widening sums**. Before allocation, [widening.lyr](widening.lyr)
+  selects `uaddw` and `uaddw2` for an `i32` vector add of a low or high
+  halfword shuffle with zero extension. The macOS executable target
+  can also add four bytes per word with `udot` against ones. This
+  requires the exact two mask/shift pairs from the [sum loop](../../graph/vectors.md#independent-integer-sums-on-aarch64)
+  and no other readers of the intermediate results. Generic AArch64
+  keeps the portable byte reduction. The selection leaves Wire unchanged.
 - **Unsigned words as doubles**. A zero-extended word added to the bits
   of `2^52` fills the low fraction bits. Reading the sum as an `f64` and
   subtracting `2^52` gives the exact value, even for zero. When that

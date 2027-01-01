@@ -456,7 +456,7 @@ program contract](../.x/spec/33-build.md#one-checked-program) governs
 which refusals may switch lowerings. The [retirement checks](../.x/spec/32-toolchain.md#retiring-s0)
 also cover builds that still invoke the generator.
 
-`lyr build [--train|--trained COUNTS] [--memory MIB|--generator MIB|--frame-room KIB] [--stack KIB] [--steps N] [--target NAME|--origins] FILE... [--out PROGRAM]`
+`lyr build [--train|--trained COUNTS] [--memory MIB|--generator MIB|--frame-room KIB] [--stack KIB] [--steps N] [--target NAME|--origins|--profile-generate|--profile-use FILE] FILE... [--out PROGRAM]`
 compiles
 units in the [direct Coda fragment](../coda/README.md) via `next_coda` -> `coda_lower` ->
 `coda_close` -> `coda_finish` -> `optimize` -> host target (`x64_linux` ELF / `aarch64_macos` Mach-O + SDK `ld`), reporting `through Coda`.
@@ -539,6 +539,31 @@ The generator reports `N38`
 ([not yet](../generate/README.md#not-yet)) and `N39` ([limits](../generate/limits.md));
 see [hello.lyr](../../tests/next/hello.lyr), [cli/program.lyr](../cli/program.lyr), and
 [generator speed](../generate/program.md#speed).
+
+### Native block profiles
+
+On Apple silicon macOS, build a Full unit twice to use observed block
+frequencies in [register allocation](../../coda/machine/README.md#block-profiles).
+For example, from the checkout root,
+
+```sh
+D=$(mktemp -d .work/train.XXXXXXXX)
+src=.x/bench/awfy/permute.lyr
+lyr build --dialect full --profile-generate "$src" --out "$D/train"
+"$D/train" < .x/bench/awfy/request.json 3>"$D/counts"
+lyr build --dialect full --profile-use "$D/counts" "$src" --out "$D/guided"
+"$D/guided" < .x/bench/awfy/request.json
+```
+
+Check the training result and exit status before using the counts.
+Descriptor 3 is reserved for one `N1` line. Standard output still belongs
+to the program. A unit must fit one direct native request. Use these
+modes separately from branch layout training.
+They reject `--memory`, `--generator`, `--stack` and `--steps`, and do not
+fall back to the generator. Keep the sources, toolchain and any `--frame-room` setting
+the same for both builds. The cache key includes the training request
+or the contents of the profile. Retrain after changing the code.
+Unvisited functions retain their usual spill costs.
 
 ### Steps
 

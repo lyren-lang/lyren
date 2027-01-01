@@ -25,13 +25,19 @@ Stores, `copy`, `fill`, opaque calls, and atomics increment memory state. A load
   bounds come from comparisons above the block that defines each address, through at most
   16 blocks and two limits that are values. A common word such as the start of a vec
   falls out first. A record of 64 bytes needs no bound.
-- **Load-to-param promotion ([joined.lyr](joined.lyr)):** Turns a `load32` into a block parameter when every predecessor knows the word and nothing mutates memory before it (prefers literals then params; [translates params](../../tests/compiler/coda/graph/forward.md#memory-versions) across edges; skips unvisited loop headers and blocks with 128 inputs):
+- **Load-to-param promotion ([joined.lyr](joined.lyr)):** Turns an `ld8`, `ld16` or `ld32` into an `i32` block parameter when every predecessor knows the same width at the requested address and nothing mutates memory before it (prefers literals then params; [translates params](../../tests/compiler/coda/graph/forward.md#memory-versions) across edges; skips unvisited loop headers and blocks with 128 inputs):
 
 ```text
 block 1: store32 a x, jump 3          block 1: store32 a x, jump 3 (x)
 block 2: store32 a y, jump 3   ==>    block 2: store32 a y, jump 3 (y)
 block 3: v = load32 a                 block 3 (v):
 ```
+
+For narrow reads, an incoming store must already fit the unsigned width,
+so the extra parameter has the correct zero extension. A missing fact,
+width mismatch or possible truncation leaves the read in place. The
+[examples](../../tests/compiler/coda/graph/modules/narrow_join.coda)
+also check a store that traps at the page boundary.
 
 - **Dead store elimination:** In single-threaded modules, a literal-range store is dropped if a [later in-block store covers it](../../tests/compiler/coda/graph/forward.md#covered-stores) before any possible read (checks/charges may intervene since post-trap memory is [unobservable](../.x/spec/semantics.md); eliminates fixed-address multi-return slots after [`embed`](embed.md)).
 

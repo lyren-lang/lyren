@@ -105,10 +105,22 @@ tracks this distinction between the index proof and the source operand.
 [paired.lyr](../../../experiments/paired.lyr) reads both arrays in one
 expression with a `u8` index. [Suite 73](../../audit/README.md) checks the sum and the two
 index goals on every byte. Here we redirect just the second read to the
-first array. All three proof frames must stay identical. Before and after
-`ranges` removes both checks, the only instruction change is that base.
+first array. The two index proof frames must stay identical. Equal closed
+extents share one guard in [the builder](../../../../lyren/coda/array_proofs.lyr).
+Before and after `ranges` removes this check, the only instruction change
+is that base.
 Inputs 0, 1 and 2 return 26, 37 and 48 in the original and 22, 33 and
 44 in the control. Inputs 3 and 255 take the other arm and return zero.
+
+In [index_proofs](row_programs.txt), a repeated fixed array or slice index
+takes ten interpreter steps including the first bounds check and two reads.
+A different index takes twelve. The second access to a shorter array or a
+slice with a different length must still return the bounds failure when
+only the first access fits. In `split` a check before dispatch suffices
+in either arm (11 steps). In `joined` both arms check the same index
+before the common read (13 steps). `guarded` tests both exits of a
+guard. The missing middle proof in `missing` and different values in
+`distinct` must preserve the bounds failure. See [cases.txt](cases.txt).
 
 ## Generic instances
 

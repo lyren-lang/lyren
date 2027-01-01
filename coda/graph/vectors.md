@@ -89,6 +89,44 @@ rest (i, t):   jump h (i, s + lane.i32 t[0] + … + lane.i32 t[3])
 
 [lane_totals.coda](../../tests/compiler/coda/graph/modules/lane_totals.coda) → [lane_totals_less.coda](../../tests/compiler/coda/graph/modules/lane_totals_less.coda) has nine loops that change, and [lane_totals_kept.coda](../../tests/compiler/coda/graph/modules/lane_totals_kept.coda) has twelve that must not. [vector_loops.txt](../../tests/compiler/coda/graph/vector_loops.txt) runs them with no rounds, around the least number of rounds, with each length of the tail, and up to the last word of the memory and past it.
 
+### Independent integer sums on AArch64
+
+[partial_sums.lyr](partial_sums.lyr) recognizes a single-threaded loop
+with two carried words, an index increasing by one up to an invariant
+unsigned exclusive bound and an `i32` sum of one unsigned `ld8`,
+`ld16` or `ld32`. The address advances by the access width, or by
+eight bytes for a word load.
+The latch may contain only the one load and non-trapping arithmetic.
+Other loops still go through the general checks. Full 4 GiB memories
+keep their scalar behavior at the wrap boundary.
+
+Each vector turn sums 64 bytes of data. Enter only for `i < end`.
+For contiguous loads also require `end - i >= 64 / width`.
+
+- Four word vectors feed four independent accumulators.
+- For bytes, mask with `0x00ff00ff` and add the logical high byte of
+  each halfword. Repeat with `0xffff` and the high halfword. The pair
+  fits in 16 bits and the group of four fits in 32. Apple silicon can
+  use a [dot product with ones](../arch/aarch64/README.md#floats-and-vectors).
+- For halfwords, interleave the low and high halves of each load with
+  zeros. Eight accumulators allow separate `uaddw` and `uaddw2`.
+- For every other word, require **at least 17** remaining iterations.
+  Four pairs of 16-byte loads each keep the even words (`uzp1`). A turn
+  advances 16 indices over 128 bytes. With exactly 16 words the last
+  required load can end at byte 123, so fetching through byte 127 could
+  trap. With 17 words the next original load at 128 must also succeed
+  or the scalar loop would have trapped without intervening effects.
+
+Combine the vectors as a tree modulo 2^32, add the seed once and resume
+the original loop at the first unconsumed index.
+
+A pass group containing `vec_a64` has 1024 extra bytes in its growth
+budget, once per group and within the existing hard limit. Check
+[the example](../../tests/compiler/coda/graph/modules/partial_sums.coda)
+with `write vec_a64` and `write vec_a64 vec_a64`. The two outputs
+agree. [Boundary cases](../../tests/compiler/coda/graph/vector_loops.txt)
+cover unaligned starts, exact turns, wrap in the sum and traps.
+
 ### Target profiles
 
 Appending a target to `all lanes` or `bare lanes` substitutes [plan](fusion.md#when-to-keep-a-map-separate) + target pass for `fuse` + `abreast`, and on x64 and AArch64 also [`seek_x64` or `seek_a64`](reduction.md#sixteen-bytes-in-a-vector) for `seek` (preserved across resumed requests and [memo](memo.md); [program.lyr](../../lyren/cli/program.lyr) uses `bare lanes aarch64` on macOS and `all lanes x64` on Linux):

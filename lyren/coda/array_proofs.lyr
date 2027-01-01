@@ -28,6 +28,123 @@ let coda_borrow_row : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | means_prelude    -> false
       | means_nothing    -> false
 
+// Use only a checked local value or a shared loan. A mutable place may
+// be rebound while the index runs. Never infer a length from a vec.
+let coda_stable_local : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f operand -> (
+    let node := unwrapped b operand;
+    match node_kind b node = tree_name with
+      | false -> false
+      | true  -> match marked_meaning e node with
+        | means_local binder -> match fr_get_bflag f binder with
+          | flag when flag = fr_flag_value    -> true
+          | flag when flag = fr_flag_borrowed -> true
+          | _                                 -> false
+        | means_declared _   -> false
+        | means_prelude -> false
+        | means_nothing -> false
+  )
+
+// Keep one successful check in four unused terminator words of an open
+// block. ir_new_block clears them and ir_end overwrites them. The tag
+// distinguishes a closed length from an SSA length. Only the arithmetic
+// proof travels between bases. Never share an address or a loaded value.
+let coda_prove_index :
+  bytes -> bytes -> bool -> u32 -> indexed_extent -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f stable ptr extent idx ty at -> (
+    let (tag, len) := match extent with
+      | array_extent n -> (1, n)
+      | slice_extent v -> (2, v)
+      | vec_extent     -> (0, 0);
+    let share := match true with
+      | _ when tag = 0           -> false
+      | _ when coda_is_wide e ty -> false
+      | _                        -> stable;
+    match coda_has_bound f share tag len idx ty with
+      | true  -> (ptr, idx)
+      | false -> (
+        let (base, len_v) := coda_resolve_indexed e f ptr extent at;
+        // An unsigned word below 2^31 never has its sign bit set.
+        let small := match tag with
+          | 1 -> len < 2147483649
+          | _ -> false;
+        let word := coda_check_index e f idx ty len_v small at;
+        let _    := match true with
+          | _ when opposite share -> 0
+          | _ when ir_goes_on e f -> (
+            // A handled failure continues in a fresh success block.
+            let row := ir_blk_row (ir_cur_blk f) + 24;
+            let _   := store_word f row tag;
+            let _   := store_word f (row + 4) len;
+            let _   := store_word f (row + 8) idx;
+            store_word f (row + 12) ty
+          )
+          | _                     -> 0;
+        (base, word)
+      )
+  )
+
+let coda_has_bound : bytes -> bool -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | f share tag len idx ty -> match share with
+    | false -> false
+    | true  -> (
+      let row := ir_blk_row (ir_cur_blk f) + 24;
+      match true with
+        | _ when opposite (load_word f row = tag)       -> false
+        | _ when opposite (load_word f (row + 4) = len) -> false
+        | _ when opposite (load_word f (row + 8) = idx) -> false
+        | _                                             -> load_word f (row + 12) = ty
+    )
+
+// Match dispatch dominates its fresh successors, including a shared
+// miss block reached again after a failed guard. Never seed the miss
+// block from the guard alone, or a loop header from its first entry.
+let coda_match_block : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> (
+    let blk := ir_new_block e f 0 0 at;
+    let _   := match elaborate_failed e with
+      | true  -> 0
+      | false -> coda_copy_bound f (ir_blk_row blk);
+    blk
+  )
+
+let coda_copy_bound : bytes -> u32 -> u32 :=
+  | f row -> match ir_blk_ended f (ir_cur_blk f) with
+    | true  -> 0
+    | false -> (
+      let src := ir_blk_row (ir_cur_blk f);
+      match load_word f (src + 24) with
+        | 0   -> 0
+        | tag -> (
+          let _ := store_word f (row + 24) tag;
+          let _ := store_word f (row + 28) (load_word f (src + 28));
+          let _ := store_word f (row + 32) (load_word f (src + 32));
+          store_word f (row + 36) (load_word f (src + 36))
+        )
+    )
+
+// This join has only the arm exits as predecessors. Its fifth spare
+// word distinguishes an empty intersection from no input seen yet.
+// Once an arm lacks the proof, a later arm cannot reintroduce it.
+let coda_join_bound : bytes -> u32 -> u32 :=
+  | f blk -> (
+    let row := ir_blk_row blk;
+    match load_word f (row + 40) with
+      | 0 -> (
+        let _ := store_word f (row + 40) 1;
+        coda_copy_bound f row
+      )
+      | _ -> match load_word f (row + 24) with
+        | 0   -> 0
+        | tag -> (
+          let same := coda_has_bound f true tag (load_word f (row + 28))
+            (load_word f (row + 32)) (load_word f (row + 36));
+          match same with
+            | true  -> 0
+            | false -> store_word f (row + 24) 0
+        )
+  )
+
 // The two endpoint proofs are independent. After the remaining
 // checks, a lower bound of zero or an upper bound equal to the array
 // length proves the order too. A closed length is below index_open,

@@ -1,0 +1,210 @@
+// Optional block counts, in function and block order. A profile changes
+// spill prices only. It never supplies a bound or authorizes a rewrite.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.work
+
+let env.package.graph.text
+
+let env.package.graph.imports
+
+// These words follow grants_left, before the first name row.
+// Both clients allocate the counters behind their usual tables.
+let base     := places.grants_left + 4
+
+let total    := base + 4
+
+let selected := base + 8
+
+// Skip places.apple_arm. The stamp is saved before target rewrites.
+let native      := base + 16
+
+let saved_stamp := native + 4
+
+let capacity    := 8192
+
+// The spill cost multiplies by nine before dividing. Never overflow.
+let {pub} maximum := 477218588
+
+let {pub} recording : bytes -> bool :=
+  | b -> cells.load4 b native = 1
+
+let {pub} identity : bytes -> u32 :=
+  | b -> cells.load4 b saved_stamp
+
+let {pub} count : bytes -> u32 :=
+  | b -> cells.load4 b total
+
+let {pub} counters := capacity * 4
+
+// The consumer also needs a row offset per function.
+let {pub} storage := counters + 2 * places.name_room
+
+let {pub} active : bytes -> bool :=
+  | b -> 0 < cells.load4 b base
+
+let {pub} request : bytes -> u32 -> u32 :=
+  | b at -> cells.store4 b base at
+
+// The evaluator and P1 consumer agree with stack.lyr's row indices.
+// Native programs may also call imports, which have no blocks.
+let {pub} prepare : bytes -> bool -> u32 :=
+  | b reading -> match imports.count b with
+    | 0 -> layout b reading
+    | _ -> unsupported 0
+
+let layout : bytes -> bool -> u32 :=
+  | b reading -> match true with
+    | _ when 0 < get (b, places.threads)   -> unsupported 0
+    | _ when 0 < get (b, places.has_owned) -> unsupported 0
+    | _ when 0 < get (b, places.has_roots) -> unsupported 0
+    | _ -> (
+      let at := cells.load4 b base;
+      let n  := functions b reading at (imports.stop b) 0;
+      let _  := cells.store4 b total n;
+      cells.clear b at (at + 4 * n)
+    )
+
+let unsupported : u32 -> u32 :=
+  | _ -> text.stop "unsupported block profile"
+
+let functions : bytes -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b reading at p k -> match p = cells.load4 b places.code_end with
+    | true  -> k
+    | false -> (
+      let n := cells.load b (code.blocks b p);
+      match capacity < k + n with
+        | true  -> unsupported 0
+        | false -> (
+          let _ := match reading with
+            | true  -> cells.store b (at + counters + 2 * cells.load b p) k
+            | false -> 0;
+          let (next, _) := work.function b p;
+          functions b reading at next (k + n)
+        )
+    )
+
+let {pub} visit : bytes -> u32 -> u32 :=
+  | b row -> match cells.load4 b base with
+    | 0   -> 0
+    | ptr -> (
+      let at := ptr + 4 * row;
+      cells.load4 b at + 1 |> cells.store4 b at
+    )
+
+// Check the exact cells, including immediates and edge destinations.
+// This is a stale-profile check. Counts are never trusted for safety.
+let stamp : bytes -> u32 :=
+  | b -> fold b places.code (cells.load4 b places.code_end) 1
+
+let fold : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at end acc -> match at = end with
+    | true  -> acc % 2147483648
+    | false -> 65599 * acc + cells.load b at |> fold b (at + 2) end
+
+let {pub} print : bytes -> u32 :=
+  | b -> match cells.load4 b base with
+    | 0   -> 0
+    | ptr -> (
+      let _ := text.show "P1 ";
+      let _ := text.decimal (stamp b);
+      let _ := write 32;
+      let n := cells.load4 b total;
+      let _ := text.decimal n;
+      give b ptr n
+    )
+
+let give : bytes -> u32 -> u32 -> u32 :=
+  | b at n -> match n with
+    | 0 -> write 10
+    | _ -> (
+      let _ := write 32;
+      let _ := cells.load4 b at |> text.decimal;
+      give b (at + 4) (n - 1)
+    )
+
+// A lone T requests an instrumented program. No continuations: all
+// rows must refer to the same unmodified module, including imports.
+let {pub} train : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := text.take b 84;
+    match text.peek b with
+      | 256 when get (b, places.apple_arm) = 1 -> (
+        let _ := request b at;
+        let _ := layout b true;
+        let _ := cells.store4 b native 1;
+        cells.store4 b saved_stamp (stamp b)
+      )
+      | 256 -> unsupported 0
+      | _   -> text.refuse b 1
+  )
+
+// A single P1 or N1 line behind the module.
+let {pub} read_profile : bytes -> u32 -> u32 :=
+  | b at -> (
+    let kind  := text.peek b;
+    let _     := text.take b kind;
+    let _     := text.take b 49;
+    let _     := request b at;
+    let limit := match kind with
+      | 78 -> (
+        let _ := layout b true;
+        maximum
+      )
+      | _  -> (
+        let _ := prepare b true;
+        3000000
+      );
+    match true with
+      | _ when text.amount b = stamp b -> match text.amount b with
+        | n when n = count b -> take b limit at n
+        | _                  -> stale 0
+      | _                              -> stale 0
+  )
+
+let stale : u32 -> u32 :=
+  | _ -> text.stop "stale block profile"
+
+let take : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b limit at n -> match n with
+    | 0 when text.peek b = 256 -> 0
+    | 0 -> text.refuse b 1
+    | _ -> match text.amount b with
+      | value when limit < value -> text.refuse b 3
+      | value -> (
+        let _ := cells.store4 b at value;
+        take b limit (at + 4) (n - 1)
+      )
+
+let {pub} select : bytes -> u32 -> u32 :=
+  | b f -> match cells.load4 b base with
+    | 0  -> 0
+    | at -> (
+      let row := cells.load b (at + counters + 2 * f);
+      cells.store4 b selected (at + 4 * row)
+    )
+
+// Row of a block in the native counter array, after select.
+let {pub} index : bytes -> u32 -> u32 :=
+  | b n -> (cells.load4 b selected - cells.load4 b base) / 4 + n
+
+// Normalize to the function entry, which has weight nine. Keep the
+// static estimate for a function with no visits. A cold arm still
+// needs a positive weight. The limit is the existing depth-four cap.
+let {pub} weight : bytes -> u32 -> u32 -> u32 :=
+  | b n estimate -> match cells.load4 b selected with
+    | 0  -> estimate
+    | at -> match cells.load4 b at with
+      | 0 -> estimate
+      | entries -> match 9 * cells.load4 b (at + 4 * n) / entries with
+        | 0             -> 1
+        | w when 81 < w -> 81
+        | w             -> w

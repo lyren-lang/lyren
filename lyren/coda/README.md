@@ -199,6 +199,27 @@ by using the declaration's arrow in the key.
 
 ## Forms for memory
 
+### Reusing a checked index
+
+[Array proofs](array_proofs.lyr) keep one successful check in an open
+SSA block. For local values and shared loans, the proof can cross
+different bases. Reuse requires the same index value and type, and an equal
+closed array length or identical slice length value. The tag separates
+literal lengths from value numbers. Mutable places, vectors and wide
+indices keep their checks. The first access still checks even a finite
+index arriving as a raw word. Both operand expressions still run and
+the proof says nothing about the contents of memory.
+
+The builder clears the proof on block creation. A fresh `match` arm
+inherits the dispatch proof. A path reached on a guard failure can
+inherit only what held before the guard. At a fresh join, intersect the
+proofs of all continuing arms before their terminators overwrite the
+fields. A missing or different proof clears the intersection permanently
+for that join. Loop headers get no assumption from their first entry.
+A handled bounds failure records a proof only on the success path.
+See `index_proofs` in the [programs](../../tests/compiler/coda/next/row_programs.txt)
+and [fuel and failure checks](../../tests/compiler/coda/next/cases.txt).
+
 ### Copies into a fresh array
 
 [array_proofs.lyr](array_proofs.lyr) borrows copyable local arrays directly into array-literal rows without intermediate frame slots (preserving evaluation order; owned resources keep normal move/cleanup). For fixed-array ranges, it tracks endpoints within `[0..len]` and post-check ordering while evaluating both bounds in source order ([row_programs.txt](../../tests/compiler/coda/next/row_programs.txt)).

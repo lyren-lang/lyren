@@ -29,6 +29,8 @@ let env.package.graph.elements
 
 let env.package.graph.memory_versions.(store_width)
 
+let env.package.graph.remarks
+
 let env.package.graph.expression_bits
 
 // A stack along the dominator path. Five halfwords per fact hold width,
@@ -71,7 +73,7 @@ let row : u32 -> u32 :=
 // Return how many loads were forwarded and stores were covered.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values -> match find_access b reached 0 with
-    | false -> 0
+    | false -> remarks.absent b 12
     | true  -> (
       let _ := cells.clear b lists (lists + 2 * (literals + values));
       let _ := cells.store4 b height 0;
@@ -232,20 +234,27 @@ let ask : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when at = last -> 0
     | _ -> (
       let (next, more) := code.step b at v;
-      match code.operation b at with
-        | 28 when is_constant b (operand b (at + 2)) -> joined.ask b n v
-        | 28 -> (
-          // Keep the first input address as a fallback. A literal
-          // later in the block still has its original priority.
-          let _ := match joined.asked b n with
-            | 0 when stand.definition b (operand b (at + 2)) = 0 ->
-              joined.ask b n v
-            | _                                                  -> 0;
-          ask b n next last more
+      // ld8 and ld16 have the same i32 result as ld32. Every edge
+      // must know the exact width, including zero extension.
+      match code.width_of_load b at with
+        | width when width - 1 < 4 -> (
+          let addr := operand b (at + 2);
+          match is_constant b addr with
+            | true  -> joined.ask b n v
+            | false -> (
+              let _ := ask_input b n addr v;
+              ask b n next last more
+            )
         )
-        | _ when effect b at < 2 -> ask b n next last more
-        | _                      -> 0
+        | _ when effect b at < 2   -> ask b n next last more
+        | _                        -> 0
     )
+
+// Keep the first input address. A later literal still takes priority.
+let ask_input : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n addr v -> match joined.asked b n with
+    | 0 when stand.definition b addr = 0 -> joined.ask b n v
+    | _                                  -> 0
 
 // What an instruction does to the memory: 1 if it can read it and 2 if it can change it.
 // All that calls other code, or lets another thread go on, can do both.
@@ -343,11 +352,16 @@ let tell : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n state way t -> match joined.asked b t with
     | 0 -> 0
     | _ -> (
-      let addr  := joined.asked b t - 1 |> address_of b way t;
+      let v     := joined.asked b t - 1;
+      let width := stand.definition b v |> code.width_of_load b;
+      let addr  := address_of b way t v;
       let known := list_of b addr |> cells.load b
-        |> lookup b 4 addr state most_seen;
+        |> lookup b width addr state most_seen;
       match known with
-        | 0 -> joined.give_up b t
+        | 0 -> (
+          let _ := remarks.absent b 16;
+          joined.give_up b t
+        )
         | _ -> joined.answer b n t (known - 1)
     )
 

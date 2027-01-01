@@ -1,0 +1,152 @@
+// Select widening adds from checked Coda vector expressions. The high
+// lane bits of vadd.i32 are free after verification. Record the new
+// operands before liveness analysis, so a slot or alias is harmless.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.machine.constants
+
+let env.package.machine.tables
+
+let {pub} low       := 1
+
+let {pub} high      := 2
+
+let {pub} bytes_sum := 3
+
+let {pub} combine : bytes -> u32 -> u32 -> u32 :=
+  | b start at -> match cells.load b at with
+    | 588 -> (
+      let v := cells.load b (at + 4);
+      match constants.definition b v with
+        | 0                 -> 0
+        | p when p  < start -> 0
+        | p when at < p     -> 0
+        | p -> match cells.load b p with
+          | 75 -> halfwords b at p
+          | 588 when get (b, places.apple_arm) = 1 -> octets b at start v p
+          | _                                      -> 0
+    )
+    | _   -> 0
+
+let halfwords : bytes -> u32 -> u32 -> u32 :=
+  | b at p -> match splat b (cells.load b (p + 20)) 0 with
+    | false -> 0
+    | true  -> match get (b, p + 2) with
+      | 0 when zipped b p 0 0 -> select b at low  (cells.load b (p + 18))
+      | 8 when zipped b p 8 0 -> select b at high (cells.load b (p + 18))
+      | _                     -> 0
+
+// Each even halfword comes from the selected half, the odd ones
+// can name any two zero bytes of the other register.
+let zipped : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b p first k -> match k with
+    | 16 -> true
+    | _  -> (
+      let index := get (b, p + 2 + k);
+      let want  := first + 2 * (k / 4) + k % 2;
+      match k % 4 with
+        | i when i < 2 -> match index = want with
+          | true  -> zipped b p first (k + 1)
+          | false -> false
+        | _ when index < 16 -> false
+        | _                 -> zipped b p first (k + 1)
+    )
+
+let select : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at kind v -> (
+    let _ := cells.store b at (588 + 2048 * kind);
+    cells.store b (at + 4) v
+  )
+
+let splat : bytes -> u32 -> u32 -> bool :=
+  | b v n -> match constants.definition b v with
+    | 0 -> false
+    | p when cells.load b p = 584 -> literal b (cells.load b (p + 2)) n
+    | _                           -> false
+
+let literal : bytes -> u32 -> u32 -> bool :=
+  | b v n -> match constants.definition b v with
+    | 0 -> false
+    | p when cells.load b p = 0 -> cells.load4 b (p + 2) = n
+    | _                         -> false
+
+// The counts are those of scales.readers. Neither pair sum can
+// overflow. Both intermediate stages have to be private to this use.
+let reads : bytes -> u32 -> u32 :=
+  | b v -> get (b, tables.wishes + 2 * v)
+
+let octets : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at start v p -> match reads b v with
+    | 1 -> match pair b start p 599 65535 16 with
+      | 0 -> 0
+      | h when reads b (h - 1) = 2 -> (
+        let q := constants.definition b (h - 1);
+        match true with
+          | _ when q < start            -> 0
+          | _ when p < q                -> 0
+          | _ when cells.load b q = 332 -> fuse b start at p q
+          | _                           -> 0
+      )
+      | _                          -> 0
+    | _ -> 0
+
+let fuse : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start at p q -> match pair b start q 343 16711935 8 with
+    | 0 -> 0
+    | x -> (
+      let _ := discard b p (x - 1);
+      let _ := discard b q (x - 1);
+      select b at bytes_sum (x - 1)
+    )
+
+// Return input plus one for (x & mask) + (x >> bits) in the
+// given lanes. Test both definitions and both operand identities.
+let pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start p shift mask bits -> (
+    let a := cells.load b (p + 2);
+    let c := cells.load b (p + 4);
+    let x := constants.definition b a;
+    let y := constants.definition b c;
+    match true with
+      | _ when x < start     -> 0
+      | _ when y < start     -> 0
+      | _ when p < x         -> 0
+      | _ when p < y         -> 0
+      | _ when 1 < reads b a -> 0
+      | _ when 1 < reads b c -> 0
+      | _ when cells.load b x = 83 -> match cells.load b y with
+        | op when op = shift -> same_source b x y mask bits
+        | _                  -> 0
+      | _                          -> 0
+  )
+
+let same_source : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y mask bits -> match cells.load b (x + 2) with
+    | v when v = cells.load b (y + 2) -> match true with
+      | _ when splat b (cells.load b (x + 4)) mask ->
+        match literal b (cells.load b (y + 4)) bits with
+          | true  -> v + 1
+          | false -> 0
+      | _                                          -> 0
+    | _                               -> 0
+
+// Keep instruction lengths and value numbers. Redirect dead operations
+// to the original vector so the allocator sees no intermediate uses.
+let discard : bytes -> u32 -> u32 -> u32 :=
+  | b p x -> (
+    let _ := constants.definition b (cells.load b (p + 2)) |> unused b x;
+    let _ := constants.definition b (cells.load b (p + 4)) |> unused b x;
+    unused b x p
+  )
+
+let unused : bytes -> u32 -> u32 -> u32 :=
+  | b x p -> (
+    let _ := cells.store b p 83;
+    let _ := cells.store b (p + 2) x;
+    cells.store b (p + 4) x
+  )

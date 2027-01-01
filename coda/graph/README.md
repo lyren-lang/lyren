@@ -176,6 +176,10 @@ The [reference interpreter](run.lyr) reads `<fuel>[/<budget>][+<feature>] <expor
 { echo '22 sum 5'; cat "$D/sum.cw"; } | "$P/evaluate"   # inconclusive fuel
 ```
 
+For [block profiles](../machine/README.md#block-profiles), prefix the request
+with `P `. The answer then includes a `P1` line after the result and before
+any `spent` line. A normal request keeps the output below.
+
 Program stdout prints first (ending with newline), then answer, then `spent N` if any units were spent:
 
 | Answer | Exit | Meaning |
@@ -217,7 +221,7 @@ Compiler refusals (exit `1`, valid module): `unsupported imports` (non-`"wasm"`)
 
 ## Optimize a module
 
-[optimize_main.lyr](optimize_main.lyr) verifies, runs requested passes, and writes the result in input format (`.cw` → `.cw`). Modes: `write <passes>`, `report <passes>`, `some <passes>` (chunked to [request size](#size-of-a-request)), `all`, `bare`, `small`, `growing`, plus prefixes `wide`, `core`, `memo`, `crew`.
+[optimize_main.lyr](optimize_main.lyr) verifies, runs requested passes, and writes the result in input format (`.cw` → `.cw`). Modes: `write <passes>`, `report <passes>`, `remarks <passes>`, `some <passes>` (chunked to [request size](#size-of-a-request)), `all`, `bare`, `small`, `growing`, plus prefixes `wide`, `core`, `memo`, `crew`.
 
 ```bash
 { echo 'write fold dead'; cat "$D/sum.cw"; } | "$P/optimize" > "$D/passed.cw"
@@ -269,6 +273,31 @@ merge uncalled
 For x86-64 and aarch64, `aside_x64` or `aside_a64` comes last, since `inputs` takes the new inputs away again.
 
 Exit `1` errors: `D...`/`P...`/`G...`, `malformed request` (bad mode/prefix, `write`/`report` after [`memo`](memo.md); [`wide`](groups.md#a-wide-request) and `core` may precede any mode), `unknown pass`, `unsupported size`. `optimize` requests 15 MiB (more via `wide`), supports incremental [memo logs](memo.md) and parallel [crew](crew.md). Other builds of it list [where instructions come from](origins.md) and [why a pass left something as it is](decisions.md).
+
+### Optimization remarks
+
+Use `remarks` with an explicit list of passes. Like `report`, it runs
+passes serially and prints counts and the final cell totals. For example,
+from the repository root with the graph tools in `P`:
+
+```bash
+M=tests/compiler/coda/graph/modules
+{ echo 'remarks vec_a64'; "$P/coda_asm" < "$M/partial_sums.coda"; } | "$P/optimize"
+{ echo 'remarks loads'; "$P/coda_asm" < "$M/narrow_join.coda"; } | "$P/optimize"
+```
+
+[Remarks](remarks.lyr) identify the pass, function and, for loop candidates,
+the header in the graph seen by the pass. `vec_a64 bytes loop 1 plan four-sums u8`
+describes a candidate. The following count confirms the rewrite. A refusal
+or size limit can still discard it. The [other plans](vectors.md#independent-integer-sums-on-aarch64)
+include `eight-sums u16` and `four-sums u32 stride-2`. Changing the word
+stride to 12 bytes gives `vec_a64 stride loop 1 missed non-unit-stride`.
+A different strategy can still run.
+[Memory forwarding](checks.md) can report an incomplete join, a possible
+alias or a walk limit. One reason is kept per candidate or unchanged local
+pass. Unclassified decisions give `no-match`, and `skipped prefilter-or-idle`
+means the local pass did not run. Module passes retain their existing
+reports. Plain `report` and binary output never include remark lines.
 
 ### Size of a request
 

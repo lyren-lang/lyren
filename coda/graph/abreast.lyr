@@ -1,18 +1,4 @@
-// Compute several rounds in vector lanes (V1 in coda/optimizations/loops.md).
-//
-//   block h (i, p)   i < end, or out of the loop
-//   block b ()       x = load32 (room + 4 * i);  y = fmul c x
-//                    store32 (to + 4 * p) y;     jump h (i + 1, p + 1)
-//
-// Four rounds touch sixteen consecutive bytes. The original loop handles
-// the remainder. Redirect its incoming edges to new blocks at the end:
-//
-//   first (i, p)     there are enough rounds, or jump h (i, p)
-//   second ()        no store overlaps another access in a way that counts, or jump h (i, p)
-//   head (i, p)      a vector of rounds is left, or jump h (i, p)
-//   turn ()          x = load128 (room + 4 * i);  ...  jump head (i + 4, p + 4)
-//
-// lanewise.lyr writes them. See vectors.md.
+// Find vector loops for lanewise.lyr and partial_sums.lyr, see vectors.md.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -52,6 +38,10 @@ let env.package.graph.ahead.(both, is_by)
 
 let env.package.graph.ordered
 
+let env.package.graph.partial_sums
+
+let env.package.graph.remarks
+
 let env.package.graph.totals
 
 let env.package.graph.totals.(kind_of, vectors)
@@ -67,6 +57,9 @@ let store_count        := width + 6
 
 // The number of the access at hand.
 let access := width + 8
+
+// Width of a single stream with four independent sums, or zero.
+let {pub} partial := width + 10
 
 // The incoming jump edge, or zero if the initial values are ambiguous.
 let entry := width + 12
@@ -116,11 +109,11 @@ let blocks_more := 5
 // scalar access before the wrap already traps.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values target -> match cells.load4 b places.memory with
-    | 65536 -> 0
-    | _ when rings.find b reached count = 0 -> 0
+    | 65536 -> remarks.absent b 1
+    | _ when rings.find b reached count = 0 -> remarks.absent b 2
     | _ -> (
       let _     := cells.clear b ahead.ways (ahead.ways + 2 * count);
-      let found := each_block b reached 0 count values 0;
+      let found := each_block b target reached 0 count values 0;
       let _     := cells.store b ahead.loop_count found;
       match found with
         | 0 when target = 37 -> ordered.find b reached count values
@@ -132,8 +125,8 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // The function will have so many blocks and values with the loops found so far.
-let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b reached k count values found -> match k with
+let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b target reached k count values found -> match k with
     | _ when k = reached            -> found
     | _ when found = ahead.row_room -> found
     | _ -> (
@@ -143,11 +136,9 @@ let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let fits   := match places.block_room < blocks with
         | true  -> false
         | false -> sum < places.value_room;
-      let takes := match rings.is_header b h |> both fits with
-        | true  -> looks b h (k + 1)
-        | false -> false;
+      let takes := candidate b target h (k + 1) fits;
       match takes with
-        | false -> each_block b reached (k + 1) count values found
+        | false -> each_block b target reached (k + 1) count values found
         | true  -> (
           let _ := cells.store b (ahead.ways + 2 * h)     count;
           let _ := cells.store b (ahead.rows + 2 * found) h;
@@ -155,13 +146,27 @@ let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let none := match cells.load b totals.count with
             | 0 -> 1
             | _ -> 0;
-          each_block b reached (k + 1) (count + blocks_more - none) sum (found + 1)
+          each_block b target reached (k + 1) (blocks - none) sum (found + 1)
         )
+    )
+
+let candidate : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b target h mark fits -> match rings.is_header b h with
+    | false -> false
+    | true  -> (
+      let ok := match fits with
+        | true  -> for_target b h mark target
+        | false -> remarks.declining b 11;
+      let _ := remarks.header b h ok (cells.load b partial);
+      ok
     )
 
 // Whether the loop from block h on has the shape above. This fills the tables.
 let {pub} looks : bytes -> u32 -> u32 -> bool :=
-  | b h mark -> match rings.members b h mark with
+  | b h mark -> for_target b h mark 5
+
+let {pub} for_target : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h mark target -> match rings.members b h mark with
     | 2 -> (
       let _ := cells.clear b even.facts even.tests;
       let _ := cells.clear b totals.count      tests;
@@ -169,14 +174,15 @@ let {pub} looks : bytes -> u32 -> u32 -> bool :=
       let _ := cells.store b even.member_count 2;
       match true with
         | _ when misses (rings.first_way b h |> ahead.is_simple b h 0) -> false
-        | _ when rings.first_way b h |> rings.is_rest b h              -> false
+        | _ when rings.first_way b h |> rings.is_rest b h   -> remarks.declining b 4
         | _ when cells.load b even.latch = h                -> false
-        | _ when misses (flow.ending b h |> ahead.counts b) -> false
-        | _ when misses (is_steady_end b) -> false
-        | _ when misses (has_lanes b h)   -> false
-        | _ -> misses (ahead.most_rounds b h < fewest_rounds b)
+        | _ when misses (flow.ending b h |> ahead.counts b) -> remarks.declining b 5
+        | _ when misses (is_steady_end b)                -> remarks.declining b 5
+        | _ when misses (has_lanes b h target)           -> remarks.declining b 6
+        | _ when ahead.most_rounds b h < fewest_rounds b -> remarks.declining b 7
+        | _                                              -> true
     )
-    | _ -> false
+    | _ -> remarks.declining b 3
 
 // One of the two numbers that the first block compares stays the same. lanewise.lyr asks for
 // them in each round.
@@ -192,8 +198,8 @@ let is_steady_end : bytes -> bool :=
 let {pub} fewest_rounds : bytes -> u32 :=
   | b -> 8 + cells.load b test_count / 2
 
-let has_lanes : bytes -> u32 -> bool :=
-  | b h -> (
+let has_lanes : bytes -> u32 -> u32 -> bool :=
+  | b h target -> (
     let list := flow.start b h;
     let v    := flow.first_value b h;
     let n    := cells.load b even.latch;
@@ -204,16 +210,25 @@ let has_lanes : bytes -> u32 -> bool :=
       | false -> false
       | true  -> match is_plain b (code.after_list b list) with
         | false -> false
-        | true  -> (
-          let _    := cells.store4 b entry (affine.entry b h (rings.way_in b h));
-          let most := most_steps;
-          let fits := each_step b (code.after_list b turn) (flow.first_value b n) most;
-          let sums := cells.load b totals.count;
-          let some := 0 < cells.load b store_count + sums;
-          match totals.all_run b sums |> both some |> both fits with
-            | true  -> each_pair b 0 1
-            | false -> false
-        )
+        | true  -> match partial_sums.span b h target with
+          | 0    -> general_lanes b h turn n
+          | span -> (
+            let _ := cells.store b partial span;
+            true
+          )
+  )
+
+let general_lanes : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h turn n -> (
+    let _    := cells.store4 b entry (affine.entry b h (rings.way_in b h));
+    let fits := each_step b (code.after_list b turn) (flow.first_value b n) most_steps;
+    let sums := cells.load b totals.count;
+    let some := 0 < cells.load b store_count + sums;
+    match totals.all_run b sums |> both some |> both fits with
+      | true  -> match each_pair b 0 1 with
+        | true  -> true
+        | false -> remarks.declining b 10
+      | false -> false
   )
 
 // Whether all inputs of the first block change by a literal or are totals.
@@ -379,9 +394,10 @@ let note_access : bytes -> u32 -> u32 -> bool -> bool :=
         true
       )
       | n -> n = span;
-    match both same (is_by b address span) with
-      | false -> false
-      | true  -> (
+    match true with
+      | _ when misses same -> remarks.declining b 9
+      | _ when misses (is_by b address span) -> remarks.declining b 8
+      | _ -> (
         let k := cells.load b access + 1;
         let _ := cells.store b access k;
         note_stream b address writes k (cells.load b stream_count) streams
