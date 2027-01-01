@@ -260,6 +260,19 @@ let size : () -> result (option u32) io_error / fs.read :=
 - The file is looked at by its path and then opened. If another program puts a second
   file there in between, the answer may be about the first one.
 
+Which way is fastest depends on the machine. Counting the lines of a file with 50,347,177 bytes
+that the system had in its memory, sixteen bytes at a time, took so long with only the way of
+reading changed. These are the best of 40 runs in virtual machines, and of 20 on the Mac:
+
+| | `map_read` | `open`, 256 KiB at a time | `read_into` |
+| --- | ---: | ---: | ---: |
+| Linux, aarch64 runner of GitHub | 9.3 ms | 11.7 ms | 25.9 ms |
+| Linux, Xeon 6975P-C | 17.0 ms | 10.5 ms | 19.6 ms |
+| macOS, M2 Max | 11.9 ms | 11.6 ms | 18.3 ms |
+
+So a program that reads a file once from front to back does well with `open`. `map_read` gives
+all bytes at once as `read_into` does, without the copy and without memory for it.
+
 [mapped.lyr](../../../tests/next/fs/mapped.lyr) asks for a file of each kind.
 
 ## What differs from Rust
