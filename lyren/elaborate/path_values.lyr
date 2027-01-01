@@ -6,8 +6,10 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// Build a value_path type when both endpoints reduce to path values of the
-// same type, or return zero to let path_type fall back to index/scalar paths.
+// Build a path type when both endpoints reduce to path values of the same
+// type, or return zero to let path_type fall back to index/scalar paths.
+// Canonical scalar endpoints share the scalar_path / integer representation so
+// proofs like `same false = false` unify directly with `false = false`.
 let path_value_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e left right at -> (
     let lhs := eval_path_value b e 0 left at;
@@ -18,10 +20,54 @@ let path_value_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when elaborate_failed e -> 0
       | _ when lhs = 0            -> 0
       | _ when rhs = 0            -> 0
-      | _ when same_path_value_type e lhs rhs ->
-        new_type e type_path lhs rhs value_path at
+      | _ when pv_has_fn e lhs    -> 0
+      | _ when pv_has_fn e rhs    -> 0
+      | _ when same_path_value_type e lhs rhs -> (
+        let (la, lx) := pv_to_scalar e lhs;
+        let (ra, rx) := pv_to_scalar e rhs;
+        match true with
+          | _ when 0 < la -> match la = ra with
+            | true  -> new_type e type_path lx rx la at
+            | false -> new_type e type_path lhs rhs value_path at
+          | _             -> new_type e type_path lhs rhs value_path at
+      )
       | _ -> reject_rule e rule_type (node_start b right)
   )
+
+// Whether a reduced path value is or contains an unapplied function. Function
+// equality stays outside this fragment (unsupported, never rejected).
+let pv_has_fn : bytes -> u32 -> bool :=
+  | e value -> match pv_tag e value with
+    | 5 -> true
+    | 4 -> match pv_has_fn e (type_first e value) with
+      | true  -> true
+      | false -> match type_second e value with
+        | 0    -> false
+        | rest -> pv_has_fn e rest
+    | _ -> false
+
+// Project a reduced path value into the scalar path representation of
+// path_endpoint when one exists, or (0, 0) to keep value_path.
+let pv_to_scalar : bytes -> u32 -> (u32, u32) :=
+  | e value -> match pv_tag e value with
+    | 2 -> match type_first e value with
+      | 0 -> boolean_path false
+      | _ -> boolean_path true
+    | 3 -> match type_effects e value with
+      | 0 when closed_index (type_second e value) ->
+        (type_first e value, type_second e value)
+      | _                                         -> (0, 0)
+    | 6 -> (
+      let found := type_first e value;
+      let ty    := resolve e (type_second e value);
+      match integer_parameter e ty with
+        | 0 -> (0, 0)
+        | _ when exact_type e ty -> (0, 0)
+        | p when type_first e p = binding_name e (found - 1) ->
+          (integer_form e ty, index_at e p)
+        | _                                                  -> (0, 0)
+    )
+    | _ -> (0, 0)
 
 // Whether two path values are equal by value and type.
 let same_path_value : bytes -> u32 -> u32 -> bool :=
