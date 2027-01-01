@@ -376,8 +376,7 @@ replay](../../tests/compiler/placement/README.md).
 - Tail calls potentially aliasing local arrays wait for return (linear stack depth in
   loops).
 - Hex indices; arrays in options/results/sums returned by `main`.
-- Borrowing temporary-array elements behind an owned sibling argument or inside a
-  waiting tuple closure.
+- Borrowing temporary-array elements inside a waiting tuple closure.
 - Arrays of boxes in element records, returning them from `main`, `[mk 1, mk 2][0].n`,
   or owning element layouts beyond generated scalar cleanup (`(box u32, u32)`, `(box
   u32, box u32)`, 64-bit word before box).

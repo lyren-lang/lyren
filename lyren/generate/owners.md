@@ -104,15 +104,13 @@ the native trace for `heap+1 heap+2 heap+3 heap-3 heap-2 heap-1 heap+4 heap-4`.
 The later input ends first, then both fields in reverse declaration order,
 before the next allocation.
 
-An owner in front of such a record has to end after it, but a callee drops what it owns
-before the caller drops what it lent. Where the callee binds the owner to `_` and its
-drop is that of one slot, the caller keeps it and passes `immediate_base`, as in
-`lr_read m immediate_base v6`. So [RUN.UNIT.368](../.x/tests/evaluation/units/lent_parts.lyr)
-prints `heap+3 heap+1 heap+2 heap-2 heap-1 heap-3 heap+4 heap-4`. Unsupported are an owner
-there that the callee names, a vec, a record with owners or an array of boxes or of
-records with a box in its place, also as a part of a tuple, and any such owner in front of
-a whole value made for the loan or an element of a new array. An array of words may stand
-there, since nobody sees its drop.
+An owner that moves into the call ends in the callee before the caller drops
+any unnamed owners lent to the call (chapter 26,
+[unnamed_order.lyr](../.x/tests/ownership/borrows/unnamed_order.lyr)). So
+[RUN.UNIT.368](../.x/tests/evaluation/units/lent_parts.lyr) prints
+`heap+3 heap+1 heap+2 heap-3 heap-2 heap-1 heap+4 heap-4`. If a later argument
+fails before the call starts, the caller unwinds all waiting arguments in
+reverse evaluation order.
 
 A `mut` loan of a tuple or a record is the same copy where the unit writes no local.
 Elsewhere it is a place. A pattern reads what lies there. A name `(x : mut t)` in it
@@ -330,7 +328,7 @@ See [RUN.UNIT.712–714](../.x/tests/evaluation/units/failures.lyr).
 
 A write after a move of a value that has an array or a function in it,
 one through a `mut` of a slot that a field of a sum or the result of a call lends,
-`ref a` for one made for the call, one made for a loan behind an owned argument, a
+`ref a` for one made for the call, a
 function with owners in one of these, in a sum, an option or a result
 outside the case above, one that `main`
 gives, and a value of more than 40 words are unsupported. An attempt that a sequence

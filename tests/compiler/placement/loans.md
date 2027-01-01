@@ -23,7 +23,7 @@ evaluator say of them.
 | lent_wide_held | Calls change an element of 17 words of a vec and of an array in a field, and one of 16 words. The elements beside them keep their words. | `heap 0` and `value (((101, 116, 7, 223), (7, 223, 101, 116)), (1, 101, 116, 7, 223, 5), (1, 7, 122, 201, 215, 5))` |
 | lent_made | A list made for a recursive call. The caller drops it after the call. | `heap+N heap-N`, then `value 8` |
 | lent_box | `box list` as an input, a result, a written type and a loan. | `value 12` |
-| lent_after | A list made for a loan beside an owned argument. | unsupported expression at `(cons (2, nil))` |
+| lent_after | A list made for a loan beside an owned argument. | `heap+N heap+N heap-N heap-N`, then `value 6` |
 | lent_record | Calls borrow a record, a record in it and its fields. One is made for its call. | after `heap+7`: `heap-7 heap-6 heap-5 heap-3 heap-2 heap-1`, then `value (5, 5, 30, 19)` |
 | lent_option | An option in a vec of a generic record lends a text, a tuple and a record through two functions. The type around the inner call tells its letter first. | `heap 0` and `value ("<ab>", 7, 9)` |
 | lent_failing | The argument after a lent tuple fails. A tuple of the scope stays, and one made for the call goes. | `heap+3 heap+4 a+8 a!9 a-8 heap-4 heap-3`, then `heap-6 heap-5` and `value 3` |
@@ -36,25 +36,25 @@ evaluator say of them.
 | lent_generic | The loan of a record with type parameters, opened by a pattern. | `heap-5 heap-1`, then `value 24` |
 | lent_kept | A tuple, a record and an option hold loans of a box, a sum and a vec beside owners and numbers, also where a later step fails. | Each owner once, those that `main` lends last, then `value ((5, 15, 124), (0, 18, 5, 135, 12), 4)` |
 | lent_returned | A function gives the loan of a tuple back. | `heap+1 heap-1`, then `value 3` |
-| lent_behind | A tuple made for a loan behind an owned argument. | unsupported expression at its first `box` |
-| lent_boxes_element | An element of a new array behind an array of boxes that the callee owns. | unsupported expression at the new array |
-| lent_boxes_tuple | Such an array in a tuple of a tuple, whose words wait one by one. | unsupported expression at `both` |
+| lent_behind | A tuple made for a loan behind an owned argument. | `heap-4 heap-1 heap-3 heap-2`, then `value 3` |
+| lent_boxes_element | An element of a new array behind an array of boxes that the callee owns. | `heap-5 heap-4 heap-2 heap-1`, then `value 2` |
+| lent_boxes_tuple | Such an array in a tuple of a tuple, whose words wait one by one. | `heap-5 heap-4 heap-2 heap-1`, then `value 2` |
 | lent_boxes_beside | A tuple with an array of words in front of a new field, and one with an array of boxes behind it. | `heap-2 heap-1`, then `heap-5 heap-4 heap-7 heap-6` and `value 26` |
-| lent_boxes_whole | A record made for its loan behind such an array. | unsupported expression at `both` |
+| lent_boxes_whole | A record made for its loan behind such an array. | `heap-5 heap-4 heap-2 heap-1`, then `value 2` |
 | lent_boxes_local | Such an array in front of a local record and its field, and behind a new record. An array of words in front of a new one. | Each array ends with its call, then `value (2, 2, 8, 7)` |
-| lent_field_behind | A field of a new record behind two boxes that the callee ignores, and one more between two such fields. | `heap-5 heap-2 heap-1 heap-4 heap-3`, then `heap-2 heap-1 heap-8 heap-7 heap-6` and `value 262` |
-| lent_field_boxes | An array of boxes that the callee ignores stands between a box and the field. | unsupported expression at `both` |
-| lent_field_failing | The callee fails, a later argument fails, and an arena refuses the record. | `heap-2 heap-1 heap-3` twice, then `r-1 r-3` and `fail oom` |
-| lent_field_named | The callee names one of the boxes in front of the field. | unsupported expression at `both` |
+| lent_field_behind | A field of a new record behind two boxes that the callee ignores, and one more between two such fields. | `heap-5 heap-4 heap-3 heap-2 heap-1`, then `heap-8 heap-2 heap-1 heap-7 heap-6` and `value 262` |
+| lent_field_boxes | An array of boxes that the callee ignores stands between a box and the field. | `heap-5 heap-4 heap-3 heap-2 heap-1`, then `value 2` |
+| lent_field_failing | The callee fails, a later argument fails, and an arena refuses the record. | `heap-3 heap-2 heap-1`, then `heap-2 heap-1 heap-3`, then `r-1 r-3` and `fail oom` |
+| lent_field_named | The callee names one of the boxes in front of the field. | `heap-4 heap-3 heap-2 heap-1`, then `value 6` |
 | lent_field_nested | A partial application borrows an offset-0 nested record field of a temporary record. | unsupported input at `read_inner` |
 | lent_field_partial | A partial application borrows the offset-0 first field of a temporary record and calls it. | unsupported input at `add` |
 | lent_field_single | A partial application borrows the field of a one-field temporary record. | unsupported input at `add` |
 | lent_field_uncalled | An uncalled partial application borrows the offset-0 first field of a temporary record. | unsupported input at `add` |
 | lent_field_whole | Partial applications borrow a whole temporary record, one called and one ignored. | `heap-41 heap-40 heap-11 heap-10`, then `value 83` |
-| lent_field_words | An array of words in front of the field, then one of boxes behind it, whose call runs once and once fails before it starts. | `heap-2 heap-1 heap-3`, then `heap-5 heap-4 heap-2 heap-1 heap-3` twice and `value 2109` |
-| lent_nodes_whole | A record made for its loan behind an array of records with a box, which the callee owns. | unsupported expression at `mk` |
-| lent_nodes_tuple, lent_nodes_record | Such an array in a tuple of a tuple and in a record of a record. | unsupported expression at `mk` |
-| lent_nodes_element | An element of a new array behind such an array. | unsupported expression at the new array |
+| lent_field_words | An array of words in front of the field, then one of boxes behind it, whose call runs once and once fails before it starts. | `heap-3 heap-2 heap-1`, then `heap-5 heap-4 heap-3 heap-2 heap-1`, then `heap-5 heap-4 heap-2 heap-1 heap-3` and `value 2109` |
+| lent_nodes_whole | A record made for its loan behind an array of records with a box, which the callee owns. | `heap-5 heap-4 heap-1`, then `value 1` |
+| lent_nodes_tuple, lent_nodes_record | Such an array in a tuple of a tuple and in a record of a record. | `heap-5 heap-4 heap-1`, then `value 1` |
+| lent_nodes_element | An element of a new array behind such an array. | `heap-5 heap-4 heap-2 heap-1`, then `value 2` |
 | lent_nodes_beside | The record in front of such an array, by itself, in tuples and in records. The array in front of a local record. | `heap-5 heap-4`, then the box of the record, four times, and `value (1, 2, 3, 56)` |
 | lent_nodes_failing | The callee fails, a part beside the array fails, a later argument fails, and an arena refuses the last element. | `heap-5 heap-4 heap-1` three times, then `r-4 r-1` and `fail oom` |
 | lent_letter | `ref a` takes an owner. | `heap+N heap-N`, then `value 7` |
@@ -67,16 +67,10 @@ evaluator say of them.
 
 The checker rejects lent_shared and lent_cell_shape for type at the same offsets
 as the generator's verdicts. It leaves lent_cell_choice unsupported for region
-and accepts the others. The evaluator gives the same values, and
-`value 6`, `value 3`, `value 6` and
-`value 2` for lent_after, lent_behind, lent_field_named and
-lent_field_boxes, `value 2` for lent_boxes_element,
-lent_boxes_tuple, lent_boxes_whole and lent_nodes_element, and `value 1` for
-lent_nodes_whole, lent_nodes_tuple and lent_nodes_record, where the record made for the
-loan ends first, and `value 42` for lent_field_partial and lent_field_single,
-`value 9` for lent_field_uncalled and `value 43` for lent_field_nested. It reaches
-limit 6 at lent_turns, and it does not support the clause of
-lent_clause or the pointer of lent_written.
+and accepts the others. The evaluator gives the same values, and `value 42` for
+lent_field_partial and lent_field_single, `value 9` for lent_field_uncalled and
+`value 43` for lent_field_nested. It reaches limit 6 at lent_turns, and it does
+not support the clause of lent_clause or the pointer of lent_written.
 
 ## Changed beside an owner
 

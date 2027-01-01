@@ -39,7 +39,7 @@ let callee_first := (
   execute := (
     status := pass,
     trace := ("in", "three", "one", "two", "back"),
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -114,7 +114,7 @@ let callee_fails := (
   execute := (
     status := pass,
     trace := ("in", "one", "two"),
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -155,6 +155,247 @@ let never_started := (
   execute := (
     status := pass,
     trace := ("two", "one"),
-    native := pending,
+    native := pass,
+  ),
+)
+
+// Three arguments mixing moved, lent and moved: the callee drops its moved
+// inputs in reverse order before the caller drops the lent owner between them.
+let moved_lent_moved := (
+  id := "MEM.BORROW.819",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> match n with
+        | 1 -> log "one"
+        | 2 -> log "two"
+        | _ -> log "three"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let see :
+      result file u32 -> ref (result file u32) -> result file u32 -> u32 / log :=
+      | a b c -> (
+        log "in";
+        5
+      )
+
+    let main :=
+      | () -> (
+        let n := see (open 1) (open 2) (open 3);
+        log "back";
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("in", "three", "one", "two", "back"),
+    native := pass,
+  ),
+)
+
+// Three arguments mixing lent, moved and lent: the callee drops its moved
+// middle input, then the caller drops the two lent owners in reverse order.
+let lent_moved_lent := (
+  id := "MEM.BORROW.820",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> match n with
+        | 1 -> log "one"
+        | 2 -> log "two"
+        | _ -> log "three"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let see :
+      ref (result file u32) -> result file u32 -> ref (result file u32) -> u32 / log :=
+      | a b c -> (
+        log "in";
+        5
+      )
+
+    let main :=
+      | () -> (
+        let n := see (open 1) (open 2) (open 3);
+        log "back";
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("in", "two", "three", "one", "back"),
+    native := pass,
+  ),
+)
+
+// A middle argument fails before a fourth argument runs: the call never starts
+// and only the already-evaluated owners unwind in reverse order.
+let middle_fails := (
+  id := "MEM.BORROW.821",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> match n with
+        | 1 -> log "one"
+        | 2 -> log "two"
+        | _ -> log "three"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let boom : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let see :
+      result file u32 -> ref (result file u32) -> u32 -> ref (result file u32) ->
+        u32 / log :=
+      | a b c d -> (
+        log "in";
+        c
+      )
+
+    let main :=
+      | () -> with attempt
+        see (open 1) (open 2) (boom 3) (open 4)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("two", "one"),
+    native := pass,
+  ),
+)
+
+// An err variant carries no file, so neither moved nor lent positions run drop
+// on err during normal calls or failure unwinding.
+let err_mixed_with_ok := (
+  id := "MEM.BORROW.822",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> match n with
+        | 1 -> log "one"
+        | 2 -> log "two"
+        | _ -> log "three"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let boom : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let see : result file u32 -> ref (result file u32) -> u32 / log :=
+      | a b -> (
+        log "in";
+        5
+      )
+
+    let stop : result file u32 -> ref (result file u32) -> u32 -> u32 / log :=
+      | a b c -> (
+        log "in";
+        c
+      )
+
+    let main :=
+      | () -> (
+        let _ := see (open 0) (open 2);
+        let _ := see (open 1) (open 0);
+        let _ := with attempt
+          stop (open 0) (open 2) (boom 3);
+        with attempt
+          stop (open 1) (open 0) (boom 4)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("in", "two", "in", "one", "two", "one"),
+    native := pass,
+  ),
+)
+
+// Heap-owning box and vec moved-then-lent across normal return, callee failure
+// and later-argument failure drop cleanly without leaking.
+let box_and_vec_order := (
+  id := "MEM.BORROW.823",
+  source := raw """
+    let pack : u32 -> vec u32 / alloc, fail oom :=
+      | n -> (
+        let xs := mut (vec.empty ());
+        let _  := vec.push n xs;
+        xs
+      )
+
+    let peek : ref (vec u32) -> u32 :=
+      | xs -> vec.len xs
+
+    let check : u32 -> u32 / fail u32 :=
+      | 0 -> fail 9
+      | n -> n
+
+    let see : box u32 -> ref (vec u32) -> u32 -> u32 / log, fail u32 :=
+      | (box a) xs c -> (
+        log "in";
+        a + peek xs + check c
+      )
+
+    let main :=
+      | () -> (
+        let r1 := with attempt u32
+          see (box 1) (pack 2) (check 3);
+        let r2 := with attempt u32
+          see (box 4) (pack 5) (check 0);
+        let r3 := with attempt u32
+          see (box 6) (pack 7) 0;
+        let a := match r1 with
+          | ok n  -> n
+          | err e -> e;
+        let b := match r2 with
+          | ok n  -> n
+          | err e -> e;
+        let c := match r3 with
+          | ok n  -> n
+          | err e -> e;
+        log "${a * 100 + b * 10 + c}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("in", "in", "599"),
+    native := pass,
   ),
 )

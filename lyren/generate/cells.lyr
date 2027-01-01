@@ -15,23 +15,20 @@ let env.s0.mem.(bytes, get, put)
 // How an owned value of the type leaves: a cell's record goes back to the
 // table, an array gives its block back, and any other value has a slot. The type of a
 // function value tells how its owner leaves, and that of a product is the action.
-// Everybody sees the drop of an array of boxes. That of any other array is silent, so
-// owned_waiting passes over its block.
 let drop_action : bytes -> u32 -> u32 :=
   | g ty -> match true with
-    | _ when holds_owner ty           -> ty
-    | _ when is_spread ty             -> ty
-    | _ when is_task ty               -> unwind_task_result
-    | _ when is_task_link ty          -> unwind_task_result
-    | _ when is_mutex ty              -> unwind_mutex
-    | _ when is_guard ty              -> unwind_guard
-    | _ when is_cell ty               -> unwind_cell
-    | _ when is_place ty              -> unwind_cell
-    | _ when owned_element_array g ty -> unwind_boxes
-    | _ when is_array ty              -> unwind_block
-    | _ when is_vec ty                -> unwind_vec
-    | _ when ty = type_string         -> unwind_text
-    | _                               -> unwind_drop
+    | _ when holds_owner ty   -> ty
+    | _ when is_spread ty     -> ty
+    | _ when is_task ty       -> unwind_task_result
+    | _ when is_task_link ty  -> unwind_task_result
+    | _ when is_mutex ty      -> unwind_mutex
+    | _ when is_guard ty      -> unwind_guard
+    | _ when is_cell ty       -> unwind_cell
+    | _ when is_place ty      -> unwind_cell
+    | _ when is_array ty      -> unwind_block
+    | _ when is_vec ty        -> unwind_vec
+    | _ when ty = type_string -> unwind_text
+    | _                       -> unwind_drop
 
 // The type of an input that takes a loan of an owner.
 let takes_loan : u32 -> bool :=
@@ -331,62 +328,28 @@ let store_contents : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   )
 
 // How an argument waits on the unwind stack while the later ones run: an
-// owned one as a live entry, a cell or an array made for a loan as one that the
-// caller keeps, and a copy as a dead one. The evaluator drops such a cell with the
-// callee's inputs, the last first, and the caller drops it after them. That
-// is the same order unless an owned argument stands before the cell, which
-// is unsupported if the drop of the cell or of an array's elements can be seen. The
-// same holds for whatever else is made for the loan.
-let waiting_action : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g found expected count at -> (
+// owned one as a live entry, a value made for a loan as one that the caller
+// keeps behind the call, and a copy as a dead one. If a later argument fails,
+// the call never starts and all waiting entries unwind newest first. Once the
+// call starts, the callee ends what moved into it and the caller drops only
+// the lent entries kept by keep_lent (chapter 26).
+let waiting_action : bytes -> u32 -> u32 -> u32 :=
+  | g found expected -> (
     let lent := match takes_loan expected with
       | true  -> lendable found
       | false -> false;
-    let top := unwind_count g;
     match true with
       | _ when opposite (owned found) -> 0
       | _ when opposite lent          -> drop_action g found
-      | _ when owned_element_array g found ->
-        match owned_waiting g (top - count) top with
-        | true  -> lacking g lacking_expression at
-        | false -> unwind_block_lent
-      | _ when is_array found      -> unwind_block_lent
-      | _ when silent found        -> unwind_lent
-      | _ when found = type_string -> unwind_text_lent
-      | _ when owned_waiting g (top - count) top -> lacking g lacking_expression at
-      | _ when is_mutex found -> unwind_mutex_lent
-      | _ when is_guard found -> unwind_guard_lent
-      | _ when is_cell found  -> unwind_lent
-      | _ when is_vec found   -> unwind_vec_lent
-      | _ when in_line found  -> found + lent_mark
-      | _                     -> unwind_slot_lent
+      | _ when is_array found         -> unwind_block_lent
+      | _ when found = type_string    -> unwind_text_lent
+      | _ when is_mutex found         -> unwind_mutex_lent
+      | _ when is_guard found         -> unwind_guard_lent
+      | _ when is_cell found          -> unwind_lent
+      | _ when is_vec found           -> unwind_vec_lent
+      | _ when in_line found          -> found + lent_mark
+      | _                             -> unwind_slot_lent
   )
-
-// A cell whose drop nothing shows, since it owns no other value.
-let silent : u32 -> bool :=
-  | found -> match true with
-    | _ when lock_or_guard found -> false
-    | _ when is_cell found -> match cell_inside found = type_string with
-      | true  -> true
-      | false -> opposite (owned (cell_inside found))
-    | _                    -> false
-
-let owned_waiting : bytes -> u32 -> u32 -> bool :=
-  | g floor entry -> match floor < entry with
-    | false -> false
-    | true  -> match unwind_action g entry with
-      | 0   -> owned_waiting g floor (entry - 1)
-      | 7   -> owned_waiting g floor (entry - 1)
-      | 8   -> owned_waiting g floor (entry - 1)
-      | 9   -> owned_waiting g floor (entry - 1)
-      | 112 -> owned_waiting g floor (entry - 1)
-      | 10  -> owned_waiting g floor (entry - 1)
-      | 12  -> owned_waiting g floor (entry - 1)
-      | 20  -> owned_waiting g floor (entry - 1)
-      | 21  -> owned_waiting g floor (entry - 1)
-      | _   -> match lent_action (unwind_action g entry) with
-        | true  -> owned_waiting g floor (entry - 1)
-        | false -> true
 
 // Whether an entry from entry down to floor is such a cell, array or text.
 let lends_made : bytes -> u32 -> u32 -> bool :=
@@ -474,7 +437,6 @@ let keep_lent : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 17  -> unwind_text
         | 20  -> unwind_mutex
         | 21  -> unwind_guard
-        | 23  -> unwind_drop
         | _ when shows_product action -> lent_owner action
         | _ when waits_element action -> action - 2
         | _ when shows_part action    -> action
