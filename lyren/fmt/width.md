@@ -28,6 +28,8 @@ says so with a byte 253 and the number of columns in front of the source.
 - A value starts the line after its `:=` once the line passes the limit
   before a group opens that could break. A function type as a value breaks
   like the type of a declaration.
+  A handler also starts that line if the type in front of it has to
+  break, so its steps stand further in than the lines of the type.
 - A clause header that passes the limit fills its line pattern by
   pattern, then with the result type and the guard. The item that would
   end past the limit starts a continuation line one level past the bar,
