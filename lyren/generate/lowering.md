@@ -244,6 +244,10 @@ other status is success.
   share an address, and no call in tail position takes one along. A part of a tuple or an
   option can be such a place, too
   ([MEM.ADDR.230–241](../.x/tests/ownership/pointers/lent_results.lyr)).
+  A name in a block or an arm stands for what binds it last there. Only the value of a
+  step that binds this name alone tells whether it is a copy or a loan. Any other pattern
+  that hides the name leaves the place unsupported
+  ([MEM.ADDR.242–253, 255](../.x/tests/ownership/pointers/hidden_names.lyr)).
   The single input of a callback gets its own places when the receiving arrow
   names a concrete scalar or product free of loans, including destructured
   inputs ([MEM.ADDR.199](../.x/tests/ownership/pointers/callbacks.lyr),
