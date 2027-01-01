@@ -1,0 +1,164 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(
+  back, chained, otherwise, same_number, remainder, quotient, parts, only_remainder,
+  small,
+)
+let env.cases.(void)
+let env.divisors.(dvd, image, dvd_le, dvd_pos)
+let env.powers.(
+  pow, pow_add, pow_mul, mul_pow, pow_one, modulo, modulo_by, modulo_times, modulo_pow
+)
+let env.lame.(gcd, gcd_dvd)
+let env.bezout.(combination, inverse, inverse_mod)
+
+// The common modulus attack on RSA (Simmons). One message m goes to two recipients
+// with the same modulus n and the exponents e and f, which have no common factor. Then
+// e * x = f * y + 1 for some x and y (Bezout), and the power x of the first ciphertext
+// is m times the power y of the second one. With an inverse of the second ciphertext
+// modulo n, an eavesdropper reads m without a key and without the factors of n. If the
+// second ciphertext has no inverse, it shares a factor with n, and that factor splits
+// n. So two recipients must not share a modulus. bezout.lyr has the coefficients and
+// the inverses, and powers.lyr the powers.
+//
+// The power k of m modulo n, as crypt in rsa.lyr, which needs more files for the keys.
+let {pub} crypt : nat -> nat -> nat -> nat :=
+  | n k m -> remainder (pow m k) n
+
+let again : ∀ (n x : nat) -> 1 ≤ n -> modulo n (remainder x n) x := opaque
+  | n x o -> back (modulo_by n x (remainder x n) o (quotient x n, back (parts x n o)))
+
+// The power x of the first ciphertext is m times the power y of the second one.
+let {pub} joined :
+  ∀ (n e f x y m : nat) ->
+    1 ≤ n -> e * x = f * y + 1 ->
+    modulo n (pow (crypt n e m) x) (pow (crypt n f m) y * m) := opaque
+      | n e f x y m o h ->
+        chained (modulo_pow n (crypt n e m) (pow m e) x o (again n (pow m e) o)) (
+          chained (image (| (t : nat) -> remainder t n) (pow_mul m e x)) (
+            chained (image (| (t : nat) -> remainder (pow m t) n) h) (
+              chained (
+                image (| (t : nat) -> remainder t n) (back (pow_add m (f * y) 1))
+              ) (
+                chained (
+                  image (| (t : nat) -> remainder (t * m) n) (back (pow_mul m f y))
+                ) (
+                  modulo_times n (pow (pow m f) y) (pow (crypt n f m) y) m o (
+                    back (
+                      modulo_pow n (crypt n f m) (pow m f) y o (again n (pow m f) o)
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+
+// An inverse w of d takes the power y of d out again.
+let cancelled :
+  ∀ (n d w y m : nat) ->
+    1 ≤ n -> modulo n (d * w) 1 -> modulo n (pow d y * m * pow w y) m := opaque
+      | n d w y m o v ->
+        chained (image (| (t : nat) -> remainder (t * m) n) (back (mul_pow d w y))) (
+          chained (
+            modulo_times n (pow (d * w) y) (pow 1 y) m o (modulo_pow n (d * w) 1 y o v)
+          ) (image (| (t : nat) -> remainder (t * m) n) (pow_one y))
+        )
+
+// With w an inverse of the second ciphertext, the powers x of the first and y of w
+// give m back.
+let {pub} common_modulus :
+  ∀ (n e f x y m w : nat) ->
+    1 ≤ n -> m < n -> e * x = f * y + 1 -> modulo n (crypt n f m * w) 1 ->
+    remainder (pow (crypt n e m) x * pow w y) n = m := opaque
+      | n e f x y m w o l h v ->
+        chained (
+          modulo_times n (pow (crypt n e m) x) (
+            pow (crypt n f m) y * m
+          ) (pow w y) o (joined n e f x y m o h)
+        ) (chained (cancelled n (crypt n f m) w y m o v) (small n m m refl l))
+
+// What the eavesdropper computes from n, the two ciphertexts c and d, and x, y and w.
+let {pub} recovered : nat -> nat -> nat -> nat -> nat -> nat -> nat :=
+  | n c d x y w -> remainder (pow c x * pow w y) n
+
+// x, y and w give back each message below n with the ciphertexts c and d.
+let {pub} reveals : nat -> nat -> nat -> nat -> nat -> nat -> nat -> nat -> type 0 :=
+  | n e f c d x y w ->
+    ∀ (m : nat) ->
+      m < n -> crypt n e m = c -> crypt n f m = d -> recovered n c d x y w = m
+
+let from_public :
+  ∀ (n e f c d x y w : nat) ->
+    2 ≤ n -> e * x = f * y + 1 -> remainder (d * w) n = 1 -> reveals n e f c d x y w :=
+  opaque
+    | n e f c d x y w t h v m l a b ->
+      chained (image (| (z : nat) -> remainder (pow z x * pow w y) n) (back a)) (
+        common_modulus n e f x y m w t l h (
+          chained (
+            image (| (z : nat) -> remainder (z * w) n) b
+          ) (chained v (back (small n 1 1 refl t)))
+        )
+      )
+
+let packed :
+  ∀ (n e f c d : nat) ->
+    2 ≤ n -> combination e f 1 -> (x : nat, remainder (d * x) n = 1) ->
+    (x : nat, y : nat, w : nat, reveals n e f c d x y w) := opaque
+      | n e f c d t k j -> (
+        k.0,
+        k.1.0,
+        j.0,
+        from_public n e f c d k.0 k.1.0 j.0 t k.1.1 j.1
+      )
+
+// For exponents without a common factor and a second ciphertext without one with n,
+// the public numbers give x, y and w that reveal each message with these ciphertexts.
+let {pub} simmons :
+  ∀ (n e f c d : nat) ->
+    2 ≤ n -> 1 ≤ e -> gcd e f = 1 -> 1 ≤ d -> gcd d n = 1 ->
+    (x : nat, y : nat, w : nat, reveals n e f c d x y w) := opaque
+      | n e f c d t o g p q ->
+        packed n e f c d t (inverse e f o g) (inverse_mod d n p t q)
+
+// Otherwise a divisor of d and n above 1 and below n splits n.
+let {pub} or_factor :
+  ∀ (n d : nat) ->
+    1 ≤ d -> d < n -> (gcd d n = 1 -> void) ->
+    (2 ≤ gcd d n, gcd d n < n, dvd (gcd d n) n) := opaque
+      | n d p l u -> (
+        otherwise 2 (gcd d n) (
+          | (k : gcd d n < 2) ->
+            u (same_number (gcd d n) 1 k (dvd_pos (gcd d n) d p (gcd_dvd d n).0))
+        ),
+        dvd_le (gcd d n) d p (gcd_dvd d n).0 + l,
+        (gcd_dvd d n).1,
+      )
+
+// 42 to the modulus 55 with the exponents 3 and 7 gives 3 and 48. 3 * 5 = 7 * 2 + 1,
+// and 47 is the inverse of 48 modulo 55, so the powers 5 of 3 and 2 of 47 give 42.
+let {pub} example :
+  (crypt 55 3 42 = 3, crypt 55 7 42 = 48, recovered 55 3 48 5 2 47 = 42) := (
+    only_remainder (pow 42 3) 55 1347 3 refl refl,
+    only_remainder (pow 42 7) 55 4191624240 48 refl refl,
+    chained (
+      image (| (z : nat) -> remainder (pow z 5 * pow 47 2) 55) (
+        back (only_remainder (pow 42 3) 55 1347 3 refl refl)
+      )
+    ) (
+      common_modulus 55 3 7 5 2 42 47 refl refl refl (
+        chained (
+          image (| (z : nat) -> remainder (z * 47) 55) (
+            only_remainder (pow 42 7) 55 4191624240 48 refl refl
+          )
+        ) (
+          chained (
+            only_remainder (48 * 47) 55 41 1 refl refl
+          ) (back (small 55 1 1 refl refl))
+        )
+      )
+    ),
+  )
