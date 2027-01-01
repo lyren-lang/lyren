@@ -107,6 +107,20 @@ launches a device. A call such as `gpu.dispatch total_gpu n seed` requests
 execution, with the effects of `gpu.execute`. Failure does not retry the
 source function on the CPU.
 
+## Derivatives opt-in
+
+A full-dialect program asks for derivatives with a declaration whose whole value is
+`grad.reverse` applied to clauses, for example
+`let {pub} cube_grad : f64 -> (f64, f64) := grad.reverse (| x -> (cube x, 0))` after
+`let env.std.grad`. The names, visibility, types and [effects](19-services.md) follow the
+ordinary rules, as if the clauses stood there alone. The name that counts is the resolved
+one, so a renamed import asks as well and a value of the program called `grad` does not.
+
+The [library operation](../../std/next/grad.md) says what the clauses may hold and which
+derivatives the function gives. An implementation that does not write them must refuse a
+program that reaches the function. It may not run the clauses as they are. The same holds
+for each other use of `grad.reverse`, such as one on the name of a function.
+
 ## Loading and coherence
 
 The pinned package target lists source roots and a single root module.

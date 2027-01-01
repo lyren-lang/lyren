@@ -83,6 +83,16 @@ still needs its linker script for these.
 
 For [loop offload](../std/shader/teams.md#offload-an-ordinary-loop), run `printf V | cat - marked tree | next_coda | coda_lower | coda_close | coda_finish > module.gpu-input` with [env.std.gpu](../std/next/gpu.lyr) linked. Only root public bindings directly applying [gpu.offload](../std/next/gpu.md) to a named root function (possibly private; aliases resolved before [selection](gpu.lyr)) export under the descriptor's name; other modules' `offload` is ignored. Missing roots give `unsupported gpu kernel@0`; duplicate exports for one function or anonymous targets are refused. Output is `kernel name\n` lines in source order followed by Wire v2 for an [`auto` request](../../coda/spirv/teams.md#recognizing-a-loop); Program mode binds each descriptor to its 1-based index. None of these modes starts a GPU.
 
+## Derivatives
+
+A `D` in front of the image, as in `printf DPM | cat - marked tree`, says that the
+[filters for derivatives](../../coda/grad/README.md) follow. Then a declaration of
+[grad.reverse](../std/next/grad.md) keeps the body of its clauses and gets a name that tells
+them about it: `gr_s12_loss`, or `gr_v12_loss` if it has no status in front of its results.
+The number is the row of the declaration. Without the `D`, `next_coda` and `coda_lower`
+refuse what the program reaches of it with `unsupported derivative@<offset>`. See
+[gradients.lyr](gradients.lyr).
+
 ## Wire v2
 
 Output matches `//coda/graph:optimize` [Wire v2](../../coda/graph/wire.md#the-way-back) (no optional names; unverified by `verify`; inline operand literals cost 0 runtime steps). Limits: 4,095 functions, 512 signatures, 16,384 constants, 65,536 constant/type/function references (exceeding returns `limit steps`; modules within limits may still exceed the [reader](https://github.com/lyren-lang/lyren/issues/3819)).

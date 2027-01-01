@@ -2,7 +2,7 @@
 
 [Contents](README.md) · [Cases](../tests/operations.jsonl)
 
-Schemas extend [library profile 1](19-services.md) under `env.std`. The last data argument is the pipeline input; bare inputs move, `ref` borrows, `mut` borrows exclusively, and returned views keep their loan. `N` is a checked natural extent, `E`/`F` are input effects, and `index` has target width. Count mutation, cleanup, callback and provider effects where they run. Sinks and comparators are ordinary values (no receiver search). See [GPU](../../std/next/gpu.md).
+Schemas extend [library profile 1](19-services.md) under `env.std`. The last data argument is the pipeline input; bare inputs move, `ref` borrows, `mut` borrows exclusively, and returned views keep their loan. `N` is a checked natural extent, `E`/`F` are input effects, and `index` has target width. Count mutation, cleanup, callback and provider effects where they run. Sinks and comparators are ordinary values (no receiver search). See [GPU](../../std/next/gpu.md) and [derivatives](../../std/next/grad.md).
 
 ## Traversal
 
