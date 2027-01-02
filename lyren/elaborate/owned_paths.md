@@ -513,15 +513,17 @@ fact for the result. The checked use moves the owner or borrows it, as in
 A move to a second name after a pause continues the plan at that binding
 for both a `new` type and a record.
 
-For `p |> enter`, [named_stage](lent_owners.lyr) forms the same call
-before planning local cleanup. The call still records that the input
-runs first. In `p |> (enter) {a := payload}` the call takes the name
-from inside the parentheses and the type arguments from outside.
-The vacated stage and each pair of parentheses become empty groups.
-Otherwise [check_owner_sites](destructors.lyr), which scans the whole
-arena, would see an extra use of the factory. A local that could hide
-the declaration, a stage with a value argument and a grouped call
-such as `p |> (f x)` stay on the ordinary pipeline path.
+Before planning local cleanup, [owner_callee](lent_owners.lyr) checks
+the declaration behind `(enter) p` and `p |> (enter {a := payload})`.
+It looks through plain parentheses and applications with only explicit
+type arguments. A possible local shadow or a value argument, as in
+`p |> (f x)`, stops the search before any links change.
+
+Once the callee is known, `take_callee` moves the inner type arguments
+ahead of the outer arguments. The pipeline still evaluates its input
+first. Vacated applications and parentheses become empty groups because
+[check_owner_sites](destructors.lyr) scans the whole arena and would
+otherwise see an extra use of the factory.
 
 Cancelling at the first pause after `enter` runs the stream destructor
 before the payload in its buffer. Once the buffer moves to a later binding, that
