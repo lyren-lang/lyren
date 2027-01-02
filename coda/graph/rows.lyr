@@ -1,0 +1,489 @@
+// Find loops around another one that read the same vector for each row of a matrix, as in a
+// product of the two, so that two rows can go through the inner loop together:
+//
+//   block h (i, t)   i < n, or out of the loop
+//   block p          what the row needs, and maybe a test of its indices, or the old loop
+//   block f (j, s)   j < m, or on to x
+//   block g          s = s + load (row + 4 * j) * load (from + 4 * j);  jump f (j + 1, s)
+//   block x          t = t + (s ^ 12345);  jump h (i + 1, t)
+//
+// What does not depend on i is the same for both rows, and so is its load. Only the last
+// block reads the other inputs of h. It runs for one row after the other, so they can be
+// anything. No block on this way stores or does something else that a run could tell. A
+// load that leaves the memory may trap a row earlier, with nothing between that shows.
+//
+// Any other way through the loop stays with the old blocks, which also take a last row that
+// is alone. beside.lyr writes the new ones. See vectors.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.stand
+
+let env.package.graph.rings
+
+let env.package.graph.assured
+
+// Functions with more values have no room in the tables.
+let most_values := 2048
+
+// Two bytes for each value and row: its number there, or 0 if it stays. Then one byte for
+// each value: 1 if the rows differ in it, and 2 for an input that only the last block may
+// read. Then two bytes: one more than the value that stands for it behind the inner loop.
+let {pub} maps    := stand.spare
+
+let {pub} a_row   := 2 * most_values
+
+let {pub} differs := maps + 2 * a_row
+
+let {pub} stands  := differs + most_values
+
+// Four bytes for each value of 32 bits that differs: by how much, or 0 if nobody knows.
+let {pub} gaps := stands + a_row
+
+// Two bytes for each block: the first new block for a loop that starts there, or 0.
+let {pub} ways := stand.grafted
+
+// The blocks p, f, g and x of the loop at hand, and whether both kinds of loads are there.
+let {pub} before      := ways + 2 * places.block_room
+
+let {pub} inner       := before + 2
+
+let {pub} body        := before + 4
+
+let {pub} behind      := before + 6
+
+let same_load         := before + 8
+
+let own_load          := before + 10
+
+let {pub} loops       := before + 12
+
+let {pub} blocks_more := 5
+
+// What rewrite.lyr knows the writer of these loops by.
+let {pub} writer := 20
+
+let most_body    := 192
+
+// Return how many loops take two rows at once.
+let {pub} find : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match true with
+    | _ when reached < 6              -> 0
+    | _ when most_values < values + 1 -> 0
+    | _ when 0 < get (b, places.has_owned)       -> 0
+    | _ when rings.find b reached count < 2      -> 0
+    | _ when places.block_room < count + 64      -> 0
+    | _ when places.value_room < 4 * values + 64 -> 0
+    | _ -> (
+      let _     := cells.clear b ways (ways + 2 * count);
+      let found := each_block b reached 0 count 0;
+      let _     := cells.store b loops found;
+      match found with
+        | 0 -> 0
+        | _ -> (
+          let _ := stand.mark_loops b writer;
+          found
+        )
+    )
+
+let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k next found -> match k with
+    | _ when k = reached -> found
+    | _ when found = 12  -> found
+    | _ -> (
+      let h := flow.nth b reached k;
+      match looks b h with
+        | false -> each_block b reached (k + 1) next found
+        | true  -> (
+          let _ := cells.store b (ways + 2 * h) next;
+          each_block b reached (k + 1) (next + blocks_more) (found + 1)
+        )
+    )
+
+// Whether the loop from h on has the shape above. This fills the tables.
+let {pub} looks : bytes -> u32 -> bool :=
+  | b h -> match true with
+    | _ when misses (rings.is_header b h) -> false
+    | _ when misses (starts_alone b h)    -> false
+    | _ when misses (is_ring b h)         -> false
+    | _ when misses (asks b h)            -> false
+    | _                                   -> far_block b h |> from_step b h
+
+let from_step : bytes -> u32 -> u32 -> bool :=
+  | b h p -> match is_step b p with
+    | false -> false
+    | true  -> (
+      let _ := cells.store b before p;
+      let _ := cells.store b behind (latch_of b h);
+      flow.ending b p |> way_on b |> cells.load b |> from_inner b h
+    )
+
+let from_inner : bytes -> u32 -> u32 -> bool :=
+  | b h f -> match true with
+    | _ when misses (rings.is_header b f) -> false
+    | _ when misses (is_ring b f)         -> false
+    | _ when misses (asks b f)            -> false
+    | _ -> (
+      let p := cells.load b before;
+      let x := cells.load b behind;
+      let g := far_block b f;
+      let _ := cells.store b inner f;
+      let _ := cells.store b body  g;
+      match true with
+        | _ when h = f                -> false
+        | _ when misses (is_step b g) -> false
+        | _ when misses (ends_in b g f) -> false
+        | _ when misses (ends_in b x h) -> false
+        | _ when most_body < flow.ending b g - flow.start b g -> false
+        | _                                                   -> fits b h p f g x
+    )
+
+let fits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h p f g x -> (
+    let _ := cells.clear b differs (stands + 2 * cells.load b places.value_count);
+    let _ := cells.store4 b same_load 0;
+    match true with
+      | _ when misses (counts b h) -> false
+      | _ when misses (goes_on b (out_way b f) f x true) -> false
+      | _ when misses (reads b p)          -> false
+      | _ when misses (each_round b f g 8) -> false
+      | _ when 0 < mark_of b (test_of b f) -> false
+      | _ when misses (reads_behind b h x) -> false
+      | _ when cells.load b same_load = 0  -> false
+      | _                                  -> 0 < cells.load b own_load
+  )
+
+// The block behind a test that holds.
+let far_block : bytes -> u32 -> u32 :=
+  | b n -> flow.ending b n |> way_on b |> cells.load b
+
+// The last edge of a jump or of a switch with one case.
+let {pub} way_on : bytes -> u32 -> u32 :=
+  | b last -> match cells.load b last with
+    | 24 -> code.after_edge b (last + 10)
+    | _  -> last + 2
+
+let {pub} out_way : bytes -> u32 -> u32 :=
+  | b n -> flow.ending b n + 10
+
+let {pub} test_of : bytes -> u32 -> u32 :=
+  | b n -> cells.load b (flow.ending b n + 2)
+
+// Only one block leads to the loop, and none that asks for a pair of rows already.
+let starts_alone : bytes -> u32 -> bool :=
+  | b h -> match rings.way_in b h with
+    | 0 -> false
+    | p -> misses (rings.is_header b (p - 1))
+
+let is_ring : bytes -> u32 -> bool :=
+  | b h -> (
+    let e := rings.first_way b h |> rings.next_way b;
+    match e with
+      | 0 -> false
+      | _ -> rings.next_way b e = 0
+  )
+
+let latch_of : bytes -> u32 -> u32 :=
+  | b h -> (
+    let e := rings.first_way b h;
+    let n := rings.way_from  b e;
+    match flow.dominates b h n with
+      | true  -> n
+      | false -> rings.next_way b e |> rings.way_from b
+  )
+
+// Whether a block only asks if one of its inputs is below something, and goes on without
+// arguments if that holds.
+let asks : bytes -> u32 -> bool :=
+  | b n -> (
+    let last := flow.ending b n;
+    let d    := test_of b n |> stand.definition b;
+    match true with
+      | _ when misses (is_switch b last)          -> false
+      | _ when misses (stand.is_operation b d 16) -> false
+      | _ when misses (d + 6 = last)              -> false
+      | _ when misses (only_numbers b (flow.start b n |> code.after_list b) d) -> false
+      | _ when 0 < cells.load b (way_on b last + 2) -> false
+      | _ -> cells.load b (d + 2) |> is_input b n
+  )
+
+let is_switch : bytes -> u32 -> bool :=
+  | b last -> match cells.load b last = 24 with
+    | false -> false
+    | true  -> match cells.load b (last + 4) = 1 with
+      | true  -> cells.load4 b (last + 6) = 0
+      | false -> false
+
+let only_numbers : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at with
+    | _ when at = stop           -> true
+    | _ when cells.load b at = 0 -> only_numbers b (at + 6) stop
+    | _                          -> false
+
+let {pub} is_input : bytes -> u32 -> u32 -> bool :=
+  | b n v -> v - flow.first_value b n < cells.load b (flow.start b n)
+
+// A block with one way in and no inputs, which ends with a jump or a switch.
+let is_step : bytes -> u32 -> bool :=
+  | b n -> (
+    let last := flow.ending b n;
+    let fine := match cells.load b last with
+      | 23 -> true
+      | _  -> is_switch b last;
+    match true with
+      | _ when misses fine -> false
+      | _ when 0 < cells.load b (flow.start b n) -> false
+      | _ -> rings.next_way b (rings.first_way b n) = 0
+  )
+
+let ends_in : bytes -> u32 -> u32 -> bool :=
+  | b n to -> (
+    let last := flow.ending b n;
+    match cells.load b last with
+      | 23 -> cells.load b (last + 2) = to
+      | _  -> false
+  )
+
+let {pub} mark_of : bytes -> u32 -> u32 :=
+  | b v -> get (b, differs + v)
+
+let mark : bytes -> u32 -> u32 -> u32 :=
+  | b v n -> put (b, differs + v, n)
+
+// The index goes up by one to an end that stays. The other inputs are for the last block.
+let counts : bytes -> u32 -> bool :=
+  | b h -> (
+    let d     := test_of b h |> stand.definition b;
+    let i     := cells.load b (d + 2);
+    let n     := cells.load b (d + 4);
+    let first := flow.first_value b h;
+    let count := cells.load b (flow.start b h);
+    let next  := flow.ending b (cells.load b behind) + 6 + 2 * (i - first);
+    let step  := cells.load b next |> stand.definition b;
+    let _     := forbid b first count;
+    let _     := mark b i 1;
+    let stays := match stand.is_i32_literal b n with
+      | true  -> true
+      | false -> is_from_outside b h n;
+    match true with
+      | _ when misses stays -> false
+      | _ when misses (stand.is_operation b step 1) -> false
+      | _ when misses (cells.load b (step + 2) = i) -> false
+      | _ -> is_one b (cells.load b (step + 4))
+  )
+
+let is_one : bytes -> u32 -> bool :=
+  | b v -> match stand.is_i32_literal b v with
+    | true  -> stand.word_of b v = 1
+    | false -> false
+
+let is_from_outside : bytes -> u32 -> u32 -> bool :=
+  | b h v -> (
+    let n := homes.block b v;
+    match n = h with
+      | true  -> false
+      | false -> flow.dominates b n h
+  )
+
+let forbid : bytes -> u32 -> u32 -> u32 :=
+  | b v left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := mark b v 2;
+      forbid b (v + 1) (left - 1)
+    )
+
+// The greatest mark of the operands from one place to another.
+let marks_in : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from stop most -> match from with
+    | _ when from = stop -> most
+    | _ -> (
+      let m := cells.load b from |> mark_of b;
+      marks_in b (from + 2) stop (greater m most)
+    )
+
+let greater : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> y
+    | false -> x
+
+// Mark what the rows differ in, and note the loads. Whether nothing else happens here.
+let reads : bytes -> u32 -> bool :=
+  | b n -> (
+    let list := flow.start b n;
+    let v    := flow.first_value b n + cells.load b list;
+    reads_from b (code.after_list b list) (flow.ending b n) v
+  )
+
+let reads_from : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at last v -> match at with
+    | _ when at = last -> true
+    | _ -> (
+      let (next, w) := code.step b at v;
+      let (_, from, stop) := code.operands_to b at next;
+      let m     := marks_in b from stop 0;
+      let width := code.width_of_load b at;
+      let _     := match m with
+        | 0 when 0 < width -> cells.store b same_load 1
+        | _ when 0 < width -> cells.store b own_load  1
+        | _                -> 0;
+      let _ := mark b v m;
+      match true with
+        | _ when 1 < m              -> false
+        | _ when misses (w = v + 1) -> false
+        | _ when misses (is_calm b at width) -> false
+        | _                                  -> reads_from b next last w
+    )
+
+// A load of a vector would need more room in the new blocks.
+let is_calm : bytes -> u32 -> u32 -> bool :=
+  | b at width -> match width with
+    | 0 -> assured.is_silent b at
+    | _ -> width < 16
+
+// An input of the inner loop differs if it starts or goes on with something that does.
+let each_round : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b f g left -> (
+    let _     := cells.store4 b same_load 0;
+    let first := flow.first_value b f;
+    let count := cells.load b (flow.start b f);
+    let from  := flow.ending b (cells.load b before) |> way_on b;
+    let more  := each_input b first (from + 4) count 0;
+    match reads b f with
+      | false -> false
+      | true  -> match reads b g with
+        | false -> false
+        | true  -> (
+          let next := each_input b first (flow.ending b g + 6) count more;
+          match next with
+            | 0               -> true
+            | 255             -> false
+            | _ when left = 0 -> false
+            | _               -> each_round b f g (left - 1)
+        )
+  )
+
+// How many inputs got a mark, or 255 if one may not be read here.
+let each_input : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v way left found -> match left with
+    | 0 -> found
+    | _ -> (
+      let m    := cells.load b way |> mark_of b;
+      let more := match m with
+        | 0 -> found
+        | 1 -> match mark_of b v with
+          | 0 -> (
+            let _ := mark b v 1;
+            found + 1
+          )
+          | _ -> found
+        | _ -> 255;
+      match more with
+        | 255 -> 255
+        | _   -> each_input b (v + 1) (way + 2) (left - 1) more
+    )
+
+// Follow an edge out of the inner loop to the last block. The old loop may stand between,
+// and asks the same once more. Note what its inputs are there.
+let goes_on : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b way f x may -> (
+    let e     := cells.load b way;
+    let count := cells.load b (way + 2);
+    let _     := note_inputs b (flow.first_value b e) (way + 4) count;
+    match true with
+      | _ when e = x               -> true
+      | _ when misses may          -> false
+      | _ when misses (asks b e)   -> false
+      | _ when asks_the_same b e f -> goes_on b (out_way b e) f x false
+      | _                          -> false
+  )
+
+let note_inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.load b way |> standing b |> set_standing b v;
+      note_inputs b (v + 1) (way + 2) (left - 1)
+    )
+
+let set_standing : bytes -> u32 -> u32 -> u32 :=
+  | b v w -> cells.store b (stands + 2 * v) (w + 1)
+
+let {pub} standing : bytes -> u32 -> u32 :=
+  | b v -> match cells.load b (stands + 2 * v) with
+    | 0 -> v
+    | w -> w - 1
+
+let asks_the_same : bytes -> u32 -> u32 -> bool :=
+  | b e f -> (
+    let d := test_of b e |> stand.definition b;
+    let c := test_of b f |> stand.definition b;
+    match (cells.load b (d + 2) |> standing b) = cells.load b (c + 2) with
+      | false -> false
+      | true  -> is_equal b (cells.load b (d + 4)) (cells.load b (c + 4))
+  )
+
+let is_equal : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match x with
+    | _ when x = y -> true
+    | _ when misses (stand.is_i32_literal b x) -> false
+    | _ when misses (stand.is_i32_literal b y) -> false
+    | _                                        -> stand.word_of b x = stand.word_of b y
+
+// The last block runs once for each row, so it may read anything that the new blocks have.
+let reads_behind : bytes -> u32 -> u32 -> bool :=
+  | b h x -> (
+    let list := flow.start b x;
+    let at   := code.after_list b list;
+    let last := flow.ending b x;
+    match has_all b h x at last with
+      | false -> false
+      | true  -> (
+        let (from, stop) := (last + 6, last + 6 + 2 * cells.load b (last + 4));
+        all_there b h x from stop
+      )
+  )
+
+let has_all : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h x at last -> match at with
+    | _ when at = last -> true
+    | _ -> (
+      let next := code.after b at;
+      let (_, from, stop) := code.operands_to b at next;
+      match true with
+        | _ when misses (code.gives b at = 1) -> false
+        | _ when misses (is_calm b at (code.width_of_load b at)) -> false
+        | _ when misses (all_there b h x from stop)              -> false
+        | _ -> has_all b h x next last
+    )
+
+let all_there : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h x from stop -> match from with
+    | _ when from = stop -> true
+    | _ -> match cells.load b from |> is_there b h x with
+      | true  -> all_there b h x (from + 2) stop
+      | false -> false
+
+let is_there : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h x v -> (
+    let w := standing b v;
+    let n := homes.block b w;
+    match true with
+      | _ when n = x -> true
+      | _ when n = h -> is_input b h w
+      | _ when n = cells.load b before -> true
+      | _ when n = cells.load b inner  -> is_input b n w
+      | _                              -> flow.dominates b n h
+  )

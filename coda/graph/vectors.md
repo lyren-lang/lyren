@@ -135,8 +135,6 @@ rounds 240 instead of 510 (counted in QEMU).
 | [#10889](https://github.com/lyren-lang/lyren/issues/10889) | Before | After |
 | --- | ---: | ---: |
 | Instructions on x86-64, in QEMU | 624.8 M | 346.7 M |
-| Instructions on an Apple M2 Max | 706.9 M | 417.1 M |
-| Cycles there, least of five runs | 180.1 M | 58.7 M |
 
 In [fields.coda](../../tests/compiler/coda/graph/modules/fields.coda) eight loops change and
 seven must not. [vector_loops.txt](../../tests/compiler/coda/graph/vector_loops.txt) runs them
@@ -240,6 +238,44 @@ machine. These are medians of paired changes over eight placements
 and ten repetitions, including startup. Sort and Sweep retired fewer
 instructions but their elapsed changes were within 0.2%. Each of
 the four objects grew by 196 bytes.
+
+### Two rows at once
+
+A product of a matrix and a vector reads the vector again for each row, and what becomes of a
+row may keep the rows apart, as in `t + (s ⊕ 12345)`. [rows.lyr](rows.lyr) finds such a loop
+around another one, and [beside.lyr](beside.lyr) writes a copy where two rows go through the
+inner loop together:
+
+```text
+head (j, s, s'):  j < m
+turn ():          x = load32 (from + 4 * j)
+                  s + load32 (row + 4 * j) * x        s' + load32 (row + 32 + 4 * j) * x
+rest ():          the last block for row i, then for row i + 1;  jump first (i + 2, t)
+```
+
+- A value that does not depend on the row is there once, and so is its load. If the rows
+  differ by a literal in a word, the second word is the first one and that literal.
+- The blocks behind the inner loop run for one row after the other. So nothing is asked of
+  `t`, as long as no block in front of them reads it.
+- Nothing on the way may store, call, write, charge or end. So a run cannot tell that a load of
+  the second row comes before the last ones of the first. If one of them leaves the memory, the
+  run traps, and there is nothing between that shows which one it was.
+- Each row can have a test in front of the inner loop, as [`assured`](assured.md) writes it.
+  The two rows need both. If one does not hold, or one row is left, the old loop goes on.
+- The index has to go up by one, both limits stay the same, and a load has to be the same in
+  both rows. The inner loop has at most 192 bytes and the function 2,047 values.
+
+A list for lanes has this step right before `abreast`, which then finds an inner loop with two
+totals. Its word is `across`, which looks for rows if it finds no loop of its own. Behind it
+`inputs` and `fold` settle the questions in front of vector loops that start with a literal.
+
+| [#10927](https://github.com/lyren-lang/lyren/issues/10927) | Before | After |
+| --- | ---: | ---: |
+| Instructions on x86-64, in QEMU | 3,154.8 M | 2,304.8 M |
+
+In [rows_beside.coda](../../tests/compiler/coda/graph/modules/rows_beside.coda) four nests
+change and seven must not, and [matrix_loops.txt](../../tests/compiler/coda/graph/matrix_loops.txt)
+runs them, also over the end of the memory in either row.
 
 ### Loops around others
 

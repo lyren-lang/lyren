@@ -27,7 +27,8 @@ place that became small, and the last one reads and moves what stands beside eac
 
 ## Without lanes
 
-`absorb` is there only for a request with `lanes`, which is what `lyr build` asks for. The
+`absorb` is there only for a request with `lanes`, which is what `lyr build` asks for, and so
+are `inputs` and `fold` behind it, for [vector loops](vectors.md#two-rows-at-once). The
 plain `all` and `growing` leave it out. A boot asks for `all`, and it keeps the
 [charges](../.x/spec/semantics.md#charges) of the steps in its tools, which `lyr build`
 omits. With charges `absorb` made `next_load` 15 % larger here, without them under 2 %. On

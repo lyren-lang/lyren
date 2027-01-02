@@ -235,7 +235,7 @@ and 0 turns skip conversions. Three differential checks guard against wrong numb
 `arithmetic.txt`, `machine_forms.txt`, `brief.txt`, `actions.txt`, `remaining_actions.txt`,
 `access_actions.txt`, `loop_actions.txt`, `slot_actions.txt`, `field_actions.txt`,
 `sends.txt`, `flat.txt`, `rewrites.txt`, `data.txt`, `floats.txt`, `references.txt`,
-`atomics.txt`, `threads.txt`, `vectors.txt`, `features.txt`, and 532 `numbers.json`
+`atomics.txt`, `threads.txt`, `vectors.txt`, `matrix_loops.txt`, `features.txt`, and 532 `numbers.json`
 results keep output and units; (2) [sweep.lyr](sweep.lyr) ([sweep.txt](sweep.txt), with
 negative last line) checks all 8-bit `x` ± 8 values on literal vs input ops for both
 types; (3) every generated module runs before and after.
