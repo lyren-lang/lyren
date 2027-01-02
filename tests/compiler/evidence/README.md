@@ -166,6 +166,12 @@ the original 17,550 products. Changing 48 to 47 must give `E38` at
 `refl`. A smaller case combines convertible calls across a projection
 and checks the displayed order when the projection changes.
 
+In the same row, put 48 distinct calls before that fourth power in
+ascending and descending order. Each call is absent from the sum it
+precedes. Adding one to the right side must still reach `E38` at `refl`.
+For a match at the very end, `x + (a + 3*b + x)` must keep all three
+copies of b after combining the two copies of x.
+
 The library rows check
 [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
 for hidden constants and coefficients, swaps, rotations and neutral applications.
