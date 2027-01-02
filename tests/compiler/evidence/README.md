@@ -161,6 +161,10 @@ lets the [first binder](https://github.com/lyren-lang/lyren/issues/6933)
 compile both. After the [native build](../native/README.md#run-chosen-suites),
 run `./replay LOWER0 DIR --only "35 46 92" 1` to include the acceptance rows too.
 
+With `S` the sum of 24 variables, apply `back m = prev (prev m)` 22 times
+to `S^4 + 46`. The 17,550 products stay unchanged. The result must check
+against `S^4 + 2`. For `S^4 + 3`, the mismatch (`E38`) must name both constants.
+
 For [implicit inputs](../../../lyren/compiler/dependent/implicits.md) of the form
 `p (d * n + k)`, check the recovered value, including a divisor
 and quotient above a limb and a sum of 10,626 products with wide
