@@ -207,7 +207,7 @@ let convert :=
 let id : (u : level) -> (a : type u) -> a -> a :=
   | u a x -> x
 
-let number   := convert (u32 42)
+let number := convert (u32 42)
 
 let flag_to_word : type 0 := bool -> u32
 
