@@ -170,6 +170,26 @@ address so a literal cannot overwrite the address in the scratch register.
 The access keeps its width and bounds check. The result takes the usual
 path through [floats.lyr](floats.lyr) for NaN repair and spills.
 
+### Bytes and halfwords of a word
+
+[extracts.lyr](extracts.lyr) reads a field of an ordinary `ld32` or `ld64` with
+`movzx` in a module without threads. A low mask of 255 or 65535 selects the
+width. An unsigned shift by a constant multiple of eight selects the byte
+offset. The shift alone suffices if it leaves just 8 or 16 bits. For example,
+`(ld32 [p] ≫u 8) & 65535` reads two bytes at `p + 1` on this little-endian
+machine. Each value that disappears must have exactly one use. Only literals
+that emit no code may come between the instructions.
+
+[actions.lyr](actions.lyr) still computes the address and checks it for the
+original width. Where a fault supplies part of that check, a field that ends
+early also needs a `testb` at the last byte of the word. This includes wide
+addresses that can reach a guard page. For a [scaled sum](#scaled-sums) in
+GS, a nonzero field offset must come **after** the 32-bit sum wraps. A
+32-bit `lea` forms that sum before the load adds its offset in 64 bits.
+See [extracted.coda](../../../tests/compiler/coda/graph/modules/extracted.coda)
+for both kinds of wrap and the [Linux tests](../../../tests/compiler/coda/linux/README.md)
+for the faults.
+
 ### Updates in place
 
 [updates.lyr](updates.lyr) turns a `ld32` or `ld64`, an `add`, `sub`, `and`, `or` or `xor` of
