@@ -20,6 +20,56 @@ let env.package.graph.regroup
 let env.package.graph.pen
 let env.package.graph.graft
 
+// Operation numbers in the graph. The four divisions and remainders
+// between multiplication and bitwise and can trap.
+let add             := 1
+
+let subtract        := 2
+
+let multiply        := 3
+
+let bit_and         := 8
+
+let bit_or          := 9
+
+let below           := 16
+
+let {pub} switch_op := 24
+
+// Byte offsets in the cells of an instruction or an edge.
+let cell_bytes    := 2
+
+let right_operand := 4
+
+let case_count    := 4
+
+let case_literal  := 6
+
+let sign_bit      := 2147483648
+
+let all_bits      := 4294967295
+
+// The largest replacement masks, shifts and compares, each with a literal.
+let most_values     := 6
+
+let most_operations := 4
+
+// The note holds the kind, the left value and the operands. The last cell
+// says whether the shared edge was the explicit case of the second switch.
+let subject           := 2
+
+let argument          := 4
+
+let second_argument   := 8
+
+let third_argument    := 12
+
+let pair_edge         := 6
+
+let range_edge        := 12
+
+let masked_edge       := 16
+
 let kind_range        := 1
 
 let kind_masked_range := 2
@@ -28,7 +78,7 @@ let kind_pair_zero    := 3
 
 let kind_masked_eq    := 4
 
-// Normalized condition under which a 2-way switch takes its COMMON arm.
+// Normalized condition under which a 2-way switch takes its shared arm.
 let pred := (
   | none
   | eq_lit   (u32, u32)
@@ -60,71 +110,71 @@ let {pub} emit : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, bool) :=
   )
 
 let has_room : bytes -> bool :=
-  | b -> cells.load b places.value_count + 6 * flow.order b 0 < places.value_room
+  | b -> (
+    let extra := most_values * flow.order b 0;
+    cells.load b places.value_count + extra < places.value_room
+  )
 
 let try_dir : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b n at next_edge common_edge common_is_way -> (
+  | b n at next_edge common_edge first_shared -> (
     let b2 := cells.load b next_edge;
     match valid_second b n b2 next_edge with
       | false -> 0
       | true  -> (
         let end2 := flow.ending b b2;
-        let way2 := end2 + 10;
+        let (way2, _) := code.first_edge b end2;
         let oth2 := code.after_edge b way2;
-        match true with
-          | _ when 0 < arms.compare b 0 common_edge way2 ->
-            combine b n at next_edge common_edge common_is_way end2 true
-          | _ when 0 < arms.compare b 0 common_edge oth2 ->
-            combine b n at next_edge common_edge common_is_way end2 false
-          | _                                            -> 0
+        match arms.compare b 0 common_edge way2 with
+          | 0 -> match arms.compare b 0 common_edge oth2 with
+            | 0 -> 0
+            | _ -> combine b n at next_edge common_edge first_shared end2 false
+          | _ -> combine b n at next_edge common_edge first_shared end2 true
       )
   )
 
 let valid_second : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b n b2 next_edge -> match true with
-    | _ when b2 = 0 -> false
+  | b n b2 next_edge -> match b2 with
+    | 0             -> false
     | _ when b2 = n -> false
-    | _ when 0 < cells.load b (next_edge + 2)        -> false
-    | _ when 0 < cells.load b (arms.arrivals b2) - 1 -> false
-    | _ when 0 < cells.load b (flow.start b b2)      -> false
+    | _ when 0 < cells.load b (next_edge + cell_bytes) -> false
     | _ when 0 < stand.way b b2 -> false
-    | _ -> (
-      let end2 := flow.ending b b2;
-      match true with
-        | _ when 0 < code.operation b end2 - 24  -> false
-        | _ when 0 < cells.load b (end2 + 4) - 1 -> false
-        | _ when 0 < stand.mark_of b end2        -> false
-        | _ -> pure_block b (flow.start b b2 + 2) end2 0
-    )
+    | _ -> match cells.load b (arms.arrivals b2) with
+      | 1 -> second_switch b (flow.start b b2) (flow.ending b b2)
+      | _ -> false
 
-// Allow only pure, non-trapping integer ops (and literals) in the second block,
-// bounded to at most 4 non-literal instructions.
+let second_switch : bytes -> u32 -> u32 -> bool :=
+  | b start stop -> match cells.load b start with
+    | 0 -> match code.operation b stop with
+      | _ when 0 < stand.mark_of b stop -> false
+      | op when op = switch_op -> match cells.load b (stop + case_count) with
+        | 1 -> pure_block b (start + cell_bytes) stop most_operations
+        | _ -> false
+      | _                      -> false
+    | _ -> false
+
+// These instructions will run on both paths. Never speculate an effect or
+// a trap, and keep the extra work small. Literals do not spend the budget.
 let pure_block : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b at stop count -> match at = stop with
-    | true  -> true
-    | false -> (
-      let op := code.operation b at;
-      match true with
-        | _ when op = 0    -> pure_block b (code.after b at) stop count
-        | _ when 3 < count -> false
-        | _ when is_pure_int b at op ->
-          pure_block b (code.after b at) stop (count + 1)
-        | _                          -> false
-    )
+  | b at stop left -> match at with
+    | _ when at = stop -> true
+    | _ -> match code.operation b at with
+      | 0               -> pure_block b (code.after b at) stop left
+      | _ when left = 0 -> false
+      | op when is_pure_int b at op -> pure_block b (code.after b at) stop (left - 1)
+      | _                           -> false
 
 let is_pure_int : bytes -> u32 -> u32 -> bool :=
-  | b at op -> match code.type b at < 2 with
-    | false -> false
-    | true  -> match op - 1 < 3 with
-      | true  -> true
-      | false -> op - 8 < 13
+  | b at op -> match code.type b at with
+    | t when 1 < t        -> false
+    | _ when op < bit_and -> op < multiply + 1
+    | _                   -> words.is_common op
 
 let combine :
   bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> bool -> u32 :=
-  | b n at next_edge common_edge common_is_way end2 common_is_way2 -> (
-    let p1 := decode_pred b at   common_is_way;
-    let p2 := decode_pred b end2 common_is_way2;
-    match record b end2 common_is_way2 p1 p2 with
+  | b n at next_edge common_edge first_shared end2 second_shared -> (
+    let p1 := decode_pred b at   first_shared;
+    let p2 := decode_pred b end2 second_shared;
+    match record b end2 second_shared p1 p2 with
       | false -> 0
       | true  -> (
         let _ := stand.set_way b n next_edge;
@@ -135,28 +185,28 @@ let combine :
       )
   )
 
-// Decode the condition under which a 2-way switch `sw` takes its COMMON arm.
+// Decode the condition under which a 2-way switch `sw` takes its shared arm.
 let decode_pred : bytes -> u32 -> bool -> pred :=
-  | b sw common_is_way -> (
-    let key := cells.load  b (sw + 2);
-    let k   := cells.load4 b (sw + 6);
+  | b sw first_shared -> (
+    let key := cells.load  b (sw + cell_bytes);
+    let k   := cells.load4 b (sw + case_literal);
     let d   := stand.definition b key;
-    match true with
-      | _ when d = 0 -> direct_pred key k common_is_way
-      | _ when 1 < k -> direct_pred key k common_is_way
+    match d with
+      | 0            -> direct_pred key k first_shared
+      | _ when 1 < k -> direct_pred key k first_shared
       | _ -> (
         let common_is_one := match k with
-          | 0 -> number.misses common_is_way
-          | _ -> common_is_way;
+          | 0 -> number.misses first_shared
+          | _ -> first_shared;
         let found := cmp_pred b d common_is_one;
         match found with
-          | none -> direct_pred key k common_is_way
+          | none -> direct_pred key k first_shared
           | _    -> found
       )
   )
 
 let direct_pred : u32 -> u32 -> bool -> pred :=
-  | key k common_is_way -> match common_is_way with
+  | key k first_shared -> match first_shared with
     | true  -> eq_lit (key, k)
     | false -> match k with
       | 0 -> ne_zero key
@@ -166,24 +216,23 @@ let cmp_pred : bytes -> u32 -> bool -> pred :=
   | b d common_is_one -> match code.type b d with
     | 0 -> (
       let op := code.operation b d;
-      let x  := cells.load b (d + 2);
-      let y  := cells.load b (d + 4);
-      match op with
-        | 14 -> eq_cmp_pred b x y common_is_one
-        | 15 -> eq_cmp_pred b x y (number.misses common_is_one)
-        | 16 -> lt_cmp_pred b false x y common_is_one
-        | 17 -> lt_cmp_pred b true  x y common_is_one
-        | _  -> none
+      let x  := cells.load b (d + cell_bytes);
+      let y  := cells.load b (d + right_operand);
+      match words.arithmetic_of op with
+        | words.eq   -> eq_cmp_pred b x y common_is_one
+        | words.ne   -> eq_cmp_pred b x y (number.misses common_is_one)
+        | words.lt_u -> lt_cmp_pred b false x y common_is_one
+        | words.lt_s -> lt_cmp_pred b true  x y common_is_one
+        | _          -> none
     )
     | _ -> none
 
 let eq_cmp_pred : bytes -> u32 -> u32 -> bool -> pred :=
-  | b x y is_eq -> match true with
-    | _ when stand.is_i32_literal b y ->
-      eq_lit_pred x (stand.word_of b y) is_eq
-    | _ when stand.is_i32_literal b x ->
-      eq_lit_pred y (stand.word_of b x) is_eq
-    | _                               -> none
+  | b x y is_eq -> match stand.is_i32_literal b y with
+    | true  -> eq_lit_pred x (stand.word_of b y) is_eq
+    | false -> match stand.is_i32_literal b x with
+      | true  -> eq_lit_pred y (stand.word_of b x) is_eq
+      | false -> none
 
 let eq_lit_pred : u32 -> u32 -> bool -> pred :=
   | v c is_eq -> match is_eq with
@@ -194,12 +243,11 @@ let eq_lit_pred : u32 -> u32 -> bool -> pred :=
 
 let lt_cmp_pred : bytes -> bool -> u32 -> u32 -> bool -> pred :=
   | b signed x y common_is_one -> match common_is_one with
-    | true  -> match true with
-      | _ when stand.is_i32_literal b y ->
-        lt_one_rhs b signed x (stand.word_of b y)
-      | _ when stand.is_i32_literal b x ->
-        gt_lit (signed, y, stand.word_of b x)
-      | _                               -> none
+    | true  -> match stand.is_i32_literal b y with
+      | true  -> lt_one_rhs b signed x (stand.word_of b y)
+      | false -> match stand.is_i32_literal b x with
+        | true  -> gt_lit (signed, y, stand.word_of b x)
+        | false -> none
     | false -> match signed with
       | true  -> none
       | false -> match stand.is_i32_literal b x with
@@ -222,185 +270,191 @@ let lt_one_rhs : bytes -> bool -> u32 -> u32 -> pred :=
 let range_from_shifted : bytes -> u32 -> u32 -> pred :=
   | b t span -> (
     let d := stand.definition b t;
-    match true with
-      | _ when d = 0             -> none
+    match d with
+      | 0 -> none
       | _ when 0 < code.type b d -> none
       | _ -> (
-        let x := cells.load b (d + 2);
-        let y := cells.load b (d + 4);
-        match code.operation b d with
-          | 2 when stand.is_i32_literal b y ->
-            in_range (x, stand.word_of b y, span)
-          | 1 when stand.is_i32_literal b y ->
-            in_range (x, neg32 (stand.word_of b y), span)
-          | 1 when stand.is_i32_literal b x ->
-            in_range (y, neg32 (stand.word_of b x), span)
-          | _                               -> none
+        let x := cells.load b (d + cell_bytes);
+        let y := cells.load b (d + right_operand);
+        match words.arithmetic_of (code.operation b d) with
+          | words.sub -> match stand.is_i32_literal b y with
+            | false -> none
+            | true  -> in_range (x, stand.word_of b y, span)
+          | words.add -> shifted_sum b x y span
+          | _         -> none
       )
   )
 
+let shifted_sum : bytes -> u32 -> u32 -> u32 -> pred :=
+  | b x y span -> match stand.is_i32_literal b y with
+    | true  -> in_range (x, 0 - stand.word_of b y, span)
+    | false -> match stand.is_i32_literal b x with
+      | false -> none
+      | true  -> in_range (y, 0 - stand.word_of b x, span)
+
 let record : bytes -> u32 -> bool -> pred -> pred -> bool :=
-  | b end2 cw2 p1 p2 -> match p1 with
+  | b end2 shared_first p1 p2 -> match p1 with
     | lt_lit (s1, v1, lo)     -> match p2 with
-      | gt_lit (s2, v2, hi) -> record_range b end2 cw2 s1 s2 v1 v2 lo hi
+      | gt_lit (s2, v2, hi) -> record_range b end2 shared_first s1 s2 v1 v2 lo hi
       | _                   -> false
     | gt_lit (s1, v1, hi)     -> match p2 with
-      | lt_lit (s2, v2, lo) -> record_range b end2 cw2 s1 s2 v1 v2 lo hi
+      | lt_lit (s2, v2, lo) -> record_range b end2 shared_first s1 s2 v1 v2 lo hi
       | _                   -> false
     | in_range (v1, lo1, sp1) -> match p2 with
       | in_range (v2, lo2, sp2) ->
-        record_masked_range b end2 cw2 v1 v2 lo1 lo2 sp1 sp2
+        record_masked_range b end2 shared_first v1 v2 lo1 lo2 sp1 sp2
       | _                       -> false
     | ne_zero x -> match p2 with
-      | ne_zero y -> record_pair_zero b end2 cw2 x y
+      | ne_zero y -> record_pair_zero b end2 shared_first x y
       | _         -> false
     | eq_lit (v1, a) -> match p2 with
-      | eq_lit (v2, c) -> record_masked_eq b end2 cw2 v1 v2 a c
+      | eq_lit (v2, c) -> record_masked_eq b end2 shared_first v1 v2 a c
       | _              -> false
     | none -> false
 
 let record_range :
   bytes -> u32 -> bool -> bool -> bool -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b end2 cw2 s1 s2 v1 v2 lo hi -> match true with
+  | b end2 shared_first s1 s2 v1 v2 lo hi -> match hi - lo with
+    | span when span = all_bits                 -> false
     | _ when number.misses (same_bool s1 s2)    -> false
     | _ when number.misses (stand.same b v1 v2) -> false
     | _ when number.misses (in_order s1 lo hi)  -> false
-    | _ -> (
-      let span := sub32 hi lo;
-      match span = 4294967295 with
-        | true  -> false
-        | false -> (
-          let note := stand.note_place b end2;
-          let _    := cells.store b note kind_range;
-          let _    := cells.store  b (note + 2) v1;
-          let _    := cells.store4 b (note + 4) lo;
-          let _    := cells.store4 b (note + 8) span;
-          let _    := cells.store b (note + 12) (number.truth cw2);
-          true
-        )
+    | span -> (
+      let note := stand.note_place b end2;
+      let _    := cells.store b note kind_range;
+      let _    := cells.store  b (note + subject)         v1;
+      let _    := cells.store4 b (note + argument)        lo;
+      let _    := cells.store4 b (note + second_argument) span;
+      let _    := cells.store b (note + range_edge) (number.truth shared_first);
+      true
     )
 
+// Clearing the differing bit maps both intervals onto the lower one
+// only when neither interval carries across that bit.
 let record_masked_range :
   bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b end2 cw2 v1 v2 lo1 lo2 sp1 sp2 -> (
+  | b end2 shared_first v1 v2 lo1 lo2 sp1 sp2 -> (
     let diff := xor32 lo1 lo2;
-    let mask := 4294967295 - diff;
-    let lo   := and32 lo1 mask;
-    match true with
+    let mask := all_bits - diff;
+    let lo   := number.common lo1 mask;
+    match diff with
+      | 0 -> false
       | _ when number.misses (sp1 = sp2)          -> false
       | _ when number.misses (stand.same b v1 v2) -> false
-      | _ when number.misses (is_pow2 diff)       -> false
+      | _ when 0 < number.common diff (diff - 1)  -> false
       | _ when number.misses (sp1 < diff)         -> false
-      | _ when number.misses (and32 lo (diff - 1) + sp1 < diff) -> false
+      | _ when number.misses (number.common lo (diff - 1) + sp1 < diff) -> false
       | _ -> (
         let note := stand.note_place b end2;
         let _    := cells.store b note kind_masked_range;
-        let _    := cells.store  b (note + 2)  v1;
-        let _    := cells.store4 b (note + 4)  mask;
-        let _    := cells.store4 b (note + 8)  lo;
-        let _    := cells.store4 b (note + 12) sp1;
-        let _    := cells.store b (note + 16) (number.truth cw2);
+        let _    := cells.store  b (note + subject)         v1;
+        let _    := cells.store4 b (note + argument)        mask;
+        let _    := cells.store4 b (note + second_argument) lo;
+        let _    := cells.store4 b (note + third_argument)  sp1;
+        let _    := cells.store b (note + masked_edge) (number.truth shared_first);
         true
       )
   )
 
 let record_pair_zero : bytes -> u32 -> bool -> u32 -> u32 -> bool :=
-  | b end2 cw2 x y -> match stand.same b x y with
+  | b end2 shared_first x y -> match stand.same b x y with
     | true  -> false
     | false -> (
       let note := stand.note_place b end2;
       let _    := cells.store b note kind_pair_zero;
-      let _    := cells.store b (note + 2) x;
-      let _    := cells.store b (note + 4) y;
-      let _    := cells.store b (note + 6) (number.truth cw2);
+      let _    := cells.store b (note + subject)  x;
+      let _    := cells.store b (note + argument) y;
+      let _    := cells.store b (note + pair_edge) (number.truth shared_first);
       true
     )
 
 let record_masked_eq : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b end2 cw2 v1 v2 a c -> (
+  | b end2 shared_first v1 v2 a c -> (
     let diff := xor32 a c;
-    match true with
+    match diff with
+      | 0 -> false
       | _ when number.misses (stand.same b v1 v2) -> false
-      | _ when number.misses (is_pow2 diff)       -> false
+      | _ when 0 < number.common diff (diff - 1)  -> false
       | _ -> (
-        let mask := 4294967295 - diff;
-        let lo   := and32 a mask;
+        let mask := all_bits - diff;
+        let lo   := number.common a mask;
         let note := stand.note_place b end2;
         let _    := cells.store b note kind_masked_eq;
-        let _    := cells.store  b (note + 2) v1;
-        let _    := cells.store4 b (note + 4) mask;
-        let _    := cells.store4 b (note + 8) lo;
-        let _    := cells.store b (note + 12) (number.truth cw2);
+        let _    := cells.store  b (note + subject)         v1;
+        let _    := cells.store4 b (note + argument)        mask;
+        let _    := cells.store4 b (note + second_argument) lo;
+        let _    := cells.store b (note + range_edge) (number.truth shared_first);
         true
       )
   )
 
 let emit_range_note : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, bool) :=
   | b note to value -> (
-    let x    := graft.number_of b (cells.load b (note + 2));
-    let lo   := cells.load4 b (note + 4);
-    let span := cells.load4 b (note + 8);
-    let cw2  := cells.load b (note + 12) = 1;
+    let x            := graft.number_of b (cells.load b (note + subject));
+    let lo           := cells.load4 b (note + argument);
+    let span         := cells.load4 b (note + second_argument);
+    let shared_first := cells.load b (note + range_edge) = 1;
     let (mid, next, key) := emit_range_ops b x lo span to value;
-    (mid, next, key, 0, number.misses cw2)
+    (mid, next, key, 0, number.misses shared_first)
   )
+
+// A mask takes one literal and one operation. So does an offset or a test.
+let step_values := 2
 
 let emit_masked_range_note :
   bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, bool) :=
   | b note to value -> (
-    let x    := graft.number_of b (cells.load b (note + 2));
-    let mask := cells.load4 b (note + 4);
-    let lo   := cells.load4 b (note + 8);
-    let span := cells.load4 b (note + 12);
-    let cw2  := cells.load b (note + 16) = 1;
-    let p1   := pen.number b 0 mask to;
-    let p2   := pen.three b 8 x value p1;
-    let (mid, next, key) := emit_range_ops b (value + 1) lo span p2 (value + 2);
-    (mid, next, key, 0, cw2)
+    let x            := graft.number_of b (cells.load b (note + subject));
+    let mask         := cells.load4 b (note + argument);
+    let lo           := cells.load4 b (note + second_argument);
+    let span         := cells.load4 b (note + third_argument);
+    let shared_first := cells.load b (note + masked_edge) = 1;
+    let p1           := pen.number b 0 mask to;
+    let p2           := pen.three b bit_and x value p1;
+    let shifted      := value + step_values;
+    let (mid, next, key) := emit_range_ops b (value + 1) lo span p2 shifted;
+    (mid, next, key, 0, shared_first)
   )
 
 let emit_range_ops : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | b x lo span to value -> match lo with
     | 0 -> (
       let p1 := pen.number b 0 span to;
-      let p2 := pen.three b 16 value x p1;
-      (p2, value + 2, value + 1)
-    )
-    | _ when lo < 2147483648 -> (
-      let p1 := pen.number b 0 lo to;
-      let p2 := pen.three b 2 x value p1;
-      let p3 := pen.number b 0 span p2;
-      let p4 := pen.three b 16 (value + 2) (value + 1) p3;
-      (p4, value + 4, value + 3)
+      let p2 := pen.three b below value x p1;
+      (p2, value + step_values, value + 1)
     )
     | _ -> (
-      let p1 := pen.number b 0 (neg32 lo) to;
-      let p2 := pen.three b 1 x value p1;
-      let p3 := pen.number b 0 span p2;
-      let p4 := pen.three b 16 (value + 2) (value + 1) p3;
-      (p4, value + 4, value + 3)
+      let (op, offset) := match lo < sign_bit with
+        | true  -> (subtract, lo)
+        | false -> (add, 0 - lo);
+      let p1    := pen.number b 0 offset to;
+      let p2    := pen.three b op x value p1;
+      let p3    := pen.number b 0 span p2;
+      let limit := value + step_values;
+      let p4    := pen.three b below limit (value + 1) p3;
+      (p4, limit + step_values, limit + 1)
     )
 
 let emit_pair_zero_note :
   bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, bool) :=
   | b note to value -> (
-    let x   := graft.number_of b (cells.load b (note + 2));
-    let y   := graft.number_of b (cells.load b (note + 4));
-    let cw2 := cells.load b (note + 6) = 1;
-    let p1  := pen.three b 9 x y to;
-    (p1, value + 1, value, 0, number.misses cw2)
+    let x            := graft.number_of b (cells.load b (note + subject));
+    let y            := graft.number_of b (cells.load b (note + argument));
+    let shared_first := cells.load b (note + pair_edge) = 1;
+    let p1           := pen.three b bit_or x y to;
+    (p1, value + 1, value, 0, number.misses shared_first)
   )
 
 let emit_masked_eq_note :
   bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, bool) :=
   | b note to value -> (
-    let x    := graft.number_of b (cells.load b (note + 2));
-    let mask := cells.load4 b (note + 4);
-    let lo   := cells.load4 b (note + 8);
-    let cw2  := cells.load b (note + 12) = 1;
-    let p1   := pen.number b 0 mask to;
-    let p2   := pen.three b 8 x value p1;
-    (p2, value + 2, value + 1, lo, cw2)
+    let x            := graft.number_of b (cells.load b (note + subject));
+    let mask         := cells.load4 b (note + argument);
+    let lo           := cells.load4 b (note + second_argument);
+    let shared_first := cells.load b (note + range_edge) = 1;
+    let p1           := pen.number b 0 mask to;
+    let p2           := pen.three b bit_and x value p1;
+    (p2, value + step_values, value + 1, lo, shared_first)
   )
 
 let same_bool : bool -> bool -> bool :=
@@ -411,35 +465,11 @@ let same_bool : bool -> bool -> bool :=
 let in_order : bool -> u32 -> u32 -> bool :=
   | signed lo hi -> match signed with
     | false -> number.misses (hi < lo)
-    | true  -> number.misses (flip32 hi < flip32 lo)
+    | true  -> number.misses (hi + sign_bit < lo + sign_bit)
 
-let flip32 : u32 -> u32 :=
-  | x -> match x < 2147483648 with
-    | true  -> x + 2147483648
-    | false -> x - 2147483648
-
-let sub32 : u32 -> u32 -> u32 :=
-  | a b -> (
-    let (_, d, _) := number.pair 2 0 a 0 b 0;
-    d
-  )
-
-let neg32 : u32 -> u32 :=
-  | x -> sub32 0 x
-
-let and32 : u32 -> u32 -> u32 :=
-  | a b -> (
-    let (_, d, _) := number.pair 8 0 a 0 b 0;
-    d
-  )
-
+// Addition counts each shared bit twice. Work modulo the word width.
 let xor32 : u32 -> u32 -> u32 :=
   | a b -> (
-    let (_, d, _) := number.pair 10 0 a 0 b 0;
-    d
+    let both := number.common a b;
+    a + b - both - both
   )
-
-let is_pow2 : u32 -> bool :=
-  | x -> match x with
-    | 0 -> false
-    | _ -> and32 x (x - 1) = 0
