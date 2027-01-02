@@ -1,0 +1,614 @@
+// simp rewrites the goal by the equalities that it is given, from left to right, and then
+// closes it by conversion, a hypothesis or omega. The rules are its arguments alone, so no
+// import and no declaration changes what it does. The kernel checks the proof that comes
+// out as it would a written one, so nothing here is part of the trusted base. See search.md.
+//
+// One pass over a term puts the point e i in place of each l that an instance e : l = r
+// of a rule rewrites. The term is then a path in the dimension i from the old term to the
+// new one. This also works below a binder, where e can name the input. Passes go on until
+// no rule applies or the limit is reached.
+//
+// Lists and the state of a call are records with tag 14, which the kernel never reads.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.dependent.arena
+let env.package.dependent.arena.(first, node, second, store32, tag_of, third)
+let env.package.dependent.arithmetic.(plus)
+let env.package.dependent.check.(head_entry, infer)
+let env.package.dependent.evidence.(is_claim)
+let env.package.dependent.faces.(atom, true_face)
+let env.package.dependent.kernel_uses.(visit_children)
+let env.package.dependent.omega
+let env.package.dependent.omega.(may_drop)
+let env.package.dependent.pairs.(unlabeled)
+let env.package.dependent.patterns
+let env.package.dependent.patterns.(opened_inputs, solved_by)
+let env.package.dependent.substitution.(
+  apply, convertible, ends_of, instance, parameter, point
+)
+let env.package.dependent.terms
+let env.package.dependent.terms.(fresh, typed)
+let env.package.dependent.transport
+let env.package.dependent.uses
+
+// The steps left (first), the rules (second) and the arguments that are no rules (third).
+// The position word holds the goal that a failed attempt stopped at.
+let most_steps  := 20000
+
+let most_passes := 256
+
+// How deep the premises of rules can ask for the premises of others.
+let most_nested := 4
+
+let {super} proved : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env term goal arg -> match goal with
+    | _ when arena.failed b -> 0
+    | 0 -> arena.reject_at b 36 term
+    | _ -> (
+      let outer := uses.push b 0;
+      let state := node b 14 goal most_steps 0 0;
+      let _     := match arg with
+        | 0 -> 0
+        | _ -> arguments b env state arg;
+      let _     := uses.pop b outer;
+      let proof := prove b state env goal most_nested;
+      match first b state with
+        | _ when arena.failed b -> 0
+        | 0 -> refused b state term 1
+        | _ when 0 < proof -> (
+          let _ := uses.spend b env proof;
+          typed b proof goal
+        )
+        | _                -> refused b state term 0
+    )
+
+// A proof that came after the last step does not count, so that rules without an end fail
+// for every goal.
+let refused : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b state term limit -> omega.unproved b 72 term (arena.at_pos b state) limit
+
+// The components of a written pair are arguments of their own. A name keeps its implicit
+// inputs, which each use of the rule solves afresh.
+let arguments : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env state arg -> match tag_of b arg with
+    | _ when arena.failed b -> 0
+    | 45 -> (
+      let _ := visit_children b arg true;
+      let (rest, _) := unlabeled b (second b arg);
+      let _ := arguments b env state (first b arg);
+      let _ := arguments b env state rest;
+      visit_children b arg false
+    )
+    | 1  -> head_entry b env arg |> argument b state
+    | _  -> infer b env arg |> argument b state
+
+// A rule is a record of its entry, its inputs and its left side with those inputs open.
+// An equality between equal sides, as x + y = y + x, would rewrite without end.
+let argument : bytes -> u32 -> u32 -> u32 :=
+  | b state entry -> match entry with
+    | 0 -> 0
+    | _ -> (
+      let (inputs, claim) := opened_inputs b (second b entry);
+      match tag_of b claim with
+        | 36 when tag_of b (first b claim) = 64 -> given b state entry
+        | 36 when is_rule b inputs (second b claim) (third b claim) -> (
+          let rule := node b 14 0 entry inputs (second b claim);
+          store32 b (state + 12) (listed b (second b state) rule)
+        )
+        | _ -> given b state entry
+    )
+
+let given : bytes -> u32 -> u32 -> u32 :=
+  | b state entry -> store32 b (state + 16) (node b 14 0 entry (third b state) 0)
+
+// Keep the order of the arguments, in which the rules are tried.
+let listed : bytes -> u32 -> u32 -> u32 :=
+  | b items item -> match items with
+    | 0 -> node b 14 0 item 0 0
+    | _ -> node b 14 0 (first b items) (listed b (second b items) item) 0
+
+let is_rule : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b inputs left right -> match tag_of b left with
+    | 1 when is_input b inputs left -> false
+    | _ -> match convertible b left right with
+      | true  -> false
+      | false -> true
+
+let is_input : bytes -> u32 -> u32 -> bool :=
+  | b inputs key -> match inputs with
+    | 0 -> false
+    | _ when first b inputs = key -> true
+    | _                           -> is_input b (third b inputs) key
+
+// A proof of the goal, or zero. Both sides of an order or an equality are rewritten on
+// their own. Any other goal is rewritten as a whole.
+let prove : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env goal depth -> (
+    let _      := arena.enter b;
+    let result := match tag_of b goal with
+      | _ when arena.failed b -> 0
+      | 70 -> order b state env goal depth
+      | 36 when tag_of b (first b goal) = 64 -> whole b state env goal depth
+      | 36 -> equality b state env goal depth
+      | 46 -> match prove b state env (second b goal) depth with
+        | 0    -> 0
+        | left -> match prove b state env (instance b goal left) depth with
+          | 0     -> 0
+          | right -> node b 47 0 left right goal
+      | 11 when may_drop b (first b goal) -> introduced b state env goal depth
+      | _                                 -> whole b state env goal depth;
+    arena.leave b result
+  )
+
+let introduced : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env goal depth -> (
+    let old    := first b goal;
+    let domain := second b goal;
+    let key    := node b 1 0 0 (second b old) (third b old);
+    let _      := arena.mark_braces b key (arena.braces b old);
+    let value  := parameter b key domain;
+    let inner  := node b 18 0 0 (typed b value domain) env;
+    match prove b state inner (instance b goal value) depth with
+      | 0    -> 0
+      | body -> node b 12 0 key domain body
+  )
+
+let order : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env goal depth -> (
+    let nat := node b 34 0 0 0 0;
+    let x   := first b goal;
+    let y   := second b goal;
+    let (u, p) := normal b state env x 0 depth;
+    let (v, q) := normal b state env y 0 depth;
+    let rows := known b state env depth
+      |> with_path b (path_of b nat p) nat x u
+      |> with_path b (path_of b nat q) nat y v;
+    match omega.solved b goal rows with
+      | 0     -> stopped b state (node b 70 0 u v 0)
+      | proof -> proof
+  )
+
+let with_path : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b path ty x y rows -> match path with
+    | 0 -> rows
+    | _ -> omega.fact b path (node b 36 0 ty x y) rows
+
+let stopped : bytes -> u32 -> u32 -> u32 :=
+  | b state goal -> (
+    let _ := store32 b (state + 4) goal;
+    0
+  )
+
+// The facts about numbers in scope and among the arguments, the latter with both sides of
+// an order rewritten as well.
+let known : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b state env depth ->
+    of_arguments b state env depth (third b state) (omega.gathered b env 0)
+
+let of_arguments : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env depth items rows -> match items with
+    | 0 -> rows
+    | _ when arena.failed b -> 0
+    | _ -> (
+      let entry := first b items;
+      let ty    := second b entry;
+      let more  := omega.fact b (first b entry) ty rows;
+      let all   := match tag_of b ty with
+        | 70 -> (
+          let nat := node b 34 0 0 0 0;
+          let x   := first b ty;
+          let y   := second b ty;
+          let (u, p) := normal b state env x 0 depth;
+          let (v, q) := normal b state env y 0 depth;
+          with_path b (path_of b nat p) nat x u more
+            |> with_path b (path_of b nat q) nat y v
+        )
+        | _  -> more;
+      of_arguments b state env depth (second b items) all
+    )
+
+// From x = u by p and y = v by q, x = y if u and v are equal.
+let equality : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env goal depth -> (
+    let ty := first b goal;
+    let x  := second b goal;
+    let y  := third b goal;
+    let (u, p) := normal b state env x 0 depth;
+    let (v, q) := normal b state env y 0 depth;
+    let left  := path_of b ty p;
+    let right := path_of b ty q |> reversed b ty y v;
+    match convertible b u v with
+      | true  -> match p + q with
+        | 0 -> node b 36 0 0 x 0
+        | _ -> joined b ty x u left right
+      | false -> (
+        let rest := node b 36 0 ty u v;
+        match between b state env rest depth with
+          | 0      -> stopped b state rest
+          | middle -> joined b ty x v (joined b ty x u left middle) right
+      )
+  )
+
+// A proof of an equality whose sides are in normal form.
+let between : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env goal depth -> match closed b state env goal with
+    | 0     -> (
+      let back := node b 36 0 (first b goal) (third b goal) (second b goal);
+      match closed b state env back with
+        | 0    -> known b state env depth |> omega.solved b goal
+        | path -> reversed b (first b goal) (third b goal) (second b goal) path
+    )
+    | proof -> proof
+
+// Rewrite the type of an argument and the goal. Then the goal follows from the argument
+// if both are one type. Elements move back along the lines of types that led there.
+let whole : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env goal depth -> (
+    let (end, lines) := normal b state env goal 0 depth;
+    let direct := closed b state env end;
+    let found  := match direct with
+      | 0 -> by_argument b state env end (third b state) depth
+      | _ -> direct;
+    let proof := match found with
+      | 0 when lines = 0 -> known b state env depth |> omega.solved b end
+      | 0                -> prove b state env end depth
+      | _                -> found;
+    match proof with
+      | 0 when lines = 0 -> stopped b state end
+      | 0                -> 0
+      | _                -> moved_back b lines proof
+  )
+
+let by_argument : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env goal items depth -> match items with
+    | 0 -> 0
+    | _ when arena.failed b -> 0
+    | _ -> (
+      let entry := first b items;
+      let (ty, lines) := normal b state env (second b entry) 0 depth;
+      match convertible b ty goal with
+        | true  -> moved_on b lines (first b entry)
+        | false -> by_argument b state env goal (second b items) depth
+    )
+
+// A hypothesis in scope or an argument of this very type. As for a hypothesis that fills
+// an implicit input, only a claim can come from the scope. Never guess a number.
+let closed : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b state env goal -> match is_claim b goal with
+    | false -> of_type b (third b state) goal
+    | true  -> match of_type b (third b state) goal with
+      | 0     -> in_scope b env goal
+      | proof -> proof
+
+let of_type : bytes -> u32 -> u32 -> u32 :=
+  | b items goal -> match items with
+    | 0 -> 0
+    | _ when arena.failed b -> 0
+    | _ when convertible b (second b (first b items)) goal -> first b (first b items)
+    | _ -> of_type b (second b items) goal
+
+let in_scope : bytes -> u32 -> u32 -> u32 :=
+  | b env goal -> match env with
+    | 0 -> 0
+    | _ when arena.failed b -> 0
+    | _ when convertible b (second b (second b env)) goal -> first b (second b env)
+    | _ -> in_scope b (third b env) goal
+
+// The normal form of a term and the passes that led there, the last one first. A pass
+// (14) has its dimension, the term with its points and the earlier passes. The position
+// word counts them. At the limit no step is left either.
+let normal : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b state env term passes depth -> match true with
+    | _ when second b state = 0 -> (term, passes)
+    | _ when arena.failed b     -> (term, 0)
+    | _ -> (
+      let i    := fresh b;
+      let body := inside b state env i depth term;
+      match body = term with
+        | true  -> (term, passes)
+        | false -> (
+          let count := match passes with
+            | 0 -> 1
+            | _ -> arena.at_pos b passes + 1;
+          let _ := match count with
+            | _ when count < most_passes -> 0
+            | _                          -> store32 b (state + 8) 0;
+          let pass := node b 14 count i body passes;
+          normal b state env (at b pass (true_face b)) pass depth
+        )
+    )
+
+// The term of a pass at a place r.
+let at : bytes -> u32 -> u32 -> u32 :=
+  | b pass r -> instance b (node b 64 0 (first b pass) 0 (second b pass)) r
+
+// The path from the first term through all passes, or zero for none.
+let path_of : bytes -> u32 -> u32 -> u32 :=
+  | b ty passes -> match passes with
+    | 0 -> 0
+    | _ -> (
+      let (path, _, _) := through b ty passes (arena.at_pos b passes);
+      path
+    )
+
+// The path through the last n passes of a list, the term it starts at and the earlier
+// passes. Halves keep the proof shallow.
+let through : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b ty passes n -> match n with
+    | _ when arena.failed b -> (0, 0, 0)
+    | 1 -> (line b passes 1, at b passes 0, third b passes)
+    | _ -> (
+      let (right, y, more) := through b ty passes (n / 2);
+      let (left, x, rest)  := through b ty more (n - n / 2);
+      (joined b ty x y left right, x, rest)
+    )
+
+let line : bytes -> u32 -> u32 -> u32 :=
+  | b pass endpoint -> (
+    let j := fresh b;
+    node b 64 0 j 0 (at b pass (atom b j endpoint))
+  )
+
+// x = z from x = y and y = z. Zero stands for a path that stays where it is.
+let joined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b ty x y left right -> match true with
+    | _ when left = 0  -> right
+    | _ when right = 0 -> left
+    | _ -> (
+      let z      := fresh b;
+      let domain := node b 36 0 ty y z;
+      let goal   := node b 36 0 ty x z;
+      let motive := node b 12 0 z ty (node b 12 0 (fresh b) domain goal);
+      node b 39 0 motive left right
+    )
+
+let reversed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b ty x y path -> match path with
+    | 0 -> 0
+    | _ -> (
+      let i := fresh b;
+      let r := atom b i 0;
+      node b 64 0 i 0 (point b path (ends_of b (node b 36 0 ty x y)) r)
+    )
+
+// An element of the last type of some passes as one of the first, and the other way.
+let moved_back : bytes -> u32 -> u32 -> u32 :=
+  | b passes value -> match passes with
+    | 0 -> value
+    | _ when arena.failed b -> 0
+    | _ -> moved_back b (third b passes) (transport.moved b (line b passes 0) 0 value)
+
+let moved_on : bytes -> u32 -> u32 -> u32 :=
+  | b passes value -> match passes with
+    | 0 -> value
+    | _ when arena.failed b -> 0
+    | _ -> transport.moved b (line b passes 1) 0 (moved_on b (third b passes) value)
+
+// The term with points of rules at i, or the same record if no rule applies. Rewrite the
+// parts first. The term itself has its turn in the next pass. Only parts whose value no
+// type depends on can change, as the input of a function with a fixed result type.
+let inside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env i depth term -> match first b state with
+    | 0     -> term
+    | steps -> (
+      let _    := arena.enter b;
+      let _    := store32 b (state + 8) (steps - 1);
+      let part := within b state env i depth term;
+      let next := match part = term with
+        | true  -> rewritten b state env i depth term
+        | false -> part;
+      match arena.leave b next with
+        | 0      -> term
+        | result -> result
+    )
+
+let within : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env i depth term -> (
+    let x    := first b term;
+    let y    := second b term;
+    let z    := third b term;
+    let kind := tag_of b term;
+    match kind with
+      | 10 -> (
+        let fn  := inside b state env i depth x;
+        let arg := inside b state env i depth y;
+        let ty  := match arg = y with
+          | true  -> 0
+          | false -> terms.neutral_type b env x;
+        let new := free_part b ty arg y;
+        rebuilt b term fn new 0
+      )
+      | 12 -> rebuilt b term x y (below b state env i depth term)
+      | 11 -> quantified b state env i depth term
+      | 46 -> quantified b state env i depth term
+      | 47 -> (
+        let left  := inside b state env i depth x;
+        let right := inside b state env i depth y;
+        rebuilt b term (free_part b z left x) right z
+      )
+      | 48 -> (
+        let pair := inside b state env i depth x;
+        let ty   := match pair = x with
+          | true  -> 0
+          | false -> terms.neutral_type b env x;
+        rebuilt b term (free_part b ty pair x) y 0
+      )
+      | 68 -> rebuilt b term (inside b state env i depth x) y
+        (inside b state env i depth z)
+      | 69 -> rebuilt b term (inside b state env i depth x)
+        (inside b state env i depth y) 0
+      | 70 -> rebuilt b term (inside b state env i depth x)
+        (inside b state env i depth y) 0
+      | 36 when 0 < z -> rebuilt b term x (inside b state env i depth y)
+        (inside b state env i depth z)
+      | 39               -> rebuilt b term x (inside b state env i depth y) z
+      | _ when kind = 51 -> induction b state env i depth term
+      | _ when kind = 71 -> induction b state env i depth term
+      | _ when kind = 79 -> induction b state env i depth term
+      | _                -> term
+  )
+
+// The new value of a part if the type around it stays the same for all values.
+let free_part : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b ty new old -> match tag_of b ty with
+    | _ when new = old -> old
+    | 11 when 0 < terms.fixed_codomain b ty -> new
+    | 46 when 0 < terms.fixed_codomain b ty -> new
+    | _                                     -> old
+
+// The third word of an application is a cache and no part of it.
+let rebuilt : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b term x y z -> match same_fields b term x y z with
+    | true  -> term
+    | false -> node b (tag_of b term) 0 x y z
+
+let same_fields : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b term x y z -> match first b term = x with
+    | false -> false
+    | true  -> match second b term = y with
+      | false -> false
+      | true  -> match tag_of b term with
+        | 10 -> true
+        | _  -> third b term = z
+
+let below : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env i depth term -> (
+    let input := typed b (first b term) (second b term);
+    inside b state (node b 18 0 0 input env) i depth (third b term)
+  )
+
+let quantified : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env i depth term -> (
+    let domain := inside b state env i depth (second b term);
+    let free   := free_part b term domain (second b term);
+    rebuilt b term (first b term) free (below b state env i depth term)
+  )
+
+// The methods of an induction keep their types. Its target can change if the result has
+// one type for all of them.
+let induction : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env i depth term -> (
+    let old     := third b term;
+    let methods := each_method b state env i depth (second b term);
+    let target  := inside b state env i depth old;
+    let free    := match target = old with
+      | true  -> old
+      | false -> free_part b (type_by_target b env term) target old;
+    rebuilt b term (first b term) methods free
+  )
+
+// The type of an induction as a function type of its target.
+let type_by_target : bytes -> u32 -> u32 -> u32 :=
+  | b env term -> (
+    let key   := fresh b;
+    let ty    := terms.neutral_type b env (third b term);
+    let inner := node b 18 0 0 (typed b key ty) env;
+    let same  := node b (tag_of b term) 0 (first b term) (second b term) key;
+    node b 11 0 key ty (terms.neutral_type b inner same)
+  )
+
+let each_method : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env i depth links -> match tag_of b links with
+    | 53 -> (
+      let value := inside b state env i depth (first b links);
+      let rest  := each_method b state env i depth (second b links);
+      rebuilt b links value rest (third b links)
+    )
+    | 0  -> 0
+    | _  -> inside b state env i depth links
+
+// The point at i of the first rule that applies to a term, or zero. A sum can hold the
+// left side of a rule next to other terms.
+let rewritten : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env i depth term -> by_rules b state env i depth term (second b state)
+
+let by_rules : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env i depth term rules -> match rules with
+    | 0 -> 0
+    | _ when arena.failed b -> 0
+    | _ -> match by_rule b state env i depth term (first b rules) with
+      | 0      -> by_rules b state env i depth term (second b rules)
+      | result -> result
+
+let by_rule : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env i depth term rule -> (
+    let inputs := second b rule;
+    let (fits, rest) := solved_by b inputs (third b rule) term;
+    let entry := match fits with
+      | false -> 0
+      | true  -> patterns.copied b inputs |> filled b state env depth (first b rule);
+    match entry with
+      | 0 -> 0
+      | _ -> point_at b state i term entry rest
+  )
+
+// The left side of this instance with the rest of a sum has to be the term.
+let point_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state i term entry rest -> (
+    let ty   := second b entry;
+    let left := second b ty;
+    let all  := match rest with
+      | 0 -> left
+      | _ -> plus b left rest;
+    let fits := match other_number b (first b ty) term with
+      | true  -> false
+      | false -> convertible b all term;
+    match fits with
+      | false -> 0
+      | true  -> match convertible b left (third b ty) with
+        | true  -> 0
+        | false -> (
+          let at := point b (first b entry) (ends_of b ty) (atom b i 1);
+          match rest with
+            | 0 -> at
+            | _ -> plus b at rest
+        )
+  )
+
+// Only the type of a numeral does not follow from its form. 3 can be a u32 or a nat.
+let other_number : bytes -> u32 -> u32 -> bool :=
+  | b ty term -> match tag_of b term with
+    | 2 -> match convertible b ty (second b term) with
+      | true  -> false
+      | false -> true
+    | _ -> false
+
+// Apply a rule to its inputs. Matching gives most of them. The type of a later input can
+// tell an earlier one, and simp itself proves a premise.
+let filled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env depth entry inputs -> match inputs with
+    | _ when arena.failed b -> 0
+    | 0 -> entry
+    | _ -> (
+      let ty    := second b entry;
+      let value := match second b inputs with
+        | 0     -> match patterns.told b env inputs (first b inputs) with
+          | 0 when is_open b (second b ty) -> premise b state env depth (second b ty)
+          | other -> other
+        | known -> known;
+      match value with
+        | 0 -> 0
+        | _ -> (
+          let next := typed b (apply b (first b entry) value) (instance b ty value);
+          filled b state env depth next (third b inputs)
+        )
+    )
+
+// Whether simp can look for an element of a type. Never guess a number or a type.
+let is_open : bytes -> u32 -> bool :=
+  | b ty -> match tag_of b ty with
+    | 3 -> false
+    | kind when terms.primitive_type kind -> false
+    | _                                   -> true
+
+// A premise that fails does not change what the message says about the goal.
+let premise : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state env depth goal -> match depth with
+    | 0 -> 0
+    | _ -> (
+      let goal_left := arena.at_pos b state;
+      let proof     := prove b state env goal (depth - 1);
+      let _         := store32 b (state + 4) goal_left;
+      proof
+    )

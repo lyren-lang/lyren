@@ -199,6 +199,27 @@ let squares : ∀ (a b : nat) -> a ≤ b -> 2 * a * b ≤ a * a + b * b :=
 - **Refutation:** When `x` dominates `y + 1` (e.g., `n < n`, not `n ≤ 0`), `elim p : ∀ (h : x ≤ y) -> p h` takes no methods.
 - **Proof irrelevance & erasure:** Any two proofs of `x ≤ y` convert (proving `is_prop (m ≤ n)` via `refl`), have no runtime representation, may reference erased inputs, and are exempt from usage counting. These rules cover all [sum/product certificates](13-solver.md#search) (splits `x ≤ y ∨ y < x` are proved by induction).
 
+### Search by `omega` and `simp`
+
+```lyren
+let env.core.(
+  num.(nat),
+  proof.(omega, simp),
+  universe.(type),
+)
+
+let index : ∀ (i n : nat) -> 2 * i + 1 < 2 * n -> i < n := omega
+
+let moved : ∀ (p : nat -> type 0) (m n : nat) -> m = n -> p (m + 1) -> p (n + 1) :=
+  | p m n h v -> simp (h, v)
+```
+
+Stage contract of the [dependent checker](../../compiler/dependent/search.md), where a program asks for a search by name ([omitted proofs](#search-profile-1) need none). Both words write a term for a known goal (`E36` without one), which the kernel checks like a written proof. They add no conversion, no axiom and no kernel rule, and a goal that they cannot prove is an error (`E71`, `E72`), never an assumption.
+
+- **`omega`** proves an order or an equality of `nat`, pairs of these and functions to these, or any goal from contradictory facts. Facts are the orders, `nat` equalities, pairs of facts and refuted orders in scope and in its argument (`omega (p, q)`). It is linear: a product of unknown factors counts as one number. It is sound and incomplete over whole numbers.
+- **`simp (p, q)`** rewrites by each argument `∀ x -> l = r` from `l` to `r`, below inputs too, and proves premises by itself. Conversion, an argument, a hypothesis of the goal's type or `omega` closes what remains. **Only its arguments are rules**: a hypothesis, a declaration or an [import](13-solver.md#automatic-search) never becomes one.
+- **Limits** count steps and never time. A search at its limit fails.
+
 ## Usage in a normal form
 
 For [clause inputs](04-typed-clauses.md#usage-annotations) (including from signatures), the kernel checks `0` uses for `@ 0`, `1` for `@ 1`, and matching `q` for `@ q` (order proofs consume nothing), verifying [source demand](../../compiler/dependent/trusted.md#source-demand), [written quantities](../../compiler/dependent/trusted.md#written-quantities), [argument bindings](../../compiler/dependent/trusted.md#argument-bindings), [renaming](../../compiler/dependent/trusted.md#renaming-under-a-binder), [substitution](../../compiler/dependent/trusted.md#symbolic-substitution), scope extensions, synthesis scope, local results, visits, argument products, restored multipliers, and [inferred erasure](../../compiler/dependent/trusted.md#inferred-erasure) (common inputs must agree).

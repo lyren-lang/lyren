@@ -1,0 +1,551 @@
+// omega proves an order or an equality of natural numbers from the facts in scope, or any
+// goal if those facts contradict each other. The kernel checks the proof that comes out as
+// it would a written one, so nothing here is part of the trusted base. See search.md.
+//
+// A row (14) is an order low <= high without common terms and the proof of it. Products of
+// unknown factors are atoms. To refute the rows, eliminate one atom after the other: add
+// a multiple of each row that has it on the left to one of each row that has it on the
+// right, until a row is false for all values of its atoms. Coefficients with a common
+// divisor round the constant to a whole number. That makes a stronger row.
+//
+// A derived row keeps a recipe (14) in place of its proof: the two factors and rows of a
+// sum, or the divisor and the row that it rounds. Only the rows of a complete refutation
+// get their proof. The kernel reads no record with tag 14.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.dependent.arena
+let env.package.dependent.arena.(first, load32, node, second, store32, tag_of, third)
+let env.package.dependent.arithmetic.(
+  at_most, constant, nat, numeral, parts, plus, same_product, times
+)
+let env.package.dependent.check.(infer_at)
+let env.package.dependent.number_lemmas.(
+  antisymmetry, falsity, from_refutation, refuted
+)
+let env.package.dependent.substitution.(
+  apply, convertible, eliminate, instance, parameter, project
+)
+let env.package.dependent.syntax.(add_nat, compare_nat)
+let env.package.dependent.terms.(fresh, typed)
+let env.package.dependent.trial_digits.(difference, divide)
+let env.package.dependent.uses
+
+// An argument only serves the proof of an order, so it is erased.
+let {super} with_facts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env term arg goal -> (
+    let entry := infer_at b env arg 0;
+    proved b env term goal (fact b (first b entry) (second b entry) 0)
+  )
+
+// The name alone proves the expected type. Applied to proofs, as in omega (p, q), it also
+// reads what those state.
+let {super} proved : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env term goal rows -> match goal with
+    | _ when arena.failed b -> 0
+    | 0 -> arena.reject_at b 36 term
+    | _ -> (
+      let _ := store32 b 40 0;
+      match gathered b env rows |> solved b goal with
+        | _ when arena.failed b -> 0
+        | 0     -> unproved b 71 term goal (load32 b 40)
+        | proof -> (
+          let _ := uses.spend b env proof;
+          typed b proof goal
+        )
+    )
+
+// Report the goal that remains and whether the search reached its limit (1).
+let {super} unproved : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b code term goal limit -> (
+    let _ := store32 b 36 goal;
+    let _ := node b 14 (4 + limit) goal 0 0 |> store32 b 40;
+    arena.reject_at b code term
+  )
+
+// The rows of a scope on top of those at hand.
+let {super} gathered : bytes -> u32 -> u32 -> u32 :=
+  | b env rows -> match env with
+    | 0 -> rows
+    | _ when arena.failed b -> 0
+    | _ -> (
+      let input := second b env;
+      gathered b (third b env) (fact b (first b input) (second b input) rows)
+    )
+
+// What a proof of this type says about numbers: an order, both directions of an equality,
+// all parts of a pair, or that an order is false because it implies one that is.
+let {super} fact : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b proof ty rows -> match tag_of b ty with
+    | _ when arena.failed b -> 0
+    | 70 -> row b (first b ty) (second b ty) proof |> added b rows
+    | 36 when tag_of b (first b ty) = 34 -> (
+      let x  := second b ty;
+      let y  := third b ty;
+      let up := row b x y (along b ty proof true) |> added b rows;
+      row b y x (along b ty proof false) |> added b up
+    )
+    | 46 -> (
+      let left := project b proof 0;
+      let more := fact b left (second b ty) rows;
+      fact b (project b proof 1) (instance b ty left) more
+    )
+    | 11 when tag_of b (second b ty) = 70 -> negated b proof ty rows
+    | _                                   -> rows
+
+// From p : x = y, x <= y by the motive | z q -> x <= z, or y <= x by | z q -> z <= x.
+let along : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b ty path up -> (
+    let x     := second b ty;
+    let z     := fresh b;
+    let order := match up with
+      | true  -> node b 70 0 x z 0
+      | false -> node b 70 0 z x 0;
+    let domain := node b 36 0 (nat b) x z;
+    let motive := node b 12 0 z (nat b) (node b 12 0 (fresh b) domain order);
+    let start  := node b 72 0 (node b 70 0 x x 0) 0 0;
+    eliminate b motive start path
+  )
+
+// A function from x <= y to a false order gives y + 1 <= x, since x <= y follows if that
+// fails.
+let negated : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b proof ty rows -> (
+    let given := second b ty;
+    let n     := fresh b;
+    let taken := node b 72 0 given n 0;
+    let goal  := instance b ty taken;
+    match false_order b goal with
+      | false -> rows
+      | true  -> (
+        let low  := plus b (second b given) (numeral b 1);
+        let high := first b given;
+        let less := node b 70 0 (plus b high (numeral b 1)) low 0;
+        let end  := refuted b goal (falsity b) (apply b proof taken);
+        let body := node b 12 0 n less end;
+        row b low high (from_refutation b low high body) |> added b rows
+      )
+  )
+
+let false_order : bytes -> u32 -> bool :=
+  | b ty -> match tag_of b ty with
+    | 70 -> at_most b (plus b (second b ty) (numeral b 1)) (first b ty)
+    | _  -> false
+
+let added : bytes -> u32 -> u32 -> u32 :=
+  | b rows item -> match item with
+    | 0 -> rows
+    | _ -> node b 14 0 item rows 0
+
+// A proof of the goal from the rows, or zero. The inputs of a function are facts for its
+// result, and a pair needs both parts.
+let {super} solved : bytes -> u32 -> u32 -> u32 :=
+  | b goal rows -> (
+    let _      := arena.enter b;
+    let result := match tag_of b goal with
+      | _ when arena.failed b -> 0
+      | 70 -> order b goal rows
+      | 36 when tag_of b (first b goal) = 34 -> equality b goal rows
+      | 46 -> match solved b (second b goal) rows with
+        | 0    -> 0
+        | left -> match solved b (instance b goal left) rows with
+          | 0     -> 0
+          | right -> node b 47 0 left right goal
+      | 11 when may_drop b (first b goal) -> introduced b goal rows
+      | _                                 -> absurd b goal rows;
+    arena.leave b result
+  )
+
+// A proof need not use an input, so its usage has to allow that.
+let {super} may_drop : bytes -> u32 -> bool :=
+  | b key -> match second b key with
+    | 0     -> true
+    | usage -> match tag_of b usage with
+      | 2 -> first b usage = 0
+      | _ -> false
+
+let introduced : bytes -> u32 -> u32 -> u32 :=
+  | b goal rows -> (
+    let old    := first b goal;
+    let domain := second b goal;
+    let key    := node b 1 0 0 (second b old) (third b old);
+    let _      := arena.mark_braces b key (arena.braces b old);
+    let value  := parameter b key domain;
+    match fact b value domain rows |> solved b (instance b goal value) with
+      | 0    -> 0
+      | body -> node b 12 0 key domain body
+  )
+
+let equality : bytes -> u32 -> u32 -> u32 :=
+  | b goal rows -> (
+    let x := second b goal;
+    let y := third b goal;
+    match convertible b x y with
+      | true  -> node b 36 0 0 x 0
+      | false -> match order b (node b 70 0 x y 0) rows with
+        | 0  -> 0
+        | up -> match order b (node b 70 0 y x 0) rows with
+          | 0    -> 0
+          | down -> apply b (apply b (antisymmetry b x y) up) down
+  )
+
+// Count first and then look for a single fact that suffices. Otherwise refute y + 1 <= x.
+let order : bytes -> u32 -> u32 -> u32 :=
+  | b goal rows -> (
+    let x := first b goal;
+    let y := second b goal;
+    match reduced b x y 0 with
+      | 0 -> node b 72 0 goal 0 0
+      | needed -> match implying b needed rows with
+        | 0 when is_false b needed -> absurd b goal rows
+        | 0     -> (
+          let n    := fresh b;
+          let less := node b 70 0 (plus b y (numeral b 1)) x 0;
+          let all  := row b (first b less) x n |> added b rows;
+          match contradiction b all with
+            | 0   -> 0
+            | end -> from_refutation b x y (node b 12 0 n less end)
+        )
+        | found -> node b 72 0 goal (built b found) 0
+  )
+
+let absurd : bytes -> u32 -> u32 -> u32 :=
+  | b goal rows -> match contradiction b rows with
+    | 0   -> 0
+    | end -> refuted b (falsity b) goal end
+
+// A proof of 1 <= 0 from the rows, or zero.
+let contradiction : bytes -> u32 -> u32 :=
+  | b rows -> (
+    let start := entered_all b rows (0, 0, 0, most_steps);
+    let (base, cuts, found, left) := start;
+    let last := match found with
+      | 0 -> search b base 0 (base, 0, 0, left)
+      | _ -> found;
+    match last with
+      | _ when arena.failed b -> 0
+      | 0 -> 0
+      | _ -> node b 72 0 (falsity b) (built b last) 0
+  )
+
+// The most sums of two rows that one refutation tries. Counting them makes the verdict
+// independent of time and machine.
+let most_steps := 2048
+
+// Eliminate atoms until none is left. Then add the rounded rows to those of the start and
+// try again. They bound their atoms, so a further pass begins with these (recent). In the
+// same order as before it would end in the same rows.
+let search : bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
+  | b base recent (rows, cuts, found, left) -> match found with
+    | _ when arena.failed b -> 0
+    | 0 when left = 0       -> (let _ := store32 b 40 1; 0)
+    | 0 -> match chosen b rows recent with
+      | 0    -> (
+        let (next, _, _, _) := entered_all b cuts (base, 0, 0, left);
+        match next = base with
+          | true  -> 0
+          | false -> search b next cuts (next, 0, 0, left - 1)
+      )
+      | atom -> (
+        let (uppers, lowers, others) := apart b atom rows (0, 0, 0);
+        search b base recent (eliminated b atom uppers lowers (others, cuts, 0, left))
+      )
+    | _ -> found
+
+let entered_all : bytes -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) :=
+  | b items state -> match items with
+    | 0 -> state
+    | _ -> entered_all b (second b items) (entered b (first b items) state)
+
+// Keep a row unless one at hand is as strong. Stop at a false one. Note a rounded one.
+let entered : bytes -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) :=
+  | b item (rows, cuts, found, left) -> match item with
+    | _ when arena.failed b -> (rows, cuts, 0,     0)
+    | 0                -> (rows, cuts, found, left)
+    | _ when 0 < found -> (rows, cuts, found, left)
+    | _ when is_false b item          -> (rows, cuts, item,  left)
+    | _ when 0 < implying b item rows -> (rows, cuts, 0,     left)
+    | _ when is_rounded b item        -> (added b rows item, added b cuts item, 0, left)
+    | _                               -> (added b rows item, cuts, 0, left)
+
+let is_false : bytes -> u32 -> bool :=
+  | b item -> match tag_of b (second b item) with
+    | 2 when first b (second b item) = 0 -> 0 < constant b (first b item)
+    | _                                  -> false
+
+let is_rounded : bytes -> u32 -> bool :=
+  | b item -> match tag_of b (third b item) with
+    | 14 -> third b (third b item) = 0
+    | _  -> false
+
+// The first row that implies the one at hand by counting: it has no less on the left and
+// no more on the right. Rows have no common terms, so the two sides do not interact.
+let implying : bytes -> u32 -> u32 -> u32 :=
+  | b item rows -> match rows with
+    | 0 -> 0
+    | _ when arena.failed b -> 0
+    | _ -> (
+      let known := first b rows;
+      match at_most b (first b item) (first b known) with
+        | false -> implying b item (second b rows)
+        | true  -> match at_most b (second b known) (second b item) with
+          | true  -> known
+          | false -> implying b item (second b rows)
+    )
+
+// An atom is not negative, so a row stays true without one on its left. That is the sum
+// with 0 <= atom. The other sums take a row with the atom on the right.
+let eliminated :
+  bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) :=
+  | b atom uppers lowers state -> match uppers with
+    | 0 -> state
+    | _ -> (
+      let upper := first b uppers;
+      let count := count_of b atom (first b upper);
+      let part  := times b (numeral b count) atom;
+      let low   := without b (first b upper) part (numeral b 0);
+      let plain := row b low (second b upper) (third b upper);
+      entered b plain state
+        |> against b atom upper count lowers
+        |> eliminated b atom (second b uppers) lowers
+    )
+
+let against :
+  bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) :=
+  | b atom upper count lowers state -> (
+    let (rows, cuts, found, left) := state;
+    match lowers with
+      | 0                -> state
+      | _ when 0 < found -> state
+      | _ when left = 0  -> state
+      | _ when arena.failed b -> state
+      | _ -> (
+        let lower := first b lowers;
+        let other := count_of b atom (second b lower);
+        let g     := divisor b count other;
+        let (p, _) := divide b other g;
+        let (q, _) := divide b count g;
+        let x    := numeral b p;
+        let y    := numeral b q;
+        let low  := plus b (times b x (first  b upper)) (times b y (first  b lower));
+        let high := plus b (times b x (second b upper)) (times b y (second b lower));
+        let more := node b 14 0 y lower 0;
+        let item := row b low high (node b 14 0 x upper more);
+        entered b item (rows, cuts, 0, left - 1)
+          |> against b atom upper count (second b lowers)
+      )
+  )
+
+// The rows with the atom on the left, those with it on the right and the others.
+let apart : bytes -> u32 -> u32 -> (u32, u32, u32) -> (u32, u32, u32) :=
+  | b atom rows (uppers, lowers, others) -> match rows with
+    | 0 -> (uppers, lowers, others)
+    | _ when arena.failed b -> (0, 0, 0)
+    | _ -> (
+      let item := first b rows;
+      let next := match true with
+        | _ when 0 < count_of b atom (first b item)  ->
+          (added b uppers item, lowers, others)
+        | _ when 0 < count_of b atom (second b item) ->
+          (uppers, added b lowers item, others)
+        | _ -> (uppers, lowers, added b others item);
+      apart b atom (second b rows) next
+    )
+
+// The atom with the fewest sums, and zero if the rows have none. Prefer one whose
+// coefficient is 1 in all rows of a side, since then no whole solution gets lost. An atom
+// of a recent row comes before all others.
+let chosen : bytes -> u32 -> u32 -> u32 :=
+  | b rows recent -> (
+    let none := (0, 4294967295);
+    let (atom, _)  := cheapest b rows recent none;
+    let (other, _) := match atom with
+      | 0 -> cheapest b rows rows none
+      | _ -> (atom, 0);
+    other
+  )
+
+let cheapest : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+  | b rows cells best -> match cells with
+    | 0 -> best
+    | _ when arena.failed b -> (0, 0)
+    | _ -> (
+      let item := first b cells;
+      cheaper b rows (first b item) best
+        |> cheaper b rows (second b item)
+        |> cheapest b rows (second b cells)
+    )
+
+let cheaper : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+  | b rows sum (atom, cost) -> (
+    let (product, _, rest) := parts b sum;
+    match product with
+      | 0 -> (atom, cost)
+      | _ -> (
+        let price := price_of b product rows (0, 0, true, true);
+        let next  := match price < cost with
+          | true  -> (product, price)
+          | false -> (atom, cost);
+        cheaper b rows rest next
+      )
+  )
+
+let price_of : bytes -> u32 -> u32 -> (u32, u32, bool, bool) -> u32 :=
+  | b atom rows (uppers, lowers, unit_left, unit_right) -> match rows with
+    | 0 -> match true with
+      | _ when uppers + lowers = 0 -> 4294967295
+      | _ when unit_left           -> uppers * lowers
+      | _ when unit_right          -> uppers * lowers
+      | _                          -> uppers * lowers + 1073741824
+    | _ -> (
+      let item := first b rows;
+      let next := match count_of b atom (first b item) with
+        | 0 -> match count_of b atom (second b item) with
+          | 0 -> (uppers, lowers, unit_left, unit_right)
+          | 1 -> (uppers, lowers + 1, unit_left, unit_right)
+          | _ -> (uppers, lowers + 1, unit_left, false)
+        | 1 -> (uppers + 1, lowers, unit_left, unit_right)
+        | _ -> (uppers + 1, lowers, false,     unit_right);
+      price_of b atom (second b rows) next
+    )
+
+// How often a sum has a product, or its constant for the empty product (0).
+let {super} count_of : bytes -> u32 -> u32 -> u32 :=
+  | b product sum -> (
+    let (other, n, rest) := parts b sum;
+    match other with
+      | 0 when product = 0 -> n
+      | 0 -> 0
+      | _ when product = 0 -> count_of b product rest
+      | _ when same_product b product other -> n
+      | _                                   -> count_of b product rest
+  )
+
+let row : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x y proof -> match reduced b x y proof with
+    | 0    -> 0
+    | item -> rounded b item
+
+// The order without the terms that both sides share, or zero if it holds by counting.
+// The order of a goal stays as it is, since the rounded one would not prove it.
+let reduced : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x y proof -> (
+    let low := without b x y (numeral b 0);
+    match tag_of b low with
+      | _ when arena.failed b  -> 0
+      | 2 when first b low = 0 -> 0
+      | _                      -> node b 14 0 low (without b y x (numeral b 0)) proof
+  )
+
+// Each term of x as often as x has it more often than y.
+let {super} without : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x y sum -> (
+    let (product, n, rest) := parts b x;
+    let m    := count_of b product y;
+    let next := match compare_nat b n m 0 with
+      | _ when arena.failed b -> 0
+      | 2 -> (
+        let count := numeral b (difference b n m 1 0 0);
+        match product with
+          | 0 -> plus b sum count
+          | _ -> plus b sum (times b count product)
+      )
+      | _ -> sum;
+    match rest with
+      | 0 -> next
+      | _ -> without b rest y next
+  )
+
+// If g divides all coefficients, g*x + c <= g*y gives x + c/g <= y rounded up, and
+// g*x <= g*y + c gives x <= y + c/g rounded down. Otherwise keep the row.
+let rounded : bytes -> u32 -> u32 :=
+  | b item -> (
+    let low  := first b item;
+    let high := second b item;
+    let g    := common b high (common b low 0);
+    match g < 2 with
+      | true  -> item
+      | false -> (
+        let (p, r) := divide b (constant b low) g;
+        let (q, s) := divide b (constant b high) g;
+        match r + s with
+          | 0 -> item
+          | _ -> (
+            let up := match r with
+              | 0 -> p
+              | _ -> add_nat b p 1 0 0;
+            let x := quotient b low  g (numeral b 0) |> plus b (numeral b up);
+            let y := quotient b high g (numeral b 0) |> plus b (numeral b q);
+            node b 14 0 x y (node b 14 0 (numeral b g) item 0)
+          )
+      )
+  )
+
+// The terms of a sum other than its constant, each g times less often.
+let {super} quotient : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x g sum -> (
+    let (product, n, rest) := parts b x;
+    match product with
+      | 0 -> sum
+      | _ -> (
+        let (count, _) := divide b n g;
+        quotient b rest g (plus b sum (times b (numeral b count) product))
+      )
+  )
+
+let common : bytes -> u32 -> u32 -> u32 :=
+  | b x g -> (
+    let (product, n, rest) := parts b x;
+    match product with
+      | 0 -> g
+      | _ -> common b rest (divisor b n g)
+  )
+
+let divisor : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> match y with
+    | _ when arena.failed b -> 1
+    | 0 -> x
+    | _ -> (
+      let (_, r) := divide b x y;
+      divisor b y r
+    )
+
+// The proof of a row, built once. Later rows that use it share the record.
+let built : bytes -> u32 -> u32 :=
+  | b item -> (
+    let recipe := third b item;
+    match tag_of b recipe with
+      | 14 -> (
+        let _     := arena.enter b;
+        let more  := third b recipe;
+        let proof := match more with
+          | 0 -> from_divisor b item recipe
+          | _ -> node b 73 0 (multiple b recipe) (multiple b more) 0;
+        let _ := arena.leave b 0;
+        let _ := store32 b (item + 16) proof;
+        proof
+      )
+      | _  -> recipe
+  )
+
+let multiple : bytes -> u32 -> u32 :=
+  | b recipe -> (
+    let factor := first b recipe;
+    let proof  := second b recipe |> built b;
+    match first b factor with
+      | 1 -> proof
+      | _ -> node b 74 0 factor proof 0
+  )
+
+// If low <= high fails, g times high + 1 <= low contradicts the row before rounding.
+let from_divisor : bytes -> u32 -> u32 -> u32 :=
+  | b item recipe -> (
+    let low  := first b item;
+    let high := second b item;
+    let n    := fresh b;
+    let less := node b 70 0 (plus b high (numeral b 1)) low 0;
+    let more := node b 74 0 (first b recipe) n 0;
+    let sum  := node b 73 0 more (built b (second b recipe)) 0;
+    let end  := node b 72 0 (falsity b) sum 0;
+    from_refutation b low high (node b 12 0 n less end)
+  )

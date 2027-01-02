@@ -612,11 +612,11 @@ only runs after rejection. A proof of `x <= x` still proves `y <= y`.
 ## What it does not do
 
 - **Order.** `at_most` compares counts alone. It does not find `n ≤ n * n`, which holds
-  for every natural number too. That needs a proof. Nothing looks for one: a program
-  states which sums and products to take.
+  for every natural number too. That needs a proof. The kernel looks for none: a program
+  states which sums and products to take, or [`omega`](search.md#numbers) writes a sum.
 - **Integers.** There is no subtraction, and a proof has no negative factor.
 - **Facts.** A proof of `m = n` among the inputs does not make m and n one number. Use it
-  with `elim`, or with a law such as `cong`.
+  with `elim`, with a law such as `cong` or with [`simp`](search.md#rewriting).
 - **Inference.** [Implicit inputs](implicits.md) admit a positive numeral
   multiplier and a known offset on `n` or `n * n`. A short offset uses
   product comparison. A longer one can reuse the [addition
