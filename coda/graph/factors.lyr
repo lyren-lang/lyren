@@ -1,0 +1,175 @@
+// Products of a sum that share a factor: one multiplication takes the place of two. Words
+// wrap, so this is exact for both widths. share.lyr asks when nothing else waits, and the
+// results are notes of regroup.lyr that plain.lyr writes.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+let env.package.graph.homes
+let env.package.graph.code
+let env.package.graph.flow
+let env.package.graph.number
+let env.package.graph.stand
+let env.package.graph.stand.(is_constant)
+let env.package.graph.regroup
+
+let made := regroup.made
+
+// How many products a sum or a difference adds, if both of its sides are products.
+let {pub} products_of : bytes -> u32 -> u32 :=
+  | b at -> match is_product b (cells.load b (at + 2)) with
+    | false -> 0
+    | true  -> match is_product b (cells.load b (at + 4)) with
+      | false -> 0
+      | true  -> 2
+
+let is_product : bytes -> u32 -> bool :=
+  | b v -> match stand.definition b v with
+    | 0  -> false
+    | at -> code.operation b at = 3
+
+// In a row of products added to or subtracted from a seed, collect a
+// common factor. For s + x*y + ... - x*z, compute z-y at the first
+// product, let s take the place of its sum, and subtract x*(z-y) at the
+// second product. Both widths wrap. No intermediate sum may escape.
+// Look only in small functions after sharing has reached a fixed point.
+let {pub} collect : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v count total -> match v with
+    | _ when v = count -> total
+    | _ -> (
+      let at   := stand.definition b v;
+      let more := match at with
+        | 0 -> 0
+        | _ when code.operation b at = 3     -> row_from b v at count
+        | _ when code.operation b at - 1 < 2 -> join_products b v at
+        | _                                  -> 0;
+      collect b (v + 1) count (total + more)
+    )
+
+// Two products and their sums take four values.
+let row_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v at count -> match seed b at v with
+    | _ when count < v + 4 -> 0
+    | s when s = made      -> 0
+    | _ when stand.mark_of b at = regroup.collected -> 0
+    | s -> (
+      let last := flow.ending b (homes.block b v);
+      farther b v at s (at + 12) last (v + 2)
+    )
+
+// The product at 'at' has one result and occupies six bytes. An ending
+// cannot be a sum. For subtraction only the right operand can be the term.
+let seed : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let op := cells.load b (at + 6) + 2 - cells.load b at;
+    match op with
+      | _ when 1 < op -> made
+      | _ when cells.load b (at + 10) = v -> cells.load b (at + 8)
+      | 0 when cells.load b (at + 8) = v  -> cells.load b (at + 10)
+      | _                                 -> made
+  )
+
+// Each step is exactly a product and a sum in this block. Check the
+// actual SSA link between sums, including uses at endings and on edges.
+// Pairs may interleave, but no two pairs may change the same product.
+// Prefer a distant partner so that sums like y+z can run in parallel
+// and later products with the same factor can meet on the next pass.
+let farther : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v at s next last w -> match true with
+    | _ when last < next + 12 -> 0
+    | _ when v + 16 < w       -> 0
+    | _ when number.misses (cells.load b at = cells.load b next) -> 0
+    | _ when number.misses (seed b next w = w - 1)               -> 0
+    | _ when number.misses (regroup.read_count b (w - 1) = 1)    -> 0
+    | _ -> match farther b v at s (next + 12) last (w + 2) with
+      | 0 when stand.mark_of b next = regroup.collected -> 0
+      | 0 -> common b v at s w next
+      | n -> n
+
+// z must already be available at the first product. It cannot come from
+// another product or sum inside the row. Leave literal scales to the
+// rules of regroup.lyr. read_count includes the uses of both copies of a square.
+let common : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v at s w next -> (
+    let a := cells.load b (at   + 2);
+    let c := cells.load b (at   + 4);
+    let d := cells.load b (next + 2);
+    let e := cells.load b (next + 4);
+    let (x, y, z) := match true with
+      | _ when a = d -> (a, c, e)
+      | _ when a = e -> (a, c, d)
+      | _ when c = d -> (c, a, e)
+      | _ when c = e -> (c, a, d)
+      | _            -> (a, c, made);
+    match true with
+      | _ when number.misses (z < v) -> 0
+      | _ when is_constant b x       -> 0
+      | _ when is_constant b y       -> 0
+      | _ when is_constant b z       -> 0
+      | _ when regroup.read_count b v = 1 -> match regroup.read_count b w with
+        | 1 -> (
+          let op := match cells.load b (at + 6) = cells.load b (next + 6) with
+            | true  -> cells.load b at - 2
+            | false -> cells.load b at - 1;
+          let _ := regroup.change_pair b at op z y;
+          let _ := stand.set b (v + 1) s;
+          let _ := regroup.change_pair b next (cells.load b at) x v;
+          stand.shape b
+        )
+        | _ -> 0
+      | _                                 -> 0
+  )
+
+// A sum or a difference of two products with a common factor, u*x + w*x or u*x - w*x. Nobody
+// else reads the products. The later one becomes u + w or u - w, for all four factors are
+// there by then, and v is that times x. So one multiplication is left, and a row with two
+// products in front of its first sum ends here when the others have met.
+let join_products : bytes -> u32 -> u32 -> u32 :=
+  | b v at -> (
+    let p := cells.load b (at + 2);
+    let q := cells.load b (at + 4);
+    match true with
+      | _ when p = q -> 0
+      | _ when number.misses (is_lone_product b v p) -> 0
+      | _ when number.misses (is_lone_product b v q) -> 0
+      | _ when 0 < stand.mark_of b at                -> 0
+      | _ -> (
+        let one := stand.definition b p;
+        let two := stand.definition b q;
+        let a   := cells.load b (one + 2);
+        let c   := cells.load b (one + 4);
+        let d   := cells.load b (two + 2);
+        let e   := cells.load b (two + 4);
+        let (x, u, w) := match true with
+          | _ when a = d -> (a, c, e)
+          | _ when a = e -> (a, c, d)
+          | _ when c = d -> (c, a, e)
+          | _ when c = e -> (c, a, d)
+          | _            -> (made, c, e);
+        match true with
+          | _ when x = made        -> 0
+          | _ when is_constant b x -> 0
+          | _ when is_constant b u -> 0
+          | _ when is_constant b w -> 0
+          | _ -> (
+            let (later, place) := match p < q with
+              | true  -> (q, two)
+              | false -> (p, one);
+            let _ := regroup.change_pair b place (cells.load b at)    u     w;
+            let _ := regroup.change_pair b at    (cells.load b place) later x;
+            stand.shape b
+          )
+      )
+  )
+
+// Whether only v reads a product, which stands in the same block and stays as it is so far.
+let is_lone_product : bytes -> u32 -> u32 -> bool :=
+  | b v p -> (
+    let at := stand.definition b p;
+    match true with
+      | _ when at = 0 -> false
+      | _ when number.misses (code.operation b at = 3)           -> false
+      | _ when number.misses (homes.block b p = homes.block b v) -> false
+      | _ when 0 < stand.mark_of b at -> false
+      | _                             -> regroup.read_count b p = 1
+  )

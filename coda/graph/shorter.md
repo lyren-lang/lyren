@@ -85,7 +85,7 @@ checks that the intervening terms do not depend on a changed partial sum.
 
 [share](share.lyr) looks only when no replacements are waiting and the
 function fits the [register pressure bound](pressure.lyr) even with all
-values live. [regroup](regroup.lyr) follows at most eight more
+values live. [factors](factors.lyr) follows at most eight more
 multiply-and-add or multiply-and-subtract pairs in this block. It checks
 each link and prefers the farthest match. This leaves independent sums
 before the remaining products, which a later pass can collect again.
@@ -97,6 +97,15 @@ can then use that slot for the coefficient sum or difference, bypass its
 addition to the seed and replace the later multiplication. No new value
 is needed. The two products cannot participate again in the same pass.
 Literal factors keep their existing rules.
+
+A row can also start with two products, as `x*a + b*a - a*z`. No seed is in front of the
+first one, so the row above begins with the second, and `x*a - a*(z-b)` is left. A sum or a
+difference of two products with a shared factor then becomes one product, `(x-(z-b))*a`.
+Nobody else may read the two products. The later one computes the sum of the factors, and
+the sum becomes the product. So a loop whose next turn depends on `a` waits for one
+multiplication, not for a second one and a subtraction behind it.
+[leading_products.coda](../../tests/compiler/coda/graph/modules/leading_products.coda) has
+both forms, a square, and the three that must stay.
 
 See [collected.coda](../../tests/compiler/coda/graph/modules/collected.coda)
 and [the exact result](../../tests/compiler/coda/graph/modules/collected_less.coda).

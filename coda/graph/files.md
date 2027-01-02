@@ -52,7 +52,7 @@ of `coda/graph` and its programs.
 | [interface.lyr](interface.lyr) | The inputs of all functions, and which of them go |
 | [packed.lyr](packed.lyr), [paired.lyr](paired.lyr) | [Words of 64 bits](shorter.md#halves-of-a-word) that a program takes apart and puts together, and two inputs of a block that are the halves of one |
 | [spliced.lyr](spliced.lyr) | A word that a program [cuts at any bit](shorter.md#a-word-cut-in-two) and puts together |
-| [shorter.lyr](shorter.lyr), [regroup.lyr](regroup.lyr) | Tests and sums that need [fewer instructions](shorter.md), literals that stand in their way, and [inner sums](shorter.md#sums-of-an-inner-sum) |
+| [shorter.lyr](shorter.lyr), [regroup.lyr](regroup.lyr), [factors.lyr](factors.lyr) | Tests and sums that need [fewer instructions](shorter.md), [one product for two](shorter.md#common-factors-in-sums), literals that stand in their way, and [inner sums](shorter.md#sums-of-an-inner-sum) |
 | [use_counts.lyr](use_counts.lyr) | Count readers for regrouping sums and removing checks, including the arguments on each edge |
 | [pen.lyr](pen.lyr) | The space for new code |
 | [rewrite.lyr](rewrite.lyr), [numbering.lyr](numbering.lyr), [plain.lyr](plain.lyr), [graft.lyr](graft.lyr), [detours.lyr](detours.lyr) | The function written again with that, which blocks it still has and their numbers, the instructions that only get other numbers, a function in the place of a call to it, and the edges that pass blocks |
