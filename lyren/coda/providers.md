@@ -171,7 +171,8 @@ loop hid it on aarch64: `json_lines` takes 200 instead of 210 million cycles wit
 ## What is refused
 
 Such a body in a library or a world, whose recursive sums lie in the bump heap and would
-charge nobody. A library or world also refuses `string.copy` at the call.
+charge nobody. Without one a library or world makes the text of `string.copy` as it makes a
+text with holes: in that heap, which ends with the call unless the text leaves it.
 
 ## Where a counter lies
 

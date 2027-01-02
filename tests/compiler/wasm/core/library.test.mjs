@@ -290,6 +290,31 @@ test('success and failure preserve earlier text and errors in imported memory', 
   assert.equal(length(reason), 'kept 4567'.length)
 })
 
+test('a library copies a borrowed text into one of its own', () => {
+  const { copied, copied_twice, memory, host_buffer } = calls()
+  const [base] = host_buffer()
+  const write = text => {
+    const bytes = Buffer.from(text)
+    new Uint8Array(memory.buffer, base, bytes.length).set(bytes)
+    return [base, bytes.length]
+  }
+  const read = at => {
+    const length = new DataView(memory.buffer).getUint32(at, true)
+    return Buffer.from(memory.buffer, at + 4, length).toString()
+  }
+  const kept = []
+  for (const text of ['', 'h\u00e9\0llo', 'x'.repeat(5000)]) {
+    const [failed, at] = copied(...write(text))
+    assert.equal(failed, 0)
+    kept.push([at, text])
+  }
+  // The input is gone by now, and the copies are not.
+  write('#'.repeat(5000))
+  for (const [at, text] of kept) assert.equal(read(at), text)
+  for (let i = 0; i < 100_000; i++) assert.deepEqual(copied_twice(base, 100), [0, 100])
+  assert.deepEqual(copied(0, memory.buffer.byteLength), [1, 0])
+})
+
 test('an imported memory still lets the compiler inline a private helper', () => {
   const src = dir + '/inline.lyr'
   const path = dir + '/inline.wasm'
