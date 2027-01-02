@@ -134,8 +134,14 @@ the final arguments only when they are numerals and both calls share
 the same function record. For example, in
 `count n + row n 1 = row n 2 + count n`, the expansion of the recursors
 can hide both arguments. The printer adds “The last argument is 1 on
-the left and 2 on the right.” When the expression fits, the printer only
-reports a difference in hidden digits of the arguments. The
+the left and 2 on the right.”
+
+If the arguments are equal, the printer compares the coefficients of
+those calls. For example, in `s + 2*f 1 + z = s + z + 3*f 1` the
+coefficient of `f 1` is 2 on the left and 3 on the right. A bare call
+counts once. The printer reads the counts from the saved terms without
+retrying conversion. When the expression fits, it only reports a
+difference in hidden digits of the arguments or coefficients. The
 [CLI tests](../../../tests/compiler/evidence/proofs.lyr) also cover
 visible digits, distinct functions and ambiguous matches.
 
