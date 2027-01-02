@@ -10,6 +10,8 @@ let env.package.graph.code
 
 let env.package.graph.lanes
 
+let env.package.graph.number
+
 let env.package.machine.constants
 
 let env.package.machine.pairs
@@ -55,7 +57,7 @@ let arranged : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> match window_at b at with
         | 0 -> match same + get (b, tables.hashes) with
           | 2 -> hashing.arrange b at x d to
-          | _ -> by_bytes b at x y d to
+          | _ -> by_words b at (all_words b at 0 0) x y d to
         | s -> window b x y s d to
   )
 
@@ -314,6 +316,94 @@ let mixed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let brought := wides.bring b (vector_of x y i) r to;
     let (s, next) := wides.in_register b (vector_of x y j) free brought;
     packed.choose b r (encoder.register s) (lanes_of i i j j) next
+  )
+
+// A shuffle that only takes bytes of one vector can go by lanes of 16 bits, with the two
+// bytes of every lane either as they are or the other way round. That makes every reversal
+// in lanes of 16, 32 or 64 bits, or of the whole vector. The answer has three bits for each
+// lane, the first one lowest, or is a large number for any other shuffle.
+let many_words := 16777216
+
+let all_words : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at k sum -> match k with
+    | 8 -> sum
+    | _ -> (
+      let n    := get (b, at + 2 * k);
+      let more := get (b, at + 2 * k + 1);
+      let turn := get (b, at) % 2;
+      match true with
+        | _ when 0 < n / 16 - get (b, at) / 16 -> many_words
+        | _ when 0 < n % 2 - turn              -> many_words
+        | _ when 0 < more - (n + 1 - 2 * turn) -> many_words
+        | _ -> n % 16 / 2 * number.power (3 * k) + sum |> all_words b at (k + 1)
+    )
+
+// 1 if four lanes come from one half.
+let is_of_half : u32 -> u32 :=
+  | n -> (
+    let h := n / 4 % 2;
+    match n / 32 % 2 + n / 256 % 2 + n / 2048 with
+      | sum when sum = 3 * h -> 1
+      | _                    -> 0
+  )
+
+// The same four lanes as numbers in their half, for an instruction.
+let order_of : u32 -> u32 :=
+  | n -> lanes_of n (n / 8) (n / 64) (n / 512)
+
+// Exchange the two bytes of every lane: one shift to each side, and then both together.
+let turned : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v d to -> match encoder.is_new b with
+    | true  -> (
+      let (r, next) := wides.in_register b v first to;
+      let parts := packed.shift_from b packed.to_left 1 second r 8 next
+        |> packed.shift_from b packed.to_right 1 first r 8;
+      encoder.three b packed.or 0 d first (encoder.register second) parts
+    )
+    | false ->
+      wides.bring b v d to
+        |> packed.copy b second d
+        |> packed.shift_number b packed.to_left  1 second 8
+        |> packed.shift_number b packed.to_right 1 d      8
+        |> encoder.packed b packed.or d (encoder.register second)
+
+let put_halves : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b d r halves to -> match halves with
+    | _ when halves = in_place -> packed.copy b d r to
+    | _                        -> packed.spread b d r halves to
+
+let put_lanes : bytes -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b is_high d order to -> match order with
+    | _ when order = in_place -> to
+    | _ -> match is_high with
+      | false -> packed.spread_halves b d d order to
+      | true  -> packed.spread_tops   b d d order to
+
+// The lanes of each half have to come from one half. `pshufd` brings the halves there, and
+// one instruction for each of them gives the lanes their order.
+let by_words : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at n x y d to -> (
+    let low  := n % 4096;
+    let high := n / 4096;
+    let v    := match get (b, at) / 16 with
+      | 0 -> x
+      | _ -> y;
+    match is_of_half low + is_of_half high with
+      | _ when n = many_words -> by_bytes b at x y d to
+      | both when both < 2    -> by_bytes b at x y d to
+      | _ -> (
+        let (r, ready) := match get (b, at) % 2 with
+          | 0 -> wides.in_register b v d to
+          | _ -> (d, turned b v d to);
+        let halves := match low / 4 % 2 + 2 * (high / 4 % 2) with
+          | 0 -> 68
+          | 1 -> 78
+          | 2 -> in_place
+          | _ -> 238;
+        put_halves b d r halves ready
+          |> put_lanes b false d (order_of low)
+          |> put_lanes b true  d (order_of high)
+      )
   )
 
 let by_bytes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=

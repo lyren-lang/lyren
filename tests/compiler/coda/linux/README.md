@@ -225,6 +225,13 @@ The `windows` entry replaces one word of a consecutive run, first across
 the two inputs in either order and then within one input. The last two
 shuffles differ only in the final byte.
 
+In [turned_lanes](../graph/modules/turned_lanes.coda) `reversed` turns the bytes around in
+lanes of 16, 32, 64 and 128 bits, and `halves` also moves lanes between the two halves.
+Each shuffle of `others` misses such an order by little: a pair comes from the other input,
+one lane from the other half, one pair keeps its order, or the last byte is another one.
+[turned_lanes_new](../graph/modules/turned_lanes_new.coda) has the first two again in functions
+that need AVX2, and asks the processor before it takes them.
+
 Every target runs [features.txt](../graph/runs.md), whose functions
 [need AVX2](../../../../coda/graph/features.md) behind a test. `asks` says whether the
 programs of a target ask their processor. Then `/proc/cpuinfo` says which way they have to

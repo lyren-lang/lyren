@@ -156,6 +156,7 @@ result that takes the register of a call, whose lowering in turns has to equal t
 | `vselect` | `w xor ((v xor w) and m)` |
 | 4-byte `shuffle` | 1–3 of `shufps`/`pshufd`/`unpcklps` ([shuffles.lyr](shuffles.lyr)) |
 | Contiguous 16-byte `shuffle` | `vpalignr` (AVX), else two byte shifts + `por` |
+| `shuffle` of 2-byte lanes of one vector, also with both bytes of each lane exchanged, if each half takes lanes of one half | `psllw` + `psrlw` + `orps` for the bytes, then up to one each of `pshufd`, `pshuflw` and `pshufhw`. So a byte reversal in lanes of 16 bits takes 3 instructions and a copy, in lanes of 32 or 64 bits 5, and of the whole vector 6 |
 | Other `shuffle` | Longest contiguous chunks via memory (no SSSE3 `pshufb`) |
 
 ### Words that are the bits of a float
