@@ -1,0 +1,629 @@
+// Compute values right in front of their readers where too many would wait at once (G6 in
+// coda/optimizations/machine.md).
+//
+//   x = load p          x = load p
+//   y = load q          a = add s x
+//   a = add s x         y = load q
+//   b = add a y         b = add a y
+//
+// The lowerers keep the order of a block, so a block that loads sixteen numbers before it
+// adds them up needs sixteen registers. In the new order each instruction stands behind the
+// last one that it reads, the operand that needs more registers comes first, and then the
+// instruction goes as far down as its first reader. What acts stays in its order, and so do
+// divisions and checks.
+//
+// An instruction never goes up past one that acts, and down only if it cannot be told:
+//
+// - What only computes a word goes past everything.
+// - A load goes past other loads, divisions and checks. If one of these traps, so does the
+//   program, and nobody has seen anything in between. In front of each store, each call,
+//   each output and each charge all loads that stood there come first.
+//
+// A block gets the new order only if fewer values are beyond the registers of the processor
+// then. reordered.lyr writes it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.homes
+
+let env.package.graph.flow
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.stand
+
+// A block with more instructions, or with more values of its own, stays as it is.
+let {pub} most := 512
+
+// For each value the block that reads it, plus one, or `many` for more than one. Then how
+// often the block at hand still reads it, in one byte. Then one byte for each block, which
+// is 1 if it gets a new order.
+let reader := places.notes
+
+let many   := 65535
+
+let left   := reader + 2 * places.value_room
+
+let chosen := left + places.value_room
+
+// For each instruction of the block its place in four bytes and its first value in two, the
+// registers that it takes, its kind, and whether the new order has it.
+let place    := chosen + places.block_room
+
+let first_of := place + 4 * most + 4
+
+let weight   := first_of + 2 * most + 2
+
+let kind_of  := weight + most
+
+let is_done  := kind_of + most
+
+// 1 if another instruction of the block reads a value of this one.
+let is_read := is_done + most
+
+// Two bytes for each value of the block: its instruction. Two for each step of the new
+// order, and for each instruction that waits for its operands.
+let source := is_read + most
+
+let order  := source + 2 * most
+
+let stack  := order + 2 * most
+
+// Two bytes each: the instructions of the block, its first value behind the inputs, how
+// many steps the order has, and the registers of the processor.
+let facts       := stack + 2 * most
+
+let {pub} total := facts
+
+let base        := facts + 2
+
+let steps       := facts + 4
+
+let few_words   := facts + 6
+
+let few_floats  := facts + 8
+
+// How many values from above the block reads.
+let words_above  := facts + 10
+
+let floats_above := facts + 12
+
+// Where the writer can have its own tables.
+let {pub} stop := facts + 14
+
+let {pub} place_of : bytes -> u32 -> u32 :=
+  | b k -> cells.load4 b (place + 4 * k)
+
+let {pub} value_of : bytes -> u32 -> u32 :=
+  | b k -> cells.load b (first_of + 2 * k)
+
+let {pub} step_at : bytes -> u32 -> u32 :=
+  | b i -> cells.load b (order + 2 * i)
+
+let {pub} is_chosen : bytes -> u32 -> bool :=
+  | b n -> get (b, chosen + n) = 1
+
+// Return how many blocks get a new order.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values words floats -> match get (b, places.threads) with
+    | 0 -> (
+      let _     := cells.clear b reader left;
+      let _     := cells.clear b chosen (chosen + count + count % 2);
+      let _     := cells.store b few_words  words;
+      let _     := cells.store b few_floats floats;
+      let _     := each_reader b reached 0;
+      let found := each_block b reached 0 0;
+      match found with
+        | 0 -> 0
+        | _ -> (
+          let _ := stand.mark_loops b kind;
+          found
+        )
+    )
+    | _ -> 0
+
+// The mark for stand.mark_loops.
+let {pub} kind := 17
+
+let each_reader : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let _ := over_code b noting n (flow.start b n |> code.after_list b);
+      each_reader b reached (k + 1)
+    )
+
+// What to do with each operand of a block: note the block, count it, or forget the count.
+let task := (
+  | noting
+  | counting
+  | forgetting
+)
+
+let over_code : bytes -> task -> u32 -> u32 -> u32 :=
+  | b what n at -> (
+    let next := code.after b at;
+    match next with
+      | _ when next = at -> (
+        let (one, from, to) := code.last_operands b at;
+        let _ := over_one b what n one;
+        let _ := over b what n from to;
+        let (way, count) := code.first_edge b at;
+        over_edges b what n way count
+      )
+      | _ -> (
+        let (one, from, to) := code.operands_to b at next;
+        let _ := over_one b what n one;
+        let _ := over b what n from to;
+        over_code b what n next
+      )
+  )
+
+let over_edges : bytes -> task -> u32 -> u32 -> u32 -> u32 :=
+  | b what n way count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := over b what n (way + 4) (code.after_edge b way);
+      let (following, rest) := code.next_edge b way count;
+      over_edges b what n following rest
+    )
+
+let over_one : bytes -> task -> u32 -> u32 -> u32 :=
+  | b what n at -> match at with
+    | 0 -> 0
+    | _ -> over b what n at (at + 2)
+
+let over : bytes -> task -> u32 -> u32 -> u32 -> u32 :=
+  | b what n from to -> match from with
+    | _ when from = to -> 0
+    | _ -> (
+      let v := cells.load b from;
+      let _ := match what with
+        | noting     -> match cells.load b (reader + 2 * v) with
+          | 0                -> cells.store b (reader + 2 * v) (n + 1)
+          | m when m = n + 1 -> 0
+          | _                -> cells.store b (reader + 2 * v) many
+        | counting   -> count_one b v
+        | forgetting -> put (b, left + v, 0);
+      over b what n (from + 2) to
+    )
+
+let count_one : bytes -> u32 -> u32 :=
+  | b v -> match get (b, left + v) with
+    | 255 -> 0
+    | m   -> (
+      let _ := put (b, left + v, m + 1);
+      match m with
+        | 0 -> new_from_above b v |> add_to b (class_of b v)
+        | _ -> 0
+    )
+
+// 1 for a value that is there when the block begins and has a register.
+let new_from_above : bytes -> u32 -> u32 :=
+  | b v -> match instruction_of b v with
+    | k when k < most -> 0
+    | _               -> has_register b v
+
+let has_register : bytes -> u32 -> u32 :=
+  | b v -> match is_literal b v with
+    | true  -> 0
+    | false -> 1
+
+// The number of values from above that waits in registers of this class.
+let add_to : bytes -> u32 -> u32 -> u32 :=
+  | b class n -> (
+    let at := match class with
+      | 0 -> words_above
+      | _ -> floats_above;
+    cells.store b at (cells.load b at + n)
+  )
+
+// 0 for a word and 1 for a float.
+let class_of : bytes -> u32 -> u32 :=
+  | b v -> homes.type b v / 2 |> lesser 1
+
+let lesser : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> x
+    | false -> y
+
+let each_block : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let pays := match gather b n with
+        | false -> false
+        | true  -> is_better b n;
+      match pays with
+        | false -> each_block b reached (k + 1) found
+        | true  -> (
+          let _ := put (b, chosen + n, 1);
+          each_block b reached (k + 1) (found + 1)
+        )
+    )
+
+// How an instruction can move: one that computes, a load, one that stays, and one that also
+// keeps the loads in front of it there. Then those that keep the block as it is.
+let computes := 0
+
+let loads    := 1
+
+let stays    := 2
+
+let acts     := 3
+
+let refuses  := 4
+
+// Note the instructions of a block, or return false if it stays as it is.
+let {pub} gather : bytes -> u32 -> bool :=
+  | b n -> (
+    let list := flow.start b n;
+    let v    := flow.first_value b n + cells.load b list;
+    let _    := cells.store b base v;
+    let _    := cells.clear b is_read (is_read + most);
+    gather_from b (code.after_list b list) v 0
+  )
+
+let gather_from : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at v k -> (
+    let (next, w) := code.step b at v;
+    let first := cells.load b base;
+    match next with
+      | _ when next = at -> (
+        let _ := cells.store4 b (place    + 4 * k) at;
+        let _ := cells.store  b (first_of + 2 * k) v;
+        let _ := cells.store b total k;
+        true
+      )
+      | _ when k = most  -> false
+      | _ when most < w - first -> false
+      | _ -> (
+        let how := kind_at b at;
+        match how = refuses with
+          | true  -> false
+          | false -> (
+            let _ := note b at next (v, w) k how;
+            gather_from b next w (k + 1)
+          )
+      )
+  )
+
+let note : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b at next (v, behind) k how -> (
+    let first := cells.load b base;
+    let _     := cells.store4 b (place    + 4 * k) at;
+    let _     := cells.store  b (first_of + 2 * k) v;
+    let _     := put (b, kind_of + k, how);
+    let _     := defines b k (v - first) (behind - first);
+    let (_, from, to) := code.operands_to b at next;
+    let most_of := weight_of b from to 0;
+    let _       := put (b, weight + k, at_least_one most_of);
+    read_by_code b from to
+  )
+
+let read_by_code : bytes -> u32 -> u32 -> u32 :=
+  | b from to -> match from with
+    | _ when from = to -> 0
+    | _ -> (
+      let _ := match cells.load b from |> instruction_of b with
+        | k when k < most -> put (b, is_read + k, 1)
+        | _               -> 0;
+      read_by_code b (from + 2) to
+    )
+
+let defines : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k i last -> match i with
+    | _ when i = last -> 0
+    | _ -> (
+      let _ := cells.store b (source + 2 * i) k;
+      defines b k (i + 1) last
+    )
+
+// Two operands that take as many registers as each other need one more for both.
+let weight_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from to high -> match from with
+    | _ when from = to -> high
+    | _ -> (
+      let w := cells.load b from |> weight_at b;
+      match high with
+        | _ when high < w -> weight_of b (from + 2) to w
+        | 0               -> weight_of b (from + 2) to 0
+        | _ when w < high -> weight_of b (from + 2) to high
+        | 255             -> weight_of b (from + 2) to 255
+        | _               -> weight_of b (from + 2) to (high + 1)
+    )
+
+let at_least_one : u32 -> u32 :=
+  | n -> match n with
+    | 0 -> 1
+    | _ -> n
+
+// A value from above is there in any case, and a literal takes no register.
+let weight_at : bytes -> u32 -> u32 :=
+  | b v -> match instruction_of b v with
+    | k when k = most -> 0
+    | k -> match is_literal b v with
+      | true  -> 0
+      | false -> get (b, weight + k)
+
+// The instruction of this block that defines a value, or `most`.
+let instruction_of : bytes -> u32 -> u32 :=
+  | b v -> (
+    let i := v - cells.load b base;
+    match i < most with
+      | false -> most
+      | true  -> match cells.load b (source + 2 * i) with
+        | k when k < most -> match is_of b v k with
+          | true  -> k
+          | false -> most
+        | _               -> most
+  )
+
+// The table still has the numbers of earlier blocks.
+let is_of : bytes -> u32 -> u32 -> bool :=
+  | b v k -> (
+    let first := cells.load  b (first_of + 2 * k);
+    let at    := cells.load4 b (place    + 4 * k);
+    let (_, behind) := code.step b at first;
+    match v < first with
+      | true  -> false
+      | false -> v < behind
+  )
+
+let is_literal : bytes -> u32 -> bool :=
+  | b v -> match stand.definition b v with
+    | 0  -> false
+    | at -> code.operation b at = 0
+
+// A product for its upper half and a comparison that gives the carry of a sum go with an
+// instruction beside them, and two vectors can share a register. Blocks with these keep
+// their order.
+let kind_at : bytes -> u32 -> u32 :=
+  | b at -> match code.form b at with
+    | words.literal -> computes
+    | words.pair    -> match code.operation b at |> words.arithmetic_of with
+      | words.div_u -> stays
+      | words.rem_u -> stays
+      | words.div_s -> stays
+      | words.rem_s -> stays
+      | words.upper -> refuses
+      | words.lt_u  -> match is_carry b at with
+        | true  -> refuses
+        | false -> computes
+      | _           -> computes
+    | words.single  -> computes
+    | words.on_floats  -> match code.operation b at |> words.can_miss with
+      | true  -> stays
+      | false -> computes
+    | words.acting     -> match code.operation b at with
+      | 27 -> loads
+      | 28 -> loads
+      | 40 -> loads
+      | 41 -> loads
+      | 31 -> stays
+      | _  -> acts
+    | words.on_vectors -> refuses
+    | words.testing    -> stays
+    | words.referring  -> stays
+    | _                -> acts
+
+let is_carry : bytes -> u32 -> bool :=
+  | b at -> (
+    let x := cells.load b (at + 2) |> stand.definition b;
+    let y := cells.load b (at + 4) |> stand.definition b;
+    match is_sum b x with
+      | true  -> true
+      | false -> is_sum b y
+  )
+
+let is_sum : bytes -> u32 -> bool :=
+  | b at -> match at with
+    | 0 -> false
+    | _ -> match code.operation b at with
+      | 1 -> true
+      | 2 -> true
+      | _ -> false
+
+// Whether too many values wait in the block, and fewer with the new order.
+let is_better : bytes -> u32 -> bool :=
+  | b n -> (
+    let count := cells.load b total;
+    let _     := as_it_is b 0 count;
+    match beyond b n with
+      | 0   -> false
+      | now -> (
+        let _ := schedule b;
+        beyond b n < now
+      )
+  )
+
+let as_it_is : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match k with
+    | _ when k = count -> cells.store b steps count
+    | _ -> (
+      let _ := cells.store b (order + 2 * k) k;
+      as_it_is b (k + 1) count
+    )
+
+// How many values more than registers wait at the worst place of the order. A value from
+// above that nobody else reads waits up to its last reader, and any other one through all
+// of the block.
+let beyond : bytes -> u32 -> u32 :=
+  | b n -> (
+    let at          := flow.start b n |> code.after_list b;
+    let _           := cells.store b words_above  0;
+    let _           := cells.store b floats_above 0;
+    let _           := over_code b counting n at;
+    let words       := cells.load b words_above;
+    let floats      := cells.load b floats_above;
+    let most_beyond := walk b n 0 (cells.load b steps) (words, floats) 0;
+    let _           := over_code b forgetting n at;
+    most_beyond
+  )
+
+// Go through the steps with so many values that wait, and return the greatest excess.
+let walk : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b n i count (words, floats) high -> match i with
+    | _ when i = count -> high
+    | _ -> (
+      let k  := step_at b i;
+      let at := place_of b k;
+      let (_, from, to)      := code.operands_to b at (code.after b at);
+      let (some, others)     := ended b n from to (words, floats);
+      let (_, behind)        := code.step b at (value_of b k);
+      let (now, and_floats)  := began b (value_of b k) behind (some, others);
+      let more := excess now (cells.load b few_words)
+        + excess and_floats (cells.load b few_floats);
+      let most_yet := match high < more with
+        | true  -> more
+        | false -> high;
+      walk b n (i + 1) count (now, and_floats) most_yet
+    )
+
+let excess : u32 -> u32 -> u32 :=
+  | n few -> match few < n with
+    | true  -> n - few
+    | false -> 0
+
+// An operand that only this block reads, and for the last time, gives its register back.
+let ended : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+  | b n from to (words, floats) -> match from with
+    | _ when from = to -> (words, floats)
+    | _ -> (
+      let v    := cells.load b from;
+      let some := get (b, left + v);
+      let _    := match some with
+        | 255 -> 0
+        | _   -> put (b, left + v, some - 1);
+      let gone := match some with
+        | 1 -> match cells.load b (reader + 2 * v) = n + 1 with
+          | true  -> has_register b v
+          | false -> 0
+        | _ -> 0;
+      match class_of b v with
+        | 0 -> ended b n (from + 2) to (words - gone, floats)
+        | _ -> ended b n (from + 2) to (words, floats - gone)
+    )
+
+let began : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+  | b v behind (words, floats) -> match v with
+    | _ when v = behind -> (words, floats)
+    | _ -> (
+      let new := match cells.load b (reader + 2 * v) with
+        | 0 -> 0
+        | _ -> has_register b v;
+      match class_of b v with
+        | 0 -> began b (v + 1) behind (words + new, floats)
+        | _ -> began b (v + 1) behind (words, floats + new)
+    )
+
+// Find the new order of the block that was gathered last. What stays comes one after the
+// other, each behind what it reads, and then what nobody in the block reads.
+let {pub} schedule : bytes -> u32 :=
+  | b -> (
+    let count := cells.load b total;
+    let _     := cells.clear b is_done (is_done + most);
+    let _     := cells.store b steps 0;
+    let _     := what_stays b 0 count;
+    let _     := roots b 0 count false;
+    roots b 0 count true
+  )
+
+let what_stays : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let _ := match get (b, kind_of + k) with
+        | how when how < stays -> 0
+        | how -> (
+          let _ := match how with
+            | _ when how = acts -> loads_before b 0 k
+            | _                 -> 0;
+          demand b k
+        );
+      what_stays b (k + 1) count
+    )
+
+let loads_before : bytes -> u32 -> u32 -> u32 :=
+  | b k stop -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let _ := match get (b, kind_of + k) = loads with
+        | true  -> demand b k
+        | false -> 0;
+      loads_before b (k + 1) stop
+    )
+
+let roots : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b k count all -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let _ := match get (b, is_read + k) with
+        | read when all -> demand b k
+        | 0             -> demand b k
+        | _             -> 0;
+      roots b (k + 1) count all
+    )
+
+// Append an instruction to the order, behind all that it reads and that is not there yet.
+let demand : bytes -> u32 -> u32 :=
+  | b k -> match get (b, is_done + k) with
+    | 1 -> 0
+    | _ -> (
+      let _ := cells.store b stack k;
+      climb b 1
+    )
+
+let climb : bytes -> u32 -> u32 :=
+  | b depth -> match depth with
+    | 0 -> 0
+    | _ -> (
+      let k  := cells.load b (stack + 2 * (depth - 1));
+      let at := place_of b k;
+      let (one, from, to) := code.operands_to b at (code.after b at);
+      let best := heaviest b from to most |> heavier b one;
+      match best with
+        | _ when best = most -> (
+          let i := cells.load b steps;
+          let _ := cells.store b (order + 2 * i) k;
+          let _ := cells.store b steps (i + 1);
+          let _ := put (b, is_done + k, 1);
+          climb b (depth - 1)
+        )
+        | _ -> (
+          let _ := cells.store b (stack + 2 * depth) best;
+          climb b (depth + 1)
+        )
+    )
+
+// The operand that is still missing and takes the most registers, the first of these.
+let heaviest : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from to best -> match from with
+    | _ when from = to -> best
+    | _                -> heavier b from best |> heaviest b (from + 2) to
+
+let heavier : bytes -> u32 -> u32 -> u32 :=
+  | b at best -> match at with
+    | 0 -> best
+    | _ -> match cells.load b at |> instruction_of b with
+      | k when k < most -> match get (b, is_done + k) with
+        | 1 -> best
+        | _ -> heavier_of b best k
+      | _               -> best
+
+let heavier_of : bytes -> u32 -> u32 -> u32 :=
+  | b best k -> match best with
+    | _ when best = most -> k
+    | _ -> match get (b, weight + best) < get (b, weight + k) with
+      | true  -> k
+      | false -> best
