@@ -512,6 +512,14 @@ fact for the result. The checked use moves the owner or borrows it, as in
 A move to a second name after a pause continues the plan at that binding
 for both a `new` type and a record.
 
+For `p |> enter`, [named_stage](lent_owners.lyr) forms the same call
+before planning local cleanup. The call still records that the input
+runs first. In `p |> enter {a := payload}`, the call takes the stage's
+head and type arguments. Its old slot becomes an empty group because
+[check_owner_sites](destructors.lyr) scans the whole arena and would
+otherwise see a second call of the factory. A stage with a value
+argument stays on the ordinary pipeline path.
+
 Cancelling at the first pause after `enter` runs the stream destructor
 before the payload in its buffer. Once the buffer moves to a later binding, that
 binding ends first on cancellation, return or failure. The
