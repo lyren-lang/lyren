@@ -20,6 +20,8 @@ let env.package.graph.places
 
 let env.package.graph.cells
 
+let env.package.graph.aware
+
 let env.package.graph.code
 
 let env.package.graph.credit
@@ -66,6 +68,12 @@ let evens   := setting + 36
 // The form of a caller omits its callees' stores and import grants.
 let writes := setting + 40
 
+// 1 if jumps is among the passes. It asks of a function that calls itself whether the
+// other callees can tell how much room is left. Then 1 if the function at hand does.
+let tells  := setting + 44
+
+let recurs := setting + 48
+
 // The key of the function at hand, and how many others it calls. The form is 0 if this run
 // has nothing to add for the function.
 let form    := setting + 12
@@ -90,7 +98,7 @@ let margin := 4096
 
 // The reader has used all of this for tables of its own.
 let {pub} leave_out : bytes -> u32 :=
-  | b -> cells.clear b setting (setting + 44)
+  | b -> cells.clear b setting (setting + 52)
 
 // Read the log behind the module. What a function needs of the processor would belong to
 // the key as well, so a module that has such a function gets nothing out of it.
@@ -115,6 +123,7 @@ let {pub} prepare : bytes -> u32 -> u32 -> u32 :=
       let _     := cells.store4 b rooms   0;
       let _     := cells.store4 b evens   0;
       let _     := cells.store4 b writes  0;
+      let _     := cells.store4 b tells   0;
       let first := memo_places.context;
       let end   := match portion.is_whole b with
         | true  -> name_passes b word behind first
@@ -153,6 +162,7 @@ let name_passes : bytes -> u32 -> u32 -> u32 -> u32 :=
           )
           | 9  -> cells.store4 b evens  1
           | 10 -> cells.store4 b writes 1
+          | 18 -> cells.store4 b tells  1
           | _  -> 0;
         let _ := cells.store4 b to (n + 1);
         name_passes b (wanted.after b word) behind (to + 4)
@@ -446,6 +456,9 @@ let surroundings : bytes -> u32 -> u32 :=
     let first   := memo_places.context;
     let _       := cells.store4 b first left;
     let callees := cells.load4 b count;
+    let _       := match cells.load4 b tells with
+      | 0 -> cells.store4 b recurs 0
+      | _ -> calls_itself b f memo_places.callees callees |> cells.store4 b recurs;
     // Even a leaf can use a tighter frame bound at private call sites.
     // Retest can invoke loads after splitting a guarded join.
     let start := match cells.load4 b writes with
@@ -462,6 +475,12 @@ let surroundings : bytes -> u32 -> u32 :=
         end + (end - first) % 4 |> memo_log.blob b first
       )
   )
+
+let calls_itself : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f row left -> match left with
+    | 0 -> 0
+    | _ when cells.load b row = f -> 1
+    | _                           -> calls_itself b f (row + 2) (left - 1)
 
 // A call says how many operands it has, and the function that calls gives them their types.
 // So only the results of a callee matter. No pass but the verifier asks what the number of
@@ -493,11 +512,16 @@ let itself       := 4
 
 let looking      := 8
 
+// The same as can_tell, by aware.lyr.
+let tells_room := 32
+
 let what_is_known : bytes -> u32 -> u32 -> u32 :=
   | b f g -> (
     let own := match g with
       | _ when g = f -> itself
-      | _            -> 0;
+      | _ when cells.load4 b recurs = 0 -> 0
+      | _ when aware.can_tell b g       -> tells_room
+      | _                               -> 0;
     let nothing := match cells.load4 b effects with
       | 0 -> 0
       | _ -> match summary.is_quiet b g with

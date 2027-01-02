@@ -181,6 +181,12 @@ from one block to another and drop those that cancel out:
   literal can be 0.
 - A question that no round of a loop changes may be asked before the loop. `room` at the
   first block of a loop gives the same number in each round.
+- A function that calls itself can become a loop that takes no room and counts on its own
+  what each turn would have left. There an `enter` becomes a `check` that there is as much,
+  and a `room` the number that it would have given, both at the same place. So the run traps
+  for the same rooms as before. In between it may call no function that can tell how much is
+  left. An import that promised to call no export is not one of these here, since only the
+  code of the module can ask.
 
 In any module a `room` whose value nobody reads may go.
 

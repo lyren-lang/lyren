@@ -1,0 +1,80 @@
+// Whether a call of a function can tell how much room is left. No pass may call it with
+// another room than before then, see pending.lyr.
+//
+// It can if it reads the room, or takes or gives back some, or calls one that does.
+// Nobody knows what a reference, a thread or a form of owned memory leads to. An import
+// without the reach `all` has promised not to come back to the module, and only code of
+// the module sees the room.
+//
+// depth.lyr answers this for all functions at once. This one looks at the callees of a
+// few.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.imports
+
+let env.package.graph.names
+
+let env.package.graph.words
+
+// So many instructions are looked at for a call, and so many calls inside of each
+// other. Whatever needs more counts as one that can tell.
+let most_steps := 512
+
+let most_calls := 8
+
+let {pub} can_tell : bytes -> u32 -> bool :=
+  | b g -> look b g most_calls most_steps = 0
+
+// How many steps are left behind function g, or 0 if it can tell.
+let look : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b g calls left -> (
+    let at   := names.code b g;
+    let list := code.blocks b at;
+    match cells.load b list with
+      | 0 when imports.reach b at = words.all -> 0
+      | 0                -> left - 1
+      | _ when calls = 0 -> 0
+      | count            -> code.after_list b (list + 2) |> walk b calls left count g
+  )
+
+// The instruction at a place, and all behind it in this block and in the next ones. Many
+// calls in a row go to one function, which `seen` has after the first of them.
+let walk : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b calls left count seen at -> match left with
+    | 0 -> 0
+    | _ -> (
+      let next := code.after b at;
+      let (rest, last) := match code.operation b at with
+        | 21 -> cells.load b (at + 2) |> called b calls left seen
+        | 25 -> cells.load b (at + 2) |> called b calls left seen
+        | op when is_quiet op -> (left - 1, seen)
+        | _                   -> (0, seen);
+      match count with
+        | _ when at < next -> walk b calls rest count last next
+        | 1                -> rest
+        | _ -> code.after_ending b at
+          |> code.after_list b
+          |> walk b calls rest (count - 1) last
+    )
+
+let called : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b calls left seen g -> match g with
+    | _ when g = seen -> (left - 1, seen)
+    | _               -> (look b g (calls - 1) left, g)
+
+// The operations that neither ask for the room nor lead to other code. Those on atomic
+// words and threads and those for owned memory are left out as well.
+let {pub} is_quiet : u32 -> bool :=
+  | op -> match op with
+    | 30 -> false
+    | 36 -> false
+    | 37 -> false
+    | _ when op - 62 < 10           -> false
+    | _ when words.is_parking op    -> false
+    | _ when op < words.first_owned -> true
+    | _                             -> words.mul_high_word - 1 < op

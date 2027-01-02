@@ -11,7 +11,7 @@ tail calls.
 | Pass | What it changes |
 | --- | --- |
 | [`move`](move.lyr) | The only call or tail call to another function, if nothing else needs that one. Its blocks take the place of the call |
-| [`jumps`](loop.lyr) | Each tail call of a function to itself. The function gets a new first block, since no edge may lead to that one |
+| [`jumps`](loop.lyr) | Each tail call of a function to itself. The function gets a new first block, since no edge may lead to that one. Or the one call to itself that only [has an operation behind it](#work-behind-a-call-to-itself) |
 | [`loop`](loop.lyr) | The same, but only where the compiled WebAssembly takes fewer steps for it |
 
 ## The place of the only call
@@ -201,6 +201,74 @@ long work, and no way may lead to the second try without one. The store in the b
 returns tells such a function from a loop over a state in memory, which only ends there.
 See [second_try.coda](../../tests/compiler/coda/graph/modules/second_try.coda) and its
 [result](../../tests/compiler/coda/graph/modules/second_try_apart.coda).
+
+## Work behind a call to itself
+
+A recursion over a list often adds its own number to what the rest gives:
+
+```lyren
+let sum : ref (vec u32) -> u32 -> u32 -> u32 / state, diverge :=
+  | xs i seed when i < vec.len xs -> xs[i] + sum xs (i + 1) seed
+  | _ _ seed -> seed
+```
+
+The call is not in the last place, so each step kept a frame and came back to it. Where
+`jumps` finds no tail call to the function itself, [pending.lyr](pending.lyr) looks for
+one such call with an addition, a product, an `and`, an `or` or an `xor` of words behind
+it. These are associative and commutative for all inputs, as they wrap. So a turn can do
+its part before the next one starts, and [unwound.lyr](unwound.lyr) writes the loop:
+
+```text
+@sum(%0: i32, %1: i32) → i32 {          @sum(%0: i32, %1: i32) → i32 {
+^0:                                     ^0:
+  enter 16                                %2 := room
+  ? %0 { 0 ↦ ^2, _ ↦ ^1 }                 → ^1(%0, %1, 0:i32, %2)
+^1:                                     ^1(%3: i32, %4: i32, %5: i32, %6: i32):
+  %2 := %0 × 4:i32                        %7 := 15:i32 <u %6
+  %3 := ld32 [%2]                         chk %7
+  %4 := %0 - 1:i32                        ? %3 { 0 ↦ ^3, _ ↦ ^2 }
+  %5 := @sum(%4, %1)                    ^2:
+  %6 := %3 + %5                           %8 := %3 × 4:i32
+  leave 16                                %9 := ld32 [%8]
+  ← %6                                    %10 := %3 - 1:i32
+^2:                                       %11 := %9 + %5
+  leave 16                                %12 := %6 + -16:i32
+  ← %1                                    → ^1(%10, %4, %11, %12)
+}                                       ^3:
+                                          %13 := %5 + %4
+                                          ← %13
+                                        }
+```
+
+`%5` has what the turns so far have added. It starts with the number that changes nothing,
+and each return takes it along.
+
+**The room stays exact.** A run can tell how deep a recursion is, since each step takes
+[room](frames.md). `%6` is the room that the same step had at its start. An `enter n`
+becomes a check of `n - 1 <u %6`, which traps for the same rooms. A `room` becomes `%6`
+less what the step has taken by then. All of them stay at their places among the loads,
+the stores, the output, the `spend` and the traps of all steps. So a run ends at the same
+step for each room and each budget, and the line `the call stack is full` of a
+[program](../../lyren/coda/recursion.md#the-question) comes at the same depth. The function
+takes no room itself any more, so its caller finds as much as before when it returns.
+
+A function keeps its call if one of these holds:
+
+| It stays | Why |
+| --- | --- |
+| Another call to itself, also in the last place, or a tail call | There is no single next turn. `jumps` makes a loop of a tail call first, and a later `jumps` can take the other call |
+| Any instruction behind the call but literals, operations on words that cannot trap, and `leave` | A load could see what deeper steps store. Everything else would come before the output, the traps and the units of those steps |
+| A subtraction or a comparison of the result, a float, two different operations, or the result twice | The steps cannot be done in the other order |
+| A step that takes no room | Only the stack of the machine ends such a recursion. What that means is [an open question](../optimizations/order.md#questions) |
+| A call of a function that [can tell](aware.lyr) how much room is left | It would find the room of the first step. An import tells nothing unless its reach is `!all` |
+| A thread, an atomic form, a reference or owned memory | The pass does not know these |
+| A jump behind the call to a block that only it leads to | `line` joins the two before |
+
+The [examples](../../tests/compiler/coda/graph/modules/pending_turns.coda) have one function
+for most of these rows, next to their [loops](../../tests/compiler/coda/graph/modules/pending_turns_loop.coda).
+The program of [#10886](https://github.com/lyren-lang/lyren/issues/10886) has a sum, a
+product and an `xor` like this over 1,024 words. On an M2 Max it took 5.88 billion
+instructions and as many cycles before, and 2.84 and 0.71 billion with the loops.
 
 ## Values beside a rare call
 

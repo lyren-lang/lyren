@@ -1,0 +1,238 @@
+// Write the function that pending.lyr has looked at as a loop:
+//
+//   start (i...)              left = room; jump head (i..., neutral, left)
+//   head (i..., acc, left)    the old first block
+//   ...                       return s becomes return acc + s
+//                             and the call becomes jump head (i..., acc + x, left - step)
+//
+// `left` is the room that the same turn had at its start. A `room` becomes that number
+// less what the turn has taken by then, and an `enter` a check that there is as much.
+// Both stand where they stood, so a run ends for the same rooms at the same place. A
+// `leave` goes.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.levels
+
+let env.package.graph.origins
+
+let env.package.graph.pen.(cell, copy, number, three, word)
+
+let env.package.graph.plain.(operands)
+
+let env.package.graph.graft.(count_up, hand_on, number_of, number_results)
+
+let env.package.graph.graft.(set_number)
+
+let env.package.graph.pending
+
+// The new values of the accumulator and of the room that is left.
+let acc  := pending.extent
+
+let left := pending.extent + 4
+
+// The old blocks follow the new first one in their order.
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
+    let list  := code.blocks b at;
+    let count := cells.load b list;
+    let types := list + 2;
+    let given := cells.load b types;
+    let _     := cells.store4 b acc given;
+    let _     := cells.store4 b left (given + 1);
+    copy b at list to
+      |> cell b (count + 1)
+      |> copy b types (code.after_list b types)
+      |> cell b 30
+      |> neutral b
+      |> cell b 23
+      |> cell b 1
+      |> cell b (given + 2)
+      |> count_up b 0 given
+      |> cell b (given + 1)
+      |> cell b given
+      |> blocks b 0 count (given + 2)
+  )
+
+// The literal that changes nothing: all ones for `and`, 1 for a product, and 0
+// otherwise.
+let neutral : bytes -> u32 -> u32 :=
+  | b to -> (
+    let form := cells.load4 b pending.joins;
+    let (bottom, top) := match form % 256 with
+      | 3 -> (1, 0)
+      | 8 -> (4294967295, 4294967295)
+      | _ -> (0, 0);
+    let end := number b (form - form % 256) bottom to;
+    match words.is_wide (form / 256) with
+      | true  -> word b top end
+      | false -> end
+  )
+
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n count value to -> match n with
+    | _ when n = count -> to
+    | _ -> (
+      let list  := flow.start b n;
+      let given := cells.load b list;
+      let stop  := code.after_list b list;
+      let v     := flow.first_value b n;
+      let _     := number_results b v given value;
+      let (from, free) := match n with
+        | 0 -> (
+          let _    := cells.store4 b acc (value + given);
+          let _    := cells.store4 b left (value + given + 1);
+          let type := cells.load4 b pending.joins / 256;
+          let end  := cell b (given + 2) to
+            |> copy b (list + 2) stop
+            |> cell b type
+            |> cell b 0;
+          (end, value + given + 2)
+        )
+        | _ -> (copy b list stop to, value + given);
+      let took := levels.at_start b pending.taken n;
+      let (end, next) := body b n stop took (v + given) from free;
+      blocks b (n + 1) count next end
+    )
+
+// The instruction at a place and those behind it, where the turn has taken so much.
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n at took v to value -> match at with
+    | _ when at = flow.ending b n -> ending b at to value
+    | _ when at = cells.load4 b pending.site -> (
+      let _ := cells.load4 b acc |> set_number b v;
+      behind b n (code.after b at) (v + 1) to value
+    )
+    | _ -> (
+      let _ := origins.say b origins.comes at 0 to;
+      let (next, w) := code.step b at v;
+      match code.operation b at with
+        | 30 -> (
+          let (end, more, now) := room_now b took to value;
+          let _ := set_number b v now;
+          body b n next took w end more
+        )
+        | 36 -> (
+          let amount := cells.load4 b (at + 2);
+          let (end, more) := asked b took amount to value;
+          body b n next (took + amount) w end more
+        )
+        | 37 -> body b n next (took - cells.load4 b (at + 2)) w to value
+        | _  -> (
+          let (end, more) := copied b at next v to value;
+          body b n next took w end more
+        )
+    )
+
+// What `room` would say: the code, the next value and the number of the word.
+let room_now : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b took to value -> (
+    let first := cells.load4 b left;
+    match took with
+      | 0 -> (to, value, first)
+      | _ -> (
+        let end := number b 0 (0 - took) to |> three b 1 first value;
+        (end, value + 2, value + 1)
+      )
+  )
+
+// Check that the amount is there. Nobody asks for it if it is nothing.
+let asked : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b took amount to value -> match amount with
+    | 0 -> (to, value)
+    | _ -> (
+      let (from, v, now) := room_now b took to value;
+      let end := number b 0 (amount - 1) from
+        |> three b 16 v now
+        |> cell b 31
+        |> cell b (v + 1);
+      (end, v + 2)
+    )
+
+// The same instruction with the new numbers.
+let copied : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at next v to value -> (
+    let count := code.defined b at;
+    let (_, from, last) := code.operands_to b at next;
+    let end := match from with
+      | _ when from = last -> copy b at next to
+      | _                  -> copy b at from to |> operands b from last;
+    let _ := number_results b v count value;
+    (end, value + count)
+  )
+
+// What stands behind the call, through jumps to other blocks and up to the return,
+// which starts the next turn.
+let behind : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n at v to value -> match code.operation b at with
+    | 22 -> again b at to value
+    | 23 -> (
+      let m := cells.load b (at + 2);
+      let w := flow.first_value b m |> hand_on b (at + 6) (code.after_edge b (at + 2));
+      let from := flow.start b m |> code.after_list b;
+      behind b m from w to value
+    )
+    | 37 -> behind b n (code.after b at) v to value
+    | _  -> (
+      let _    := origins.say b origins.comes at 0 to;
+      let next := code.after b at;
+      let (end, more) := copied b at next v to value;
+      behind b n next (v + 1) end more
+    )
+
+let again : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at to value -> (
+    let site := cells.load4 b pending.site;
+    let list := site + 4;
+    let _    := origins.say b origins.comes site 0 to;
+    let (from, more, now) := room_now b (cells.load4 b pending.step) to value;
+    let end := cell b 23 from
+      |> cell b 1
+      |> cell b (cells.load b list + 2)
+      |> operands b (list + 2) (code.after_list b list)
+      |> cell b (cells.load b (at + 4) |> number_of b)
+      |> cell b now;
+    (end, more)
+  )
+
+let ending : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at to value -> (
+    let _ := origins.say b origins.comes at 0 to;
+    match code.operation b at with
+      | 22 -> (
+        let form := cells.load4 b pending.joins;
+        let x    := cells.load b (at + 4) |> number_of b;
+        let end  := three b form (cells.load4 b acc) x to |> three b 22 1 value;
+        (end, value + 1)
+      )
+      | 24 -> (
+        let (way, count) := code.first_edge b at;
+        let end := cell b 24 to |> operands b (at + 2) (at + 4);
+        (edges b way count (at + 4) end, value)
+      )
+      | 23 -> (edges b (at + 2) 1 at to, value)
+      | _  -> (cell b 26 to, value)
+  )
+
+// Write what stands between `from` and an edge, and then the edge. Every block has the
+// number behind its old one.
+let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b way count from to -> match count with
+    | 0 -> to
+    | _ -> (
+      let stop := code.after_edge b way;
+      let (next, rest) := code.next_edge b way count;
+      let start := copy b from way to;
+      cell b (cells.load b way + 1) start
+        |> cell b (cells.load b (way + 2))
+        |> operands b (way + 4) stop
+        |> edges b next rest stop
+    )

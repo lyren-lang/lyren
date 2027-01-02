@@ -1,0 +1,219 @@
+// Find a function that calls itself once and then only has an operation left on the
+// result, for unwound.lyr. With an operation that is associative and commutative each
+// turn can do its part before the next one starts:
+//
+//   f (i) = x + f (i + 1)    or s at the end
+//   f (i) = turn (i, 0)      turn (i, acc) = turn (i + 1, acc + x)    or acc + s
+//
+// The words of 32 and 64 bits wrap, so add, mul, and, or and xor are both for all
+// inputs. Floats are neither.
+//
+// Nothing that somebody can notice stands behind the call, so nothing else changes its
+// place: x is known before the call, and only literals, operations that cannot trap and
+// what the turn gives back of its room come behind it.
+//
+// Each turn takes some room, and a run can tell how deep it is: it traps at an `enter`,
+// or `room` is below some number. So the loop counts the room that the turns would have
+// left. The function itself takes nothing any more, and no other function that it calls
+// may be able to tell, see aware.lyr. A recursion that takes no room stays. Only the
+// stack of the machine ends that one, and where is no business of a module, see Q6 in
+// order.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.extrema.(lesser)
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.levels
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.stand
+
+let env.package.graph.aware
+
+// What is taken at the start of each block, for levels.lyr.
+let {pub} taken := stand.spare
+
+// The place of the call, how much room the turn has taken there, which is what it gives
+// back behind it, and the cell of the operation or 0 before one was found.
+let {pub} site  := taken + levels.extent
+
+let {pub} step  := site + 4
+
+let {pub} joins := site + 8
+
+// The writer keeps its own numbers behind these.
+let {pub} extent := site + 12
+
+// One byte for each value: 1 for the result of the call and for what is made of it. This
+// stands where a writer has the numbers of the values.
+let marks := places.wide_facts
+
+// The number of the writer for stand.mark_loops.
+let {pub} writer := 15
+
+// The way from the call to a return may go through so many blocks.
+let most_blocks := 8
+
+// Return 1 if the function becomes a loop.
+let {pub} find : bytes -> u32 -> u32 :=
+  | b at -> (
+    let count  := code.blocks b at |> cells.load b;
+    let values := cells.load b places.value_count;
+    let _      := cells.clear b site extent;
+    let _      := cells.clear b marks (marks + values + values % 2);
+    match true with
+      | _ when misses (cells.load b (code.results b at) = 1) -> 0
+      | _ when places.block_room < count + 1                 -> 0
+      | _ when misses (look b (cells.load b at) 0 count)     -> 0
+      | _ when misses (levels.find b taken count)            -> 0
+      | _ -> (
+        let _ := stand.mark_loops b writer;
+        1
+      )
+  )
+
+// Whether the blocks from n on have the one call of f with what may stand behind it, and
+// nothing that could tell the room or that the writer does not know.
+let look : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b f n count -> match n with
+    | _ when n = count -> 0 < cells.load4 b site
+    | _ -> (
+      let list := flow.start b n;
+      let v    := flow.first_value b n + cells.load b list;
+      match code.operation b (flow.ending b n) with
+        | 25 -> false
+        | op when 4 < op - 22 -> false
+        | _ when are_plain b f n (code.after_list b list) v -> look b f (n + 1) count
+        | _                                                 -> false
+    )
+
+let are_plain : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b f n at v -> match at with
+    | _ when at = flow.ending b n -> true
+    | _ -> (
+      let (next, more) := code.step b at v;
+      match code.operation b at with
+        | 21 when may_call b f n at v -> are_plain b f n next more
+        | 21 -> false
+        | op when is_known op -> are_plain b f n next more
+        | _                   -> false
+    )
+
+// Look behind the call of f, or ask what another function can tell.
+let may_call : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b f n at v -> match cells.load b (at + 2) with
+    | g when g = f -> match cells.load4 b site with
+      | 0 -> (
+        let _ := cells.store4 b site at;
+        let _ := put (b, marks + v, 1);
+        follow b n (code.after b at) (v + 1) v most_blocks
+      )
+      | _ -> false
+    | g -> misses (aware.can_tell b g)
+
+// Charges and questions for the room have another form in the loop.
+let is_known : u32 -> bool :=
+  | op -> match op with
+    | 30 -> true
+    | 36 -> true
+    | 37 -> true
+    | _  -> aware.is_quiet op
+
+// Go on behind the call. W is what the result has become, and v the next value.
+let follow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n at v w left -> match code.operation b at with
+    | 22 when cells.load b (at + 4) = w ->
+      0 < lesser (cells.load4 b joins) (cells.load4 b step)
+    | 23 when 0 < left -> follow_jump b n at w left
+    | 0                -> follow b n (code.after b at) (v + 1) w left
+    | 37 -> (
+      let _ := cells.load4 b (at + 2) + cells.load4 b step |> cells.store4 b step;
+      follow b n (code.after b at) v w left
+    )
+    | op when words.is_plain op -> match joined b at op w with
+      | 0 -> false
+      | 1 -> follow b n (code.after b at) (v + 1) w left
+      | _ -> (
+        let _ := put (b, marks + v, 1);
+        follow b n (code.after b at) (v + 1) v left
+      )
+    | _                         -> false
+
+// The jump leads to a block that other ways share. Any other one would be out of reach
+// then, and `line` joins it with this one in an earlier pass.
+let follow_jump : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n at w left -> (
+    let to    := cells.load b (at + 2);
+    let first := flow.first_value b to;
+    let from  := flow.start b to;
+    let next  := first + cells.load b from;
+    match flow.parent b to with
+      | over when over = n -> false
+      | _ -> match handed b (at + 6) (code.after_edge b (at + 2)) first w with
+        | 0 -> false
+        | p -> follow b to (code.after_list b from) next (p - 1) (left - 1)
+  )
+
+// The input of a block that gets w from an edge, plus one, or 0 if none or several do.
+let handed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop p w -> match at with
+    | _ when at = stop -> 0
+    | _ -> match get (b, marks + cells.load b at) with
+      | 0 -> handed b (at + 2) stop (p + 1) w
+      | _ when misses (cells.load b at = w) -> 0
+      | _ when are_free b (at + 2) stop     -> (
+        let _ := put (b, marks + p, 1);
+        p + 1
+      )
+      | _                                   -> 0
+
+// Whether none of the operands depends on the call.
+let are_free : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at with
+    | _ when at = stop -> true
+    | _ when get (b, marks + cells.load b at) = 1 -> false
+    | _                                           -> are_free b (at + 2) stop
+
+// What an operation on words does: 0 if it may not stand behind the call, 1 if it has
+// nothing to do with the result, and 2 if it takes the result one step further.
+let joined : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at op w -> match op with
+    | _ when are_free b (at + 2) (code.after b at) -> match op - 4 < 4 with
+      | true  -> 0
+      | false -> 1
+    | 1  -> with_word b at w
+    | 3  -> with_word b at w
+    | 8  -> with_word b at w
+    | 9  -> with_word b at w
+    | 10 -> with_word b at w
+    | _  -> 0
+
+// One operand is w and the other one is free. All such operations have to be the same
+// one.
+let with_word : bytes -> u32 -> u32 -> u32 :=
+  | b at w -> match true with
+    | _ when cells.load b (at + 2) = w -> beside_word b at (at + 4)
+    | _ when cells.load b (at + 4) = w -> beside_word b at (at + 2)
+    | _                                -> 0
+
+let beside_word : bytes -> u32 -> u32 -> u32 :=
+  | b at other -> match are_free b other (other + 2) with
+    | false -> 0
+    | true  -> match cells.load4 b joins with
+      | 0 -> (
+        let _ := cells.load b at |> cells.store4 b joins;
+        2
+      )
+      | had when had = cells.load b at -> 2
+      | _                              -> 0

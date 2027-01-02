@@ -144,6 +144,19 @@ checks [the rewrite](../../../../coda/graph/frames.md#one-frame-for-a-loop)
 and cases with a conditional edge, a different charge, an intervening
 `room` or `spend`, or an unbalanced function elsewhere in the module.
 
+In [pending_turns](modules/pending_turns.coda) the first five functions have
+an operation [behind the call to themselves](../../../../coda/graph/tails.md#work-behind-a-call-to-itself)
+and become the loops of [pending_turns_loop](modules/pending_turns_loop.coda).
+Each of the others has one reason to keep the call, and a row of
+[passes.txt](passes.txt) takes that reason away from most of them.
+[slot_actions.txt](slot_actions.txt) runs both modules with the same
+requests. `sum 50` is the deepest that fits in the room and `sum 51` writes
+`!` and traps. `bits 10` traps at the first of two charges and `product 10`
+after 11 letters. `masks 22` needs 69 units. With 68 it is exhausted, and
+`masks 23` traps with 72 units but is exhausted with 71.
+In [pending_calls](modules/pending_calls.coda) each turn calls an import.
+With the reach `!all` that could come back and see the room.
+
 In [middle_reads](modules/middle_reads.coda) the last of four words
 holds `0x12345678` at base zero and −2 at base 65,520. Starting one
 byte later must trap. In [middle_reads_less](modules/middle_reads_less.coda)

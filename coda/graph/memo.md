@@ -48,6 +48,7 @@ The key has three parts:
 | | Whether a call of it [does nothing](summary.lyr), and what it looks at | `dead`, `hoist` |
 | | Whether it can tell how much room is left | `frames` |
 | | Whether it is the function itself | `jumps`, which makes a loop of a tail call |
+| | Whether it can tell how much room is left, if the function calls itself | `jumps`, for [work behind that call](tails.md#work-behind-a-call-to-itself) |
 
 The parts that only some passes see are 0 if none of them is in the group, so an edit
 elsewhere changes as few keys as possible. A pass that begins to look at something else has
