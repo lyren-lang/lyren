@@ -119,15 +119,48 @@ let {pub} plan : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
       | false -> false
       | true  -> plan_kind b at reached room last allow_acyclic
 
+let most := 4096
+
+// Every path starts in the entry. If it needs the whole frame, spreading
+// that mark would give every return the same answer.
 let plan_kind : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
-  | b at reached room last allow_acyclic -> (
-    let again := calls_itself b (cells.load b at) reached 0;
-    let count := code.blocks b at |> cells.load b;
-    match again with
-      | true  -> within b reached room last false count
-      | false -> match allow_acyclic with
-        | false -> false
-        | true  -> within b reached room last true count
+  | b at reached room last allow_acyclic -> match code.blocks b at |> cells.load b with
+    | count when most < count -> false
+    | count -> (
+      let entry := flow.nth b reached 0;
+      match flow.ending b entry |> need b entry count last with
+        | mark when mark = all -> false
+        | mark -> (
+          let _ := set b entry mark;
+          let f := cells.load b at;
+          match allow_acyclic with
+            | true  -> decide b reached room last count f true
+            | false -> match calls_itself b f reached 0 with
+              | true  -> decide b reached room last count f false
+              | false -> false
+        )
+    )
+
+// The return with the fewest registers must leave something for the late frame.
+// When both kinds of function qualify, only a plan with no opening needs a
+// search for a recursive call. Otherwise the caller already found one.
+let decide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b reached room last count f allow_acyclic -> (
+    let _ := weigh b reached count last 1;
+    let _ := spread b reached 0 false;
+    match fewest b reached 0 all with
+      | n when n = all -> false
+      | n -> match room + sizes.kept_from b (n + 1) 0 with
+        | 0 -> false
+        | _ -> (
+          let _ := cells.store b tables.early n;
+          let _ := lighten b reached n 0;
+          match opened b reached 0 false with
+            | true  -> true
+            | false -> match allow_acyclic with
+              | true  -> calls_itself b f reached 0
+              | false -> true
+        )
   )
 
 let calls_itself : bytes -> u32 -> u32 -> u32 -> bool :=
@@ -158,30 +191,6 @@ let calls_to : bytes -> u32 -> u32 -> u32 -> bool :=
         | true  -> true
         | false -> code.after b at |> calls_to b f last
     )
-
-let within : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
-  | b reached room last need_opening count -> match count with
-    | _ when most < count -> false
-    | _                   -> decide b reached room last need_opening count
-
-let most := 4096
-
-// The return with the fewest registers needs at least those of the entry, which all blocks
-// are behind. What is not saved with these has to leave something for the late frame.
-let decide : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
-  | b reached room last need_opening count -> (
-    let _ := weigh b reached count last 0;
-    let _ := spread b reached 0 false;
-    match fewest b reached 0 all with
-      | 255 -> false
-      | n   -> match room + sizes.kept_from b (n + 1) 0 with
-        | 0 -> false
-        | _ -> (
-          let _ := cells.store b tables.early n;
-          let _ := lighten b reached n 0;
-          opened b reached 0 need_opening false
-        )
-  )
 
 let weigh : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reached count last k -> match k with
@@ -316,15 +325,13 @@ let lighten : bytes -> u32 -> u32 -> u32 -> u32 :=
       lighten b reached early (k + 1)
     )
 
-// The heavy targets of light blocks open the frame. Return whether at least one opens it
-// when required. A heavy block can lead to one of them too, as the end of a loop does.
-let opened : bytes -> u32 -> u32 -> bool -> bool -> bool :=
-  | b reached k need_opening any -> match k with
+// The heavy targets of light blocks open the frame. Return whether any opens it.
+// A heavy block can lead to one of them too, as the end of a loop does.
+let opened : bytes -> u32 -> u32 -> bool -> bool :=
+  | b reached k any -> match k with
     | _ when k = reached -> (
       let _ := join_all b reached 0;
-      match need_opening with
-        | true  -> any
-        | false -> true
+      any
     )
     | _ -> (
       let n    := flow.nth b reached k;
@@ -334,7 +341,7 @@ let opened : bytes -> u32 -> u32 -> bool -> bool -> bool :=
           opens b way left any
         )
         | _ -> any;
-      opened b reached (k + 1) need_opening more
+      opened b reached (k + 1) more
     )
 
 let opens : bytes -> u32 -> u32 -> bool -> bool :=

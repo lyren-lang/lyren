@@ -29,13 +29,19 @@ On 31 December 2026 Lyren was ahead of both g++ and rustc in `json`, `cd`, `havl
 behind the faster of the two in `nbody` (1.9 times its time), `bounce` (1.7), `sieve`
 (1.6) and `list` (1.5). Those four come next.
 
-Known gaps are in the [order of the steps](../coda/optimizations/order.md). Two that
-programs run into: a float that is stored has its NaN put right, even if only floats read
+The [order of the steps](../coda/optimizations/order.md) lists the gaps. A float
+that is stored has its NaN put right, even if only floats read
 it back, which needs to know [which loads can see a store](../coda/optimizations/memory.md)
-(M19). And a function that returns early saves registers for the path that it does not
-take, unless it [calls itself](../coda/machine/framing.lyr).
+(M19). Both recursive and nonrecursive functions can now
+[defer their frames](../coda/machine/framing.lyr). A loop that returns to a
+block with saved registers still requires the saves on the first visit.
 
 ## The compiler repeats less work
+
+On 2 January 2027 [planning frames](../.x/bench/README.md#planning-frames)
+took fewer scans. Across twelve AWFY inputs the lowerers retired 1.60% fewer
+instructions for macOS arm64 and 1.27% fewer for Linux x86-64 on an M2 Max.
+All 24 objects stayed identical. Repeat wall times on a quiet host.
 
 The example from [#6847](https://github.com/lyren-lang/lyren/issues/6847) now fits
 the retry table. In the [recorded runs](../.x/bench/retries.md#baseline), 17 matches

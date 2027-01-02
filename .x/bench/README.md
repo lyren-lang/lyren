@@ -66,6 +66,36 @@ with counts, also on inputs of another kind.
 What changed for [containers in place](containers.md) and for programs with
 [other workers](workers.md) stands on pages of their own.
 
+## Planning frames
+
+On 2 January 2027, [framing](../../coda/machine/framing.lyr) stopped looking
+for a recursive call when knowing the answer would not change the plan.
+The entry dominates every reachable return, so if the entry needs the whole
+frame, every return does too. Otherwise, when nonrecursive functions qualify,
+a plan with a late opening works for either kind. Only a plan without an
+opening still needs the search. Compare `plain` and `before_branch` in the
+[frame tests](../../tests/compiler/coda/graph/modules/framing.coda).
+
+On an Apple M2 Max, macOS arm64, the table gives millions of instructions
+retired by the lowerer. Each cell is the median and range of five sums over
+the [twelve programs](awfy/programs.tsv). The machine was busy, so this
+measures compiler work only. All 24 output objects matched byte for byte.
+
+| Target | Base `5710dddd6e` | With the change |
+| --- | ---: | ---: |
+| `aarch64_macos` | 428.11 (427.35–431.85) | 421.25 (420.22–421.84) |
+| `x64_linux` | 519.94 (518.93–525.87) | 513.35 (512.84–516.45) |
+
+To repeat, save stdin to `aarch64_macos` in a private copy of the boot of
+`c518f9195e` during `lyr build .x/bench/awfy/NAME.lyr --out PROGRAM`.
+Keep the request suffix `[1152000000,0]`. Build each lowerer on the same
+host with the [boot pipeline](../../.x/coda_tools.lyr), using `MP4096` and
+LF before its B0 image, `wide all` and LF before the lifted module and
+`[1152000000]` after the optimized module. Link with the system linker.
+Run each lowerer once per saved input, compare the objects, then take turns
+with `/usr/bin/time -l LOWERER < REQUEST > OBJECT`, one process at a time.
+Reverse the order each round. Check each object again before counting it.
+
 ## Timing the library and Are We Fast Yet
 
 The [heading writer](core/headings.lyr) supplies both timing tables, the
