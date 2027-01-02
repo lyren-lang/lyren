@@ -525,11 +525,25 @@ first. Vacated applications and parentheses become empty groups because
 [check_owner_sites](destructors.lyr) scans the whole arena and would
 otherwise see an extra use of the factory.
 
+The same search covers `(enter) (payload (u32 1))` and
+`some (payload (u32 1)) |> (enter)`. In the pipeline, `plan_bindings`
+must still visit `some` to see it take the payload. Keep the construction
+in its original slot and allocate only the surrounding parentheses.
+A borrowing call instead needs the original slot for the scope that
+binds the temporary, as in [RUN.PROG.839 and 840](../.x/tests/evaluation/programs/unnamed_owners.lyr).
+With [an explicit loan](../../tests/soundness/ownership/destructor_fresh_loan.lyr)
+the caller still owns the temporary. Keeping the stage grouped lets
+the checker diagnose a loan that would escape in the stream.
+
 Cancelling at the first pause after `enter` runs the stream destructor
 before the payload in its buffer. Once the buffer moves to a later binding, that
 binding ends first on cancellation, return or failure. The
 [package test](../build/tests/mixed.lyr) checks both orders in the
 interpreter and in a separately compiled native program.
+If the [callee fails after a pause](../../tests/soundness/ownership/destructor_fresh_stage_twin.lyr),
+dropping the input logs once before the handler returns. Omitting
+[`log` from the caller](../../tests/soundness/ownership/destructor_fresh_stage.lyr)
+is an effect error.
 
 ## An owner that a call borrows
 

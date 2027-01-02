@@ -2,7 +2,7 @@
 // library and suite depend on libraries in the full dialect, which next_module
 // lowers to S0.
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(alloc, bytes)
 
 // An S0 binary, library and suite depending on a library in the full dialect,
 // lowered through next_module with cache invalidation and clean refusal diagnostics.
@@ -348,7 +348,14 @@ let split_pauses : u32 -> u32 -> u32 -> u32 :=
 // whose fields own storage. Only the first goes through some.
 let owned_buffers : u32 -> u32 -> u32 :=
   | driver work -> (
-    let _ := owned_pauses driver (copy_fixture work "grants" "owned buffer") false;
+    let wrapped := copy_fixture work "grants" "owned buffer";
+    let direct  := "enter (some (payload (u32 1)))";
+    let forms   := [
+      "(enter) (some (payload (u32 1)))",
+      "some (payload (u32 1)) |> (enter)",
+      "some (payload (u32 1)) |> enter",
+    ];
+    let _ := owned_pauses driver wrapped false (direct, forms);
     let _ := bare_buffers driver work false;
     bare_buffers driver work true
   )
@@ -365,20 +372,20 @@ let bare_buffers : u32 -> u32 -> bool -> u32 :=
       | false -> "let s := enter (payload (u32 1))";
     let direct := copy_fixture work "grants" simple;
     let _      := edit direct path old input;
-    let _      := owned_pauses driver direct named;
+    let _ := owned_pauses driver direct named (buffer_forms named "payload (u32 1)");
     let record := copy_fixture work "grants" fields;
     let _      := edit record path old input;
     let _      := edit record path "option.(some)" "mem.(box)";
     let _      := edit record path "new u32" "(data : box u32, tag : u32)";
-    let _      := edit record path "payload (u32 1)"
-      "payload (data := box (u32 1), tag := u32 2)";
-    owned_pauses driver record named
+    let value  := "payload (data := box (u32 1), tag := u32 2)";
+    let _      := edit record path "payload (u32 1)" value;
+    owned_pauses driver record named (buffer_forms named value)
   )
 
 // Before the move the stream closes first, then releases its buffer.
 // After the move the later binding drops the payload before the stream.
-let owned_pauses : u32 -> u32 -> bool -> u32 :=
-  | driver dir named -> (
+let owned_pauses : u32 -> u32 -> bool -> (bytes, [bytes]) -> u32 :=
+  | driver dir named forms -> (
     let source := "kit/files.lyr";
     let path   := "app/owned.lyr";
     let _      := generic_stream dir "a -> stream a";
@@ -402,9 +409,6 @@ let owned_pauses : u32 -> u32 -> bool -> u32 :=
         let _ := edit dir path "give_turn (); u32 9" "u32 9";
         edit dir path handoff "let s := enter p"
       );
-    let forms := match named with
-      | true  -> buffer_forms
-      | false -> [];
     let _ := buffer_calls driver dir joined pad forms
       "before\nclosed\npayload\nreturned\nvalue 9\n";
     let _ := edit dir path "u32 9" "give_turn (); u32 9";
@@ -436,35 +440,54 @@ let owned_pauses : u32 -> u32 -> bool -> u32 :=
   )
 
 // Exercise the same spellings with and without the field grant.
-let buffer_forms : [bytes] := [
-  "(enter) p",
-  "p |> enter",
-  "(p) |> enter {a := payload}",
-  "p |> (enter)",
-  "p |> (enter {a := payload})",
-]
+let buffer_forms : bool -> bytes -> (bytes, [bytes]) :=
+  | named value -> match named with
+    | true  -> ("enter p", [
+      "(enter) p",
+      "p |> enter",
+      "(p) |> enter {a := payload}",
+      "p |> (enter)",
+      "p |> (enter {a := payload})",
+    ])
+    | false -> (
+      let arg    := literal value;
+      let direct := call_text (cat (literal "enter (") arg (literal ")"));
+      (direct, [
+        call_text (cat (literal "(enter) (") arg (literal ")")),
+        call_text (append arg (literal " |> (enter)")),
+        call_text (append arg (literal " |> enter {a := payload}")),
+      ])
+    )
 
-let refused_buffers : u32 -> u32 -> bytes -> [bytes] -> u32 :=
-  | driver dir at forms -> match forms with
+// edit expects exactly the source bytes, without the final NUL of buffer.
+let call_text : u32 -> bytes :=
+  | h -> (
+    let text := alloc (length h);
+    let _    := read_store (h + 4) text 0 (length h);
+    text
+  )
+
+let refused_buffers : u32 -> u32 -> bytes -> (bytes, [bytes]) -> u32 :=
+  | driver dir at (direct, forms) -> match forms with
     | [] -> 0
     | [call, ..rest] -> (
       let path := "app/main.lyr";
-      let _    := edit dir path "enter p" call;
+      let _    := edit dir path direct call;
       let _    := refuses driver dir "\ttest\t//app:main" at;
-      let _    := edit dir path call "enter p";
-      refused_buffers driver dir at rest
+      let _    := edit dir path call direct;
+      refused_buffers driver dir at (direct, rest)
     )
 
 // Run the original call last so the split client is ready for the refusal.
-let buffer_calls : u32 -> u32 -> u32 -> u32 -> [bytes] -> bytes -> u32 :=
-  | driver dir joined pad forms expected -> match forms with
+let buffer_calls : u32 -> u32 -> u32 -> u32 -> (bytes, [bytes]) -> bytes -> u32 :=
+  | driver dir joined pad (direct, forms) expected -> match forms with
     | [] -> owned_exit driver dir joined pad expected
     | [call, ..rest] -> (
       let path := "app/owned.lyr";
-      let _    := edit dir path "enter p" call;
+      let _    := edit dir path direct call;
       let _    := owned_exit driver dir joined pad expected;
-      let _    := edit dir path call "enter p";
-      buffer_calls driver dir joined pad rest expected
+      let _    := edit dir path call direct;
+      buffer_calls driver dir joined pad (direct, rest) expected
     )
 
 // The interpreter reads a single unit. Force a cut for the native run.

@@ -116,8 +116,14 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
   `p |> (enter)` and `p |> (enter {a := payload})` share this plan.
   Compare [borrowing before a pause](../tests/soundness/ownership/destructor_generic_callee_twin.lyr)
   with [moving twice](../tests/soundness/ownership/destructor_generic_callee.lyr).
-  With a fresh input, `(enter) (payload (u32 1))` still gives N31 at
-  `s.buffer`. Compare with `enter (payload (u32 1))` in the package test.
+  The same test covers `(enter) (payload (u32 1))` and
+  `some (payload (u32 1)) |> (enter)`. Compare
+  [moving a temporary](../tests/soundness/ownership/destructor_fresh_loan_twin.lyr)
+  with [letting a loan escape](../tests/soundness/ownership/destructor_fresh_loan.lyr).
+  One limit remains for returned inputs. With a logging destructor on
+  `payload` and `let keep : a -> a := | x -> x`, binding
+  `let held := keep (payload (u32 1)); u32 1` still gives N31 at
+  `drop`. Binding the same payload directly logs once and returns 1.
 - [Nested fields in destructors](../lyren/elaborate/owned_paths.md#moving-a-field)
   follow [chapter 26](../lyren/.x/spec/26-destruction.md#the-checked-interface).
   After `./x boot`, [replay](../lyren/.x/tests/reproduce.md)
