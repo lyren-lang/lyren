@@ -335,8 +335,25 @@ test('a vec in an arena grows past the old 256 KiB request heap', async () => {
   assert.deepEqual(api.grow_small(33), oom)
   const module = new WebAssembly.Module(readFileSync(dir + '/arena.wasm'))
   const { exports } = new WebAssembly.Instance(module, {})
-  // Node.js 22 crashes on a module with 1,024 or more pages.
-  assert.equal(exports.memory.buffer.byteLength, 1023 * 65536)
+  assert.ok(exports.memory.buffer.byteLength < 2.5 * 1024 * 1024)
+})
+
+test('a slice stays in place while a call makes the memory larger', async () => {
+  const src = fixtures + 'growing.lyr'
+  const app = await library('growing', src)
+  const { withSlice } = await import(pathToFileURL(dir + '/growing.js'))
+  const before = app.sum_of(10).value
+  withSlice(app, 'u32', 3, xs => {
+    xs.copyFrom([40, 50, 60])
+    const [small, large] = [app.sum_of(0).value, app.sum_of(3_000_000).value]
+    assert.equal(app.first(xs, 0).value, small + 40)
+    assert.equal(app.first(xs, 3_000_000).value, (large + 40) % 2 ** 32)
+    xs.set(0, xs.get(1) + xs.get(2))
+    assert.equal(app.first(xs, 6_000_000).ok, true)
+    assert.equal(xs.get(0), 110)
+  })
+  assert.equal(app.first(new Uint32Array([7]), 0).value, app.sum_of(0).value + 7)
+  assert.equal(app.sum_of(10).value, before)
 })
 
 test('unsupported shapes and collisions preserve previous outputs', () => {

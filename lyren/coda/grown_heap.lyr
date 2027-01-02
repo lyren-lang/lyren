@@ -1,0 +1,70 @@
+// The heap of a core library, which begins with nothing. Its first pages hold what is known
+// before the library runs, and the buffer of the host is the last of them. Each box and each
+// buffer of a vec comes from pages behind that, which the library asks the engine for when
+// it needs them. So a small input takes little memory, and a large one only ends with `oom`
+// if the engine gives no more.
+//
+// A host with a memory of its own can add pages to it, and those stay the pages of the host:
+// the heap has only the pages that its own requests gave. They stand behind the last ones
+// unless the host added some in between, and then the rest of the old ones stays unused.
+//
+// The module states its first pages alone. Its import `lyren:memory` stands for
+// `memory.grow`, see ../../coda/graph/growth.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let memory_call := 321
+
+// The first word of the header is the next free byte, and this one the end of the pages.
+let grown_end_off := 124
+
+let heap_grows : bytes -> bool :=
+  | o -> match core_library o with
+    | false -> false
+    | true  -> host_is_needed o memory_call
+
+// Count the first pages without the buffer of the host, and ask for the import.
+let grown_store_pages : bytes -> u32 -> u32 :=
+  | o front -> (
+    let _ := host_need o memory_call;
+    let _ := store_word o out_runs_off 0;
+    let _ := store_word o out_pages_off (larger 1 ((front + 65535) / 65536));
+    let _ := store_word o out_hstart_off 0;
+    store_word o out_hend_off 0
+  )
+
+// The next block of class k in the pages that are there, or in new ones. The import answers
+// with the addresses where the new pages begin and, in the upper half, end, or with 0. An
+// end at 4 GiB is 0, and the differences here are right all the same.
+let grown_emit_bump : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f k header bump none -> (
+    let take  := ir_new_ptr_block e f 1;
+    let more  := ir_empty_block e f;
+    let fits  := ir_empty_block e f;
+    let some  := ir_empty_block e f;
+    let _     := ir_enter_block f bump;
+    let next  := emit_const32 e f header 0;
+    let stop  := emit_const32 e f (header + grown_end_off) 0;
+    let at    := emit_load32 e f next 0;
+    let end   := emit_load32 e f stop 0;
+    let size  := emit_binary e f op_shl (emit_const32 e f 8 0) k 0;
+    let left  := emit_binary e f op_sub end at 0;
+    let _     := host_when e f (emit_binary e f op_lt_u left size 0) more fits;
+    let _     := ir_enter_block f fits;
+    let _     := ir_jump_one e f take at 0;
+    let _     := ir_enter_block f more;
+    let need  := emit_bin_k e f op_shr_u (file_plus e f size 65535) 16 0;
+    let pages := emit_rt_one e f memory_call need 1 0;
+    let start := emit_unary e f op_wrap pages 0;
+    let _     := host_when e f start some none;
+    let _     := ir_enter_block f some;
+    let high  := emit_binary e f op_shr_u pages (emit_const64 e f 32 0 0) 0;
+    let _     := emit_store32 e f stop (emit_unary e f op_wrap high 0) 0;
+    let joins := emit_binary e f op_eq start end 0;
+    let _     := ir_jump_one e f take (host_either e f joins at start) 0;
+    let _     := ir_enter_block     f take;
+    let block := ir_blk_args_vstart f take;
+    let _     := emit_store32 e f next (emit_binary e f op_add block size 0) 0;
+    ir_end_return f (ir_vlist_push e f block 0) 1
+  )

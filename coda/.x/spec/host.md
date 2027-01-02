@@ -47,7 +47,8 @@ The limit of 255 pages rises to 16,384 pages (1 GiB, as proposed incrementally i
 and up to 65,536 pages (4 GiB) on 64-bit native targets, with `1 <= memory <= 65536`. On
 Wasm32, flat memory is capped at `65536 - reserved_pages` whenever WASI exchange, stack,
 or object pages follow it (so total Wasm32 pages never exceed 65,536). An address stays
-an `i32`. Memory does not grow during a run. A page that nobody touches costs nothing
+an `i32`. Memory does not grow during a run, except for a core module of
+WebAssembly that [asks its engine for pages](../../graph/webassembly.md#a-memory-that-grows). A page that nobody touches costs nothing
 under Linux and in Wasm engines, so a program can ask for much. Another number of pages is
 T5 in a text and D7 in a module. A tool with less room answers `inconclusive room`.
 More than that takes [wide addresses](#11a-wide-addresses).

@@ -110,6 +110,20 @@ The internal `core` prefix ([Lyren core library builder](../../lyren/build/web/c
 
 Prefixing Wire v2 with `M` (77) requests an unshared `env.memory` import (min = module pages, no max; exports memory 0; records min as little-endian `u32` in `lyren.memory` custom section) for [host-supplied/growable memory](../../lyren/build/web/core.md#supply-memory-at-instantiation). Keeps [fixed-end checks](#checks-that-the-engine-makes). Use [`growing`](wanted.lyr) instead of `bare` (omits `checks`, `gather`, `seek`; keeps `loads` whose literal bounds stay valid). See [host_pages.coda](../../tests/compiler/coda/graph/modules/host_pages.coda) (`i` vs `2i` across 1 vs 2 pages).
 
+## A memory that grows
+
+A module can ask its engine for more pages. The import `wasm "lyren:memory" "grow" (i32) → i64`
+is no import in the output but a function of 62 bytes around `memory.grow`, see
+[growth.lyr](growth.lyr). It takes the pages that are needed and answers with the address where
+the new ones begin below and where they end above, or 0. The module states the pages at its
+start. As with imported memory, a request has to be `growing` or `small growing`, since an
+access can succeed behind the stated pages.
+
+The memory of the module itself gets a maximum of 2 GiB (4 if it starts with more than that).
+The compiler goes by this, so an access that did not trap still bounds its address, and sums
+with small numbers go into `offset`. `next_coda` uses it for the
+[heap of a core library](../../lyren/coda/grown_heap.lyr).
+
 ## Checks that the engine makes
 
 Wasm traps out-of-bounds accesses natively (only [host-paged commands](#what-a-host-needs-in-the-memory) bounds-check). [engine_checks.lyr](engine_checks.lyr) drops a `check` on an array index when the array's end aligns with memory end (enabled by `lift` flag `E`), allowing sums of sums and intervening stores (post-trap memory is [unobservable](../.x/spec/semantics.md#joined-checks)), blocking writes/calls:

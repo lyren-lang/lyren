@@ -135,7 +135,7 @@ JS
 )
 ```
 
-Expect `1 0.625 3 10` and `1 1.125 3 11`. Views stay valid across calls. Browsers can use `await WebAssembly.compileStreaming(fetch('./step.wasm'))` with `application/wasm`.
+Expect `1 0.625 3 10` and `1 1.125 3 11`. A view stays valid across calls of this library, which has no heap. Take a new one from `memory.buffer` behind a call that can [make the memory larger](#a-heap-that-grows). Browsers can use `await WebAssembly.compileStreaming(fetch('./step.wasm'))` with `application/wasm`.
 
 ## Choose a buffer size
 
@@ -180,7 +180,7 @@ JS
 )
 ```
 
-Expect `true 4194304 42`. `lyren.memory` stores the minimum 64 KiB page count (guest storage + page-rounded host buffer) as one little-endian `u32`; engines reject undersized or shared memory. To pre-fill before instantiation, use offset `(minimum - Math.ceil(bytes / 65536)) * 65536`, keeping earlier bytes zeroed and exclusive. Extra pages beyond `minimum` belong to the host; recreate views after `memory.grow` between calls (`host_buffer()` and guest heap stay unchanged).
+Expect `true 4194304 42`. `lyren.memory` stores the minimum 64 KiB page count (guest storage + page-rounded host buffer) as one little-endian `u32`; engines reject undersized or shared memory. To pre-fill before instantiation, use offset `(minimum - Math.ceil(bytes / 65536)) * 65536`, keeping earlier bytes zeroed and exclusive. Pages that the host adds with `memory.grow` belong to the host, also between two calls of a library whose [heap grows](#a-heap-that-grows), which only takes the pages that its own requests gave. Recreate views after either of them asked for more (`host_buffer()` stays unchanged).
 
 ## Ownership and representation
 
@@ -243,13 +243,27 @@ The guest has a 1 MiB bump heap for temporary values (joined text, recursive lis
 
 [core_library.lyr](../../coda/core_library.lyr) checks types: results/failure payloads must be scalars, unit, or tuples/options/results thereof; inputs may also be `str` or slices of those types; calls with `log` or `unsafe` retain storage (a host callback could re-export and keep a result). Other exports (e.g., returning/failing with `string`) can exhaust the heap across calls—reinstantiate when discarding results. A single call can still exhaust the heap (a list, a box or an interpolated text then fails with `oom`, which `attempt` can catch), a trap skips cleanup, and `--host-buffer` does not grow the heap.
 
-Boxes and vec buffers come from a separate heap behind the frames. In a
-module that uses it, Lyren's storage takes at least 1,007 pages. The default
-host buffer then brings the module to 1,023 pages (64 MiB). Node.js 22 fails
-on 1,024 or more. An `arena n` counts slots, not bytes, so it never
-grows this heap. A request that the heap or the arena cannot serve
-returns `oom`. The [arena test](../../../tests/compiler/wasm/core/js.test.mjs)
-grows a vec to four million elements and exceeds a small arena.
+### A heap that grows
+
+Boxes and the buffers of vecs come from another heap. It begins with no page and stands
+behind the host buffer, so a library starts with about 2 MiB, and 1 MiB of these is the
+default host buffer. A request that does not fit takes more pages from the engine with
+`memory.grow`, an eighth of the memory more than it needs, or only those if the engine
+refuses that. The library never gives a page back, but uses each block again.
+
+- **Limit.** The memory of the library itself can have 2 GiB. One that the host supplies can
+  have as much as its `maximum` says. A single buffer has at most 128 MiB, as everywhere.
+- **Refusal.** What the engine or the host does not give ends in `oom`, and the library still
+  works.
+- **Views.** After such a call the old `memory.buffer` is detached. The JS of `--js` takes care
+  of that, also for a slice of `withSlice`.
+- **Arenas.** An `arena n` counts slots, not bytes. A vec that is pushed to needs the slots of
+  each buffer that it had, so 20 million items take an arena of 67 million. Use
+  `vec.reserve` first if you know how many come.
+
+The [arena test](../../../tests/compiler/wasm/core/js.test.mjs)
+grows a vec to four million elements and exceeds a small arena, and the
+[growth test](../../../tests/compiler/wasm/core/library.test.mjs) has the cases of this list.
 
 ## TypeScript
 

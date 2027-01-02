@@ -10,6 +10,7 @@
 //   +108        i32 the innermost link of a handler, or 0, see links.lyr
 //   +112        i32 what work of a defer failed with, and its number, see lost_works.lyr
 //   +120        i32 the first box that a handler holds, or 0, see ask_holds.lyr
+//   +124        i32 the end of the pages of a core library, see grown_heap.lyr
 //   +128..+640  64 x 8-byte slots for top-level constant providers
 //               [cached_ptr, inline_counter]. A command without such a constant has none
 //
@@ -38,9 +39,6 @@ let req_prog_default_pages := 4096
 // 64 MiB but one page. A module of WASI has all of its pages from the start, and node 22
 // loses the ones of a module with 1,024 or more. A page costs nothing until it is used.
 let req_wasi_default_pages := 1023
-
-// The same 64 MiB for a core library with the default host buffer of 1 MiB.
-let req_core_default_pages := req_wasi_default_pages - 16
 
 let req_rt_alloc           := 27
 
@@ -328,12 +326,18 @@ let req_store_pages : bytes -> bytes -> u32 -> bool -> u32 :=
     let front     := round_up (base + room) 64 + workers_open o f * workers_stride;
     let min_pages := larger 1 ((front + 65535) / 65536);
     let asked     := load_word o out_req_pages_off;
-    let pages     := match true with
+    match core_library o with
+      | true  -> grown_store_pages o front
+      | false -> req_store_whole o f front min_pages asked prog
+  )
+
+let req_store_whole : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | o f front min_pages asked prog -> (
+    let pages := match true with
       | _ when 0 < asked        -> larger min_pages asked
       | _ when host_on_wasi o   -> larger min_pages (host_command_pages o)
       | _ when world_has_heap o -> larger min_pages req_wasi_default_pages
       | _ when prog             -> larger min_pages (req_program_pages o f)
-      | _ when core_library o   -> larger (min_pages + 4) req_core_default_pages
       | _                       -> larger (min_pages + 4) heap_pages;
     let units := match has_runs f with
       | true  -> fewest_pages < pages
@@ -408,7 +412,9 @@ let coda_emit_rt_req_alloc :
     let _      := ir_end_return f (ir_vlist_push e f head 0) 1;
     let _      := match units with
       | false -> (
-        let _ := coda_emit_req_bump e o f k hdr_base heap_start bump_b oom_b;
+        let _ := match heap_grows o with
+          | true  -> grown_emit_bump e f k hdr_base bump_b oom_b
+          | false -> coda_emit_req_bump e o f k hdr_base heap_start bump_b oom_b;
         let _ := ir_enter_block f oom_b;
         ir_end_return f (ir_vlist_push e f (emit_const_ptr e f 0 0) 0) 1
       )

@@ -172,7 +172,7 @@ function input({ type, fields, columns, element, stride, alignment }) {
       const loan = slices.get(value)
       if (loan === null) throw new TypeError('Slice has expired')
       if (loan) {
-        if (loan.host.buffer !== call.buffer) {
+        if (loan.host !== call.host) {
           throw new TypeError('Slice belongs to another instance')
         }
         if (loan.kind !== element.type) throw new TypeError('Wrong slice element type')
@@ -240,8 +240,17 @@ export async function instantiate({ wasm, write } = {}) {
   const instance = await WebAssembly.instantiate(module, { env: { write } })
   const guest = instance.exports
   const [base, size] = guest.host_buffer().map(n => n >>> 0)
-  const buffer = new DataView(guest.memory.buffer, base, size)
-  const host = { buffer, cursor: 0, busy: false }
+  // A call can make the memory larger, which takes the old view from its bytes.
+  let view = new DataView(guest.memory.buffer, base, size)
+  const host = {
+    cursor: 0,
+    busy: false,
+    get buffer() {
+      const { buffer } = guest.memory
+      if (view.buffer !== buffer) view = new DataView(buffer, base, size)
+      return view
+    },
+  }
   const app = Object.fromEntries(Object.entries(layout.exports).map(([name, fn]) => {
     const unit = fn.inputs.length === 1 && fn.inputs[0].type === 'unit' &&
       !fn.inputs[0].loan
@@ -252,7 +261,7 @@ export async function instantiate({ wasm, write } = {}) {
       if (host.busy) throw new Error('Cannot reenter this Wasm instance')
       host.busy = true
       try {
-        const call = { buffer, cursor: host.cursor, words: [] }
+        const call = { host, buffer: host.buffer, cursor: host.cursor, words: [] }
         for (let i = 0; i < inputs.length; i++) inputs[i](call, args[i], 0)
         return result(fn, guest[name](...call.words))
       } finally {

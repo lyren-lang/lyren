@@ -290,6 +290,60 @@ test('success and failure preserve earlier text and errors in imported memory', 
   assert.equal(length(reason), 'kept 4567'.length)
 })
 
+// What growing.lyr sums up, as its two functions do.
+function summed(n, factor, item) {
+  let sum = 0
+  for (let i = 0; i < n; i++) sum = (Math.imul(sum, factor) + item(i)) >>> 0
+  return sum
+}
+
+test('the heap of a library takes pages from the engine when it needs them', () => {
+  const src = 'tests/compiler/wasm/core/growing.lyr'
+  const path = dir + '/growing.wasm'
+  const spread = n => summed(n, 31, i => i ^ 0x5a5a5a5a)
+  const check = ({ sum_of, chained }, count) => {
+    for (const n of [0, 1, 1000, count]) {
+      assert.deepEqual(sum_of(n).map(x => x >>> 0), [0, spread(n)])
+      assert.deepEqual(chained(n).map(x => x >>> 0), [0, summed(n, 7, i => i)])
+    }
+  }
+  const own = build('--wasm-core', src, '--out', path)
+  assert.equal(own.status, 0, own.stderr)
+  const module = new WebAssembly.Module(readFileSync(path))
+  assert.deepEqual(WebAssembly.Module.imports(module), [])
+  const { exports } = new WebAssembly.Instance(module)
+  // One MiB for temporary values, one for the host, and the pages between them.
+  assert.ok(exports.memory.buffer.byteLength < 2.5 * 1024 * 1024)
+  check(exports, 1_000_000)
+  // 80 MB of items in a buffer of 128 MiB, behind the one that it replaces.
+  assert.deepEqual(exports.sum_of(20_000_000).map(x => x >>> 0), [0, spread(20_000_000)])
+
+  const shared = build('--wasm-core', '--import-memory', src, '--out', path)
+  assert.equal(shared.status, 0, shared.stderr)
+  const host = new WebAssembly.Module(readFileSync(path))
+  const [layout] = WebAssembly.Module.customSections(host, 'lyren.memory')
+  const initial = new DataView(layout).getUint32(0, true)
+  const supplied = maximum => {
+    const memory = new WebAssembly.Memory({ initial, maximum })
+    return new WebAssembly.Instance(host, { env: { memory } }).exports
+  }
+  // Pages that the host adds between two calls stay its own.
+  const beside = supplied()
+  check(beside, 1000)
+  const mine = beside.memory.grow(3) * 65536
+  new Uint8Array(beside.memory.buffer, mine, 3 * 65536).fill(0xab)
+  check(beside, 300_000)
+  assert.ok(new Uint8Array(beside.memory.buffer, mine, 3 * 65536).every(x => x === 0xab))
+  // A limit of the host ends in oom, and what fits still works.
+  const narrow = supplied(initial + 64)
+  check(narrow, 100_000)
+  assert.deepEqual(narrow.sum_of(4_000_000), [1, 0])
+  check(narrow, 100_000)
+  const none = supplied(initial)
+  assert.deepEqual(none.sum_of(1), [1, 0])
+  assert.deepEqual(none.sum_of(0), [0, 0])
+})
+
 test('a library copies a borrowed text into one of its own', () => {
   const { copied, copied_twice, memory, host_buffer } = calls()
   const [base] = host_buffer()
