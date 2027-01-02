@@ -196,7 +196,9 @@ ending each layout); the driver batches [raw texts](#programs-in-raw-texts) in g
 - **Error recovery.** Top-level declarations containing missing or error nodes are
   returned byte-for-byte (with preceding whitespace/comments, and trailing text if last)
   while valid sibling declarations format normally with exit 0
-  ([recovered.in](../../tests/compiler/fmt/recovered.in)). No rule below touches broken
+  ([recovered.in](../../tests/compiler/fmt/recovered.in)). An indented `let` behind a
+  broken declaration counts as its local one, as after a first line without its `:=`,
+  and keeps its bytes too. No rule below touches broken
   declarations, single-broken-declaration files, recovered bare expressions, or
   `=`-style S0 declarations (S0 rev 7 valid as full dialect formats under `--dialect
   full`).
