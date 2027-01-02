@@ -32,8 +32,9 @@ must be new. The unit, the table and the object of each program stay there.
 `coda_next`, `coda_limits`, `coda_workers`, `coda_api`, `evidence`, `binders`,
 `theorems`, `proofs` and `judgments` run only if you name them. Four words stand for a
 group: `sources` for these, `cli` for the five parts of the commands, `others` for the rest
-and `every` for all. CI runs `cli`, `others` and the tools of Coda on a Mac each, and once a
-week `sources` on a fourth. All of them together need more memory than a runner has.
+and `every` for all. CI runs the commands one after the other, `others` and the tools of
+Coda on a Mac each, and once a week `sources` on a fourth. A runner that gets too many of
+them at once stops to answer.
 
 To check the space taken by child streams, run `tables` in a directory with a
 128-byte absolute path. The paths of the programs and the buffers for both
