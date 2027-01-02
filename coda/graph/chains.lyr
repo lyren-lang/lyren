@@ -1,0 +1,445 @@
+// Fold two-block integer comparison chains that share one outgoing arm into a
+// single range, masked range, masked equality, or bitwise-OR zero test.
+//
+// Each match rewrites the second block's 2-way switch via `regroup.with_chain`
+// and redirects the first block straight to the second. The second block must
+// have a single arrival, no block parameters, and only pure non-trapping
+// instructions before its switch.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+let env.package.graph.cells
+let env.package.graph.words
+let env.package.graph.code
+let env.package.graph.flow
+let env.package.graph.number
+let env.package.graph.stand
+let env.package.graph.arms
+let env.package.graph.regroup
+let env.package.graph.pen
+let env.package.graph.graft
+
+let kind_range        := 1
+
+let kind_masked_range := 2
+
+let kind_pair_zero    := 3
+
+let kind_masked_eq    := 4
+
+// Normalized condition under which a 2-way switch takes its COMMON arm.
+let pred := (
+  | none
+  | eq_lit   (u32, u32)
+  | ne_zero  u32
+  | lt_lit   (bool, u32, u32)
+  | gt_lit   (bool, u32, u32)
+  | in_range (u32,  u32, u32)
+)
+
+// Try folding the 2-way switch at `at` in block `n` with its successor block.
+// Return 1 when folded and 0 otherwise.
+let {pub} fold : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at way other -> match has_room b with
+    | false -> 0
+    | true  -> match try_dir b n at way other false with
+      | 1 -> 1
+      | _ -> try_dir b n at other way true
+
+// Emit the replacement instructions for a switch marked `regroup.with_chain`.
+// Return (next_to, next_value, key_num, case_val, yes_is_first).
+let {pub} emit : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, bool) :=
+  | b at to value -> (
+    let note := stand.note_place b at;
+    match cells.load b note with
+      | k when k = kind_range        -> emit_range_note        b note to value
+      | k when k = kind_masked_range -> emit_masked_range_note b note to value
+      | k when k = kind_pair_zero    -> emit_pair_zero_note    b note to value
+      | _                            -> emit_masked_eq_note    b note to value
+  )
+
+let has_room : bytes -> bool :=
+  | b -> cells.load b places.value_count + 6 * flow.order b 0 < places.value_room
+
+let try_dir : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b n at next_edge common_edge common_is_way -> (
+    let b2 := cells.load b next_edge;
+    match valid_second b n b2 next_edge with
+      | false -> 0
+      | true  -> (
+        let end2 := flow.ending b b2;
+        let way2 := end2 + 10;
+        let oth2 := code.after_edge b way2;
+        match true with
+          | _ when 0 < arms.compare b 0 common_edge way2 ->
+            combine b n at next_edge common_edge common_is_way end2 true
+          | _ when 0 < arms.compare b 0 common_edge oth2 ->
+            combine b n at next_edge common_edge common_is_way end2 false
+          | _                                            -> 0
+      )
+  )
+
+let valid_second : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n b2 next_edge -> match true with
+    | _ when b2 = 0 -> false
+    | _ when b2 = n -> false
+    | _ when 0 < cells.load b (next_edge + 2)        -> false
+    | _ when 0 < cells.load b (arms.arrivals b2) - 1 -> false
+    | _ when 0 < cells.load b (flow.start b b2)      -> false
+    | _ when 0 < stand.way b b2 -> false
+    | _ -> (
+      let end2 := flow.ending b b2;
+      match true with
+        | _ when 0 < code.operation b end2 - 24  -> false
+        | _ when 0 < cells.load b (end2 + 4) - 1 -> false
+        | _ when 0 < stand.mark_of b end2        -> false
+        | _ -> pure_block b (flow.start b b2 + 2) end2 0
+    )
+
+// Allow only pure, non-trapping integer ops (and literals) in the second block,
+// bounded to at most 4 non-literal instructions.
+let pure_block : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop count -> match at = stop with
+    | true  -> true
+    | false -> (
+      let op := code.operation b at;
+      match true with
+        | _ when op = 0    -> pure_block b (code.after b at) stop count
+        | _ when 3 < count -> false
+        | _ when is_pure_int b at op ->
+          pure_block b (code.after b at) stop (count + 1)
+        | _                          -> false
+    )
+
+let is_pure_int : bytes -> u32 -> u32 -> bool :=
+  | b at op -> match code.type b at < 2 with
+    | false -> false
+    | true  -> match op - 1 < 3 with
+      | true  -> true
+      | false -> op - 8 < 13
+
+let combine :
+  bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> bool -> u32 :=
+  | b n at next_edge common_edge common_is_way end2 common_is_way2 -> (
+    let p1 := decode_pred b at   common_is_way;
+    let p2 := decode_pred b end2 common_is_way2;
+    match record b end2 common_is_way2 p1 p2 with
+      | false -> 0
+      | true  -> (
+        let _ := stand.set_way b n next_edge;
+        let _ := arms.drop b common_edge;
+        let _ := regroup.move_to b end2 regroup.with_chain;
+        let _ := stand.shape b;
+        1
+      )
+  )
+
+// Decode the condition under which a 2-way switch `sw` takes its COMMON arm.
+let decode_pred : bytes -> u32 -> bool -> pred :=
+  | b sw common_is_way -> (
+    let key := cells.load  b (sw + 2);
+    let k   := cells.load4 b (sw + 6);
+    let d   := stand.definition b key;
+    match true with
+      | _ when d = 0 -> direct_pred key k common_is_way
+      | _ when 1 < k -> direct_pred key k common_is_way
+      | _ -> (
+        let common_is_one := match k with
+          | 0 -> number.misses common_is_way
+          | _ -> common_is_way;
+        let found := cmp_pred b d common_is_one;
+        match found with
+          | none -> direct_pred key k common_is_way
+          | _    -> found
+      )
+  )
+
+let direct_pred : u32 -> u32 -> bool -> pred :=
+  | key k common_is_way -> match common_is_way with
+    | true  -> eq_lit (key, k)
+    | false -> match k with
+      | 0 -> ne_zero key
+      | _ -> none
+
+let cmp_pred : bytes -> u32 -> bool -> pred :=
+  | b d common_is_one -> match code.type b d with
+    | 0 -> (
+      let op := code.operation b d;
+      let x  := cells.load b (d + 2);
+      let y  := cells.load b (d + 4);
+      match op with
+        | 14 -> eq_cmp_pred b x y common_is_one
+        | 15 -> eq_cmp_pred b x y (number.misses common_is_one)
+        | 16 -> lt_cmp_pred b false x y common_is_one
+        | 17 -> lt_cmp_pred b true  x y common_is_one
+        | _  -> none
+    )
+    | _ -> none
+
+let eq_cmp_pred : bytes -> u32 -> u32 -> bool -> pred :=
+  | b x y is_eq -> match true with
+    | _ when stand.is_i32_literal b y ->
+      eq_lit_pred x (stand.word_of b y) is_eq
+    | _ when stand.is_i32_literal b x ->
+      eq_lit_pred y (stand.word_of b x) is_eq
+    | _                               -> none
+
+let eq_lit_pred : u32 -> u32 -> bool -> pred :=
+  | v c is_eq -> match is_eq with
+    | true  -> eq_lit (v, c)
+    | false -> match c with
+      | 0 -> ne_zero v
+      | _ -> none
+
+let lt_cmp_pred : bytes -> bool -> u32 -> u32 -> bool -> pred :=
+  | b signed x y common_is_one -> match common_is_one with
+    | true  -> match true with
+      | _ when stand.is_i32_literal b y ->
+        lt_one_rhs b signed x (stand.word_of b y)
+      | _ when stand.is_i32_literal b x ->
+        gt_lit (signed, y, stand.word_of b x)
+      | _                               -> none
+    | false -> match signed with
+      | true  -> none
+      | false -> match stand.is_i32_literal b x with
+        | true  -> range_from_shifted b y (stand.word_of b x)
+        | false -> none
+
+let lt_one_rhs : bytes -> bool -> u32 -> u32 -> pred :=
+  | b signed x c -> match signed with
+    | true  -> lt_lit (true, x, c)
+    | false -> match c with
+      | 0 -> lt_lit (false, x, 0)
+      | _ -> (
+        let found := range_from_shifted b x (c - 1);
+        match found with
+          | none -> lt_lit (false, x, c)
+          | _    -> found
+      )
+
+// Recognize `t = v - lo` or `t = v + (-lo)` for `in_range (v, lo, span)`.
+let range_from_shifted : bytes -> u32 -> u32 -> pred :=
+  | b t span -> (
+    let d := stand.definition b t;
+    match true with
+      | _ when d = 0             -> none
+      | _ when 0 < code.type b d -> none
+      | _ -> (
+        let x := cells.load b (d + 2);
+        let y := cells.load b (d + 4);
+        match code.operation b d with
+          | 2 when stand.is_i32_literal b y ->
+            in_range (x, stand.word_of b y, span)
+          | 1 when stand.is_i32_literal b y ->
+            in_range (x, neg32 (stand.word_of b y), span)
+          | 1 when stand.is_i32_literal b x ->
+            in_range (y, neg32 (stand.word_of b x), span)
+          | _                               -> none
+      )
+  )
+
+let record : bytes -> u32 -> bool -> pred -> pred -> bool :=
+  | b end2 cw2 p1 p2 -> match p1 with
+    | lt_lit (s1, v1, lo)     -> match p2 with
+      | gt_lit (s2, v2, hi) -> record_range b end2 cw2 s1 s2 v1 v2 lo hi
+      | _                   -> false
+    | gt_lit (s1, v1, hi)     -> match p2 with
+      | lt_lit (s2, v2, lo) -> record_range b end2 cw2 s1 s2 v1 v2 lo hi
+      | _                   -> false
+    | in_range (v1, lo1, sp1) -> match p2 with
+      | in_range (v2, lo2, sp2) ->
+        record_masked_range b end2 cw2 v1 v2 lo1 lo2 sp1 sp2
+      | _                       -> false
+    | ne_zero x -> match p2 with
+      | ne_zero y -> record_pair_zero b end2 cw2 x y
+      | _         -> false
+    | eq_lit (v1, a) -> match p2 with
+      | eq_lit (v2, c) -> record_masked_eq b end2 cw2 v1 v2 a c
+      | _              -> false
+    | none -> false
+
+let record_range :
+  bytes -> u32 -> bool -> bool -> bool -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b end2 cw2 s1 s2 v1 v2 lo hi -> match true with
+    | _ when number.misses (same_bool s1 s2)    -> false
+    | _ when number.misses (stand.same b v1 v2) -> false
+    | _ when number.misses (in_order s1 lo hi)  -> false
+    | _ -> (
+      let span := sub32 hi lo;
+      match span = 4294967295 with
+        | true  -> false
+        | false -> (
+          let note := stand.note_place b end2;
+          let _    := cells.store b note kind_range;
+          let _    := cells.store  b (note + 2) v1;
+          let _    := cells.store4 b (note + 4) lo;
+          let _    := cells.store4 b (note + 8) span;
+          let _    := cells.store b (note + 12) (number.truth cw2);
+          true
+        )
+    )
+
+let record_masked_range :
+  bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b end2 cw2 v1 v2 lo1 lo2 sp1 sp2 -> (
+    let diff := xor32 lo1 lo2;
+    let mask := 4294967295 - diff;
+    let lo   := and32 lo1 mask;
+    match true with
+      | _ when number.misses (sp1 = sp2)          -> false
+      | _ when number.misses (stand.same b v1 v2) -> false
+      | _ when number.misses (is_pow2 diff)       -> false
+      | _ when number.misses (sp1 < diff)         -> false
+      | _ when number.misses (and32 lo (diff - 1) + sp1 < diff) -> false
+      | _ -> (
+        let note := stand.note_place b end2;
+        let _    := cells.store b note kind_masked_range;
+        let _    := cells.store  b (note + 2)  v1;
+        let _    := cells.store4 b (note + 4)  mask;
+        let _    := cells.store4 b (note + 8)  lo;
+        let _    := cells.store4 b (note + 12) sp1;
+        let _    := cells.store b (note + 16) (number.truth cw2);
+        true
+      )
+  )
+
+let record_pair_zero : bytes -> u32 -> bool -> u32 -> u32 -> bool :=
+  | b end2 cw2 x y -> match stand.same b x y with
+    | true  -> false
+    | false -> (
+      let note := stand.note_place b end2;
+      let _    := cells.store b note kind_pair_zero;
+      let _    := cells.store b (note + 2) x;
+      let _    := cells.store b (note + 4) y;
+      let _    := cells.store b (note + 6) (number.truth cw2);
+      true
+    )
+
+let record_masked_eq : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b end2 cw2 v1 v2 a c -> (
+    let diff := xor32 a c;
+    match true with
+      | _ when number.misses (stand.same b v1 v2) -> false
+      | _ when number.misses (is_pow2 diff)       -> false
+      | _ -> (
+        let mask := 4294967295 - diff;
+        let lo   := and32 a mask;
+        let note := stand.note_place b end2;
+        let _    := cells.store b note kind_masked_eq;
+        let _    := cells.store  b (note + 2) v1;
+        let _    := cells.store4 b (note + 4) mask;
+        let _    := cells.store4 b (note + 8) lo;
+        let _    := cells.store b (note + 12) (number.truth cw2);
+        true
+      )
+  )
+
+let emit_range_note : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, bool) :=
+  | b note to value -> (
+    let x    := graft.number_of b (cells.load b (note + 2));
+    let lo   := cells.load4 b (note + 4);
+    let span := cells.load4 b (note + 8);
+    let cw2  := cells.load b (note + 12) = 1;
+    let (mid, next, key) := emit_range_ops b x lo span to value;
+    (mid, next, key, 0, number.misses cw2)
+  )
+
+let emit_masked_range_note :
+  bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, bool) :=
+  | b note to value -> (
+    let x    := graft.number_of b (cells.load b (note + 2));
+    let mask := cells.load4 b (note + 4);
+    let lo   := cells.load4 b (note + 8);
+    let span := cells.load4 b (note + 12);
+    let cw2  := cells.load b (note + 16) = 1;
+    let p1   := pen.number b 0 mask to;
+    let p2   := pen.three b 8 x value p1;
+    let (mid, next, key) := emit_range_ops b (value + 1) lo span p2 (value + 2);
+    (mid, next, key, 0, cw2)
+  )
+
+let emit_range_ops : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b x lo span to value -> match lo with
+    | 0 -> (
+      let p1 := pen.number b 0 span to;
+      let p2 := pen.three b 16 value x p1;
+      (p2, value + 2, value + 1)
+    )
+    | _ when lo < 2147483648 -> (
+      let p1 := pen.number b 0 lo to;
+      let p2 := pen.three b 2 x value p1;
+      let p3 := pen.number b 0 span p2;
+      let p4 := pen.three b 16 (value + 2) (value + 1) p3;
+      (p4, value + 4, value + 3)
+    )
+    | _ -> (
+      let p1 := pen.number b 0 (neg32 lo) to;
+      let p2 := pen.three b 1 x value p1;
+      let p3 := pen.number b 0 span p2;
+      let p4 := pen.three b 16 (value + 2) (value + 1) p3;
+      (p4, value + 4, value + 3)
+    )
+
+let emit_pair_zero_note :
+  bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, bool) :=
+  | b note to value -> (
+    let x   := graft.number_of b (cells.load b (note + 2));
+    let y   := graft.number_of b (cells.load b (note + 4));
+    let cw2 := cells.load b (note + 6) = 1;
+    let p1  := pen.three b 9 x y to;
+    (p1, value + 1, value, 0, number.misses cw2)
+  )
+
+let emit_masked_eq_note :
+  bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, bool) :=
+  | b note to value -> (
+    let x    := graft.number_of b (cells.load b (note + 2));
+    let mask := cells.load4 b (note + 4);
+    let lo   := cells.load4 b (note + 8);
+    let cw2  := cells.load b (note + 12) = 1;
+    let p1   := pen.number b 0 mask to;
+    let p2   := pen.three b 8 x value p1;
+    (p2, value + 2, value + 1, lo, cw2)
+  )
+
+let same_bool : bool -> bool -> bool :=
+  | a b -> match a with
+    | true  -> b
+    | false -> number.misses b
+
+let in_order : bool -> u32 -> u32 -> bool :=
+  | signed lo hi -> match signed with
+    | false -> number.misses (hi < lo)
+    | true  -> number.misses (flip32 hi < flip32 lo)
+
+let flip32 : u32 -> u32 :=
+  | x -> match x < 2147483648 with
+    | true  -> x + 2147483648
+    | false -> x - 2147483648
+
+let sub32 : u32 -> u32 -> u32 :=
+  | a b -> (
+    let (_, d, _) := number.pair 2 0 a 0 b 0;
+    d
+  )
+
+let neg32 : u32 -> u32 :=
+  | x -> sub32 0 x
+
+let and32 : u32 -> u32 -> u32 :=
+  | a b -> (
+    let (_, d, _) := number.pair 8 0 a 0 b 0;
+    d
+  )
+
+let xor32 : u32 -> u32 -> u32 :=
+  | a b -> (
+    let (_, d, _) := number.pair 10 0 a 0 b 0;
+    d
+  )
+
+let is_pow2 : u32 -> bool :=
+  | x -> match x with
+    | 0 -> false
+    | _ -> and32 x (x - 1) = 0
