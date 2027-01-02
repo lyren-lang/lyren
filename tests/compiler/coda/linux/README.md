@@ -229,8 +229,10 @@ In [turned_lanes](../graph/modules/turned_lanes.coda) `reversed` turns the bytes
 lanes of 16, 32, 64 and 128 bits, and `halves` also moves lanes between the two halves.
 Each shuffle of `others` misses such an order by little: a pair comes from the other input,
 one lane from the other half, one pair keeps its order, or the last byte is another one.
-[turned_lanes_new](../graph/modules/turned_lanes_new.coda) has the first two again in functions
-that need AVX2, and asks the processor before it takes them.
+The first two entries in this module also run through [features.txt](features.txt).
+Give that table the plain module. [needing.lyr](../graph/needing.lyr) adds
+`!need(x64.avx2)` to its second copy of every function. A function that already
+has it would get two such clauses and fail assembly before either path runs.
 
 Every target runs [features.txt](../graph/runs.md), whose functions
 [need AVX2](../../../../coda/graph/features.md) behind a test. `asks` says whether the
