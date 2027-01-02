@@ -18,12 +18,12 @@ lyr run lyren/std/examples/photos.lyr
 | [notes](notes.lyr) | Turns lines of JSON into a table of Markdown and into CSV | [json](../src/json.md), [csv](../encoding/csv/README.md), [fmt](../src/fmt.md) |
 | [appointments](appointments.lyr) | Confirms daily appointments that have a single UTC time | [calendar](../time/README.md#the-calendar), [clock](../time/README.md), [zone](../time/zone.md) |
 | [photos](photos.lyr) | Gives files a name that starts with their date, and tells of dates that do not exist | [regex](../regex/README.md), [calendar](../time/README.md#the-calendar), [path](../fs/path.md) |
-| [ignored](ignored.lyr) | Applies the last matching ignore rule, as in the [S0 example](s0/ignored.lyr) | [pattern](../src/text.md#globs), [text](../src/text.md) |
+| [ignored](ignored.lyr) | Applies the last matching ignore rule | [pattern](../src/text.md#globs), [text](../src/text.md) |
 | [setting](setting.lyr) | Changes the first matching setting or adds it, then shows a unified diff with one line of context | [diff](../src/diff.md), [text](../src/text.md) |
 | [proposals](proposals.lyr) | Tries a series of edits on a newer copy and undoes them in reverse order | [diff and patch](../src/diff.md#applying-a-unified-diff), [list](../src/list.md) |
 
-[feed](feed.lyr) reads the simple channel and item elements of the
-[original feed](s0/feed.lyr). A field can mix text and CDATA sections.
+[feed](feed.lyr) reads the channel and item elements of an RSS feed.
+A field can mix text and CDATA sections.
 Only ordinary text uses the five predefined XML entities and decimal or
 hexadecimal character references. The example escapes titles for text and
 links for quoted attributes. A malformed link or a scheme other than
@@ -73,27 +73,26 @@ A literal CR or CRLF in a title becomes one LF, including in CDATA.
 A reference such as `&#13;` still gives a CR. In `A` followed by a CR,
 `<!-- note -->`, an LF and `B`, the two line breaks stay separate.
 
-[guest_book](guest_book.lyr) passes the same request bytes as the
-[S0 guest book](s0/guest_book.lyr) to `http.talk`. The example reads a simple
-name cookie and splits the form before decoding it, so `%26` in a message stays
-part of the message. A [template](../src/template.md) inserts the escaped
+[guest_book](guest_book.lyr) passes an HTTP request to `http.talk`.
+It reads a name cookie and splits the form before decoding it, so `%26` in a
+message stays part of the message. A [template](../src/template.md) inserts the escaped
 name and message as text. The HTTP writer counts the escaped body, including its
-last newline. The two versions print the same 137 bytes.
+last newline. The response takes 137 bytes.
 
-In either guest book, try `theme=dark; name = Mio` as the cookie and
+Try `theme=dark; name = Mio` as the cookie and
 `words&words=second&stars=12` as the 27-byte form. The guest is still Mio.
 The first `words` has an empty value, so the message stays empty.
 The same holds for `%77ords&words=ok` (16 bytes). A bare `%` cannot spell
-`words`, so `%&words=ok` (10 bytes) shows `ok`. The full example still rejects
+`words`, so `%&words=ok` (10 bytes) shows `ok`. The server rejects
 a malformed escape in an assigned value such as `words=%` with HTTP 400.
 
-[login](login.lyr) reads the 303 response from the [S0 example](s0/login.lyr).
+[login](login.lyr) reads a 303 response with two cookies.
 It follows a relative link on the same server. The fragment stays out of the
 request, the port stays in the Host field and only the root cookie goes to
 `/home`. A cookie for `/admin` would also go to `/admin/users`, but it would
 stay out of a request for `/administrator`.
 
-Try `Path=/; Path=other` on the session cookie in both programs. The last
+Try `Path=/; Path=other` on the session cookie. The last
 path is relative, so the cookie belongs to the original directory, `/account`.
 The request to `/home` has an empty Cookie field. Change the link from
 `../home` to `home` and the request to `/account/home` carries the session.
@@ -101,18 +100,18 @@ The request to `/home` has an empty Cookie field. Change the link from
 Change `admin=0` to `admin=Earl Grey` and leave its path at `/admin`.
 The request to `/home` still carries the session. Set the admin path to
 `/` and the Cookie field is empty. The space keeps the pair from being
-sent, and the [S0 writer](../wire/http/cookie.lyr) requires every selected
-pair to fit. With `admin=Earl%20Grey`, both pairs go through.
+sent, and the writer requires every selected pair to fit.
+With `admin=Earl%20Grey`, both pairs go through.
 
 [letter](letter.lyr) adds a folded
 [extended filename](../src/mime.md#extended-parameters)
-to the [original mail](s0/letter.lyr). The report shows `茶の葉.csv`.
+to a CSV attachment. The report shows `茶の葉.csv`.
 Replace the starred value with `utf-8''%FF` or `utf-8''%0A`. Both give
 `?`, one for invalid UTF-8 and one for a line break in a cell.
 
-Remove the starred parameter, leaving the empty line before the body.
-Now the name is `menu.csv`. Try `filename="menu;2.csv"` in the attachment
-header. The semicolon belongs to the name. If two parameters have the same
+[letter_spec.lyr](letter_spec.lyr) sends only a quoted filename. The report
+shows `menu.csv`. Try `filename="menu;2.csv"` in the attachment header.
+The semicolon belongs to the name. If two parameters have the same
 name, the first one counts, even when its value is empty.
 The [media reader](../src/mime.md#media-types) checks the whole field.
 Append `; broken` to the CSV type or disposition. A malformed type gives
@@ -139,15 +138,14 @@ The CSV attachment has six, including its newline. The example counts Base64
 output as bytes so that an attachment need not be text. See the
 [multipart reader](../src/mime.md#multipart-mail) for the byte ranges of parts.
 
-The full example reads boundary lines with CRLF or LF. Spaces and tabs may
+The parser reads boundary lines with CRLF or LF. Spaces and tabs may
 follow the opening or closing marker. Try `--b 1\t\r\n` before the CSV
 attachment and `--b 1-- \r\n` after it. The table stays the same.
 A line before the first boundary or after the closing one is outside
 the parts. Inside a part, `See --b 1` and `--b 1 more` are body text.
 
 With just the ordinary name, replace the space before `filename` with `\r\n\t`
-in both versions of the letter. The name stays `menu.csv` because a tab can
-continue a header.
+in the attachment. The name stays `menu.csv` because a tab can continue a header.
 In the body, replacing `is =\r\nopen` with `is\r\n\topen` changes 14 bytes to
 16. The line break and tab belong to the text.
 
@@ -165,8 +163,7 @@ ASCII digit makes the whole prefix ineligible. In the [cases](photos_spec.lyr),
 The directory prefix and everything after the year stay byte for byte the
 same, including repeated slashes and the first character of the caption.
 
-[ignored](ignored.lyr) keeps each path in its own array slot, as the
-[S0 program](s0/ignored.lyr) does with a list. It also tries
+[ignored](ignored.lyr) keeps each path in its own array slot. It tries
 `out/old copy.txt`. The rule `out/**` excludes the whole path. Splitting it
 at the space would print an extra `copy.txt` in the transcript.
 
@@ -178,18 +175,16 @@ name rule. A final slash leaves an empty name. Try `out/**` against `out`
 and `out/` in the [paired cases](ignored_spec.lyr). Only the latter has a
 component after `out`.
 
-Append `!main.o\r` to the rules in both programs. The return belongs to
+Append `!main.o\r` to the rules. The return belongs to
 the pattern, so `*.o` still excludes `main.o`. End the rule with `\r\n` or
 `\n` instead and `main.o` appears just after `main.c`.
 
-The programs in [s0](s0) read an empty input, as in
-`lyr run lyren/std/examples/s0/feed.lyr < /dev/null`. The [S0 version of
-setting](s0/setting.lyr) prints the same diff, including the final newline.
-Try `name = demo\r` as the file in both programs. The added line starts with
+[setting](setting.lyr) prints a diff, including the final newline.
+Try `name = demo\r` as the input file. The added line starts with
 `+name = demo\r\n` because a lone carriage return belongs to the name line.
 With `name = demo\r\n` as input, the added line ends in just `\n`.
 
-The [full example](setting.lyr) folds over the lines once. Each step
+The example folds over the lines once. Each step
 writes one line and keeps a flag that records whether it changed a key.
 After the first match, later definitions pass through unchanged. A file
 ending in a bare return gets an extra CRLF before the fold so that
@@ -240,7 +235,6 @@ and check the last nanosecond of the affected interval.
 
 ## Run the examples
 
-[transcript.txt](transcript.txt) and [s0/transcript.txt](s0/transcript.txt) have the
-output of all of them. The
-[tests of the command line](../../../.x/cli_tests.lyr) run them again and compare, so
-write the new output into it after a change.
+[transcript.txt](transcript.txt) records the output of the examples with the
+evaluator and the native compiler. The [command-line tests](../../../.x/cli_tests.lyr)
+compare each run with this file. Update it when the expected output changes.
