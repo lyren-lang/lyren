@@ -7,7 +7,7 @@
 // number everywhere below, and 0 on the thread that runs main. Nobody hands it on:
 //
 //   frame    base + room + number * workers_stride
-//   header   base - req_hdr_size - number * 1024
+//   header   base - req_hdr_size - number * 1024, both twice as large for wide addresses
 //
 // The stride has to be there before the room of the module is known. If the room is larger,
 // the program starts no worker, which chapter 29 permits for every n.
@@ -38,8 +38,7 @@ let op_wake  := 103
 
 // Decide this before anything is lowered, and make room for the headers. What tasks on two
 // threads could change without an order keeps the unit on one: a provider among the
-// constants, and a failure that waits for a race. A caller
-// that says how much memory there is gets no second region either.
+// constants, and a failure that waits for a race.
 let workers_plan : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
     let _ := store_word f fr_workers_off 0;
@@ -49,11 +48,11 @@ let workers_plan : bytes -> bytes -> bytes -> bytes -> u32 :=
       | _ when opposite (st_on f)      -> 0
       | _ when sep_is_object f         -> 0
       | _ when opposite (load_word o out_target_off = target_linux) -> 0
-      | _ when 0 < load_word o out_replay_off    -> 0
-      | _ when 0 < load_word o out_req_pages_off -> 0
-      | _ when 0 < load_word f st_lost_off       -> 0
-      | _ when workers_shares e 0                -> 0
-      | _ -> match workers_asked b e syntax_node_base (load_word b 20) 0 with
+      | _ when 0 < load_word o out_replay_off -> 0
+      | _ when 0 < load_word f st_lost_off    -> 0
+      | _ when workers_shares e 0             -> 0
+      | _ -> match workers_asked b e syntax_node_base (load_word b 20) 0
+        |> workers_fit o with
         | 0    -> 0
         | most -> (
           let _ := store_word f fr_workers_off most;
@@ -72,11 +71,20 @@ let workers_plan : bytes -> bytes -> bytes -> bytes -> u32 :=
         )
   )
 
+// Each worker has 16 MiB for its frames. They take half of a stated memory at most, so a
+// small one has fewer workers, or none.
+let workers_fit : bytes -> u32 -> u32 :=
+  | o most -> match load_word o out_req_pages_off with
+    | 0     -> most
+    | pages -> match fewer most (1 + pages / 2 / (workers_stride / 65536)) with
+      | 1    -> 0
+      | some -> some
+
 // The headers of the workers, behind what all threads log.
 let workers_room : bytes -> u32 :=
   | f -> match workers_of f with
     | 0    -> 0
-    | most -> (most - 1) * workers_header + logs_room f
+    | most -> (most - 1) * wide_word f workers_header + logs_room f
 
 let workers_shares : bytes -> u32 -> bool :=
   | e i -> match i < declaration_count e with
@@ -122,8 +130,8 @@ let emit_header : bytes -> bytes -> u32 -> u32 -> u32 :=
       | false -> own
       | true  -> (
         let far := emit_binary e f op_shl (emit_worker e f at)
-          (emit_const32 e f 7 at) at;
-        emit_binary e f op_sub own far at
+          (emit_const32 e f (7 + wide_bit_f f) at) at;
+        ptr_sub_off e f own far at
       )
   )
 
@@ -149,7 +157,7 @@ let emit_frames : bytes -> bytes -> u32 -> u32 -> u32 :=
       | true  -> (
         let bits := emit_bin_k e f op_and room worker_bits at;
         let far  := emit_bin_k e f op_shl bits 21 at;
-        emit_binary e f op_add own far at
+        ptr_add_u32 e f own far at
       )
   )
 
@@ -163,12 +171,18 @@ let workers_prepend : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let bits := ir_alloc_vids e f 1 at;
       let by   := ir_alloc_vids e f 1 at;
       let far  := ir_alloc_vids e f 1 at;
-      let _    := ir_prepend_inst e f blk op_add     base far  0 bvid 1 at;
-      let _    := ir_prepend_inst e f blk op_shl     bits by   0 far  1 at;
-      let _    := ir_prepend_inst e f blk op_and     rvid mask 0 bits 1 at;
-      let _    := ir_prepend_inst e f blk op_const32 21   0    0 by   1 at;
-      let _    := ir_prepend_inst e f blk op_const32 worker_bits 0 0 mask 1 at;
-      ir_prepend_inst e f blk op_const32 (fr_base_addr f) 0 0 base 1 at
+      let wide := match is_wide_f f with
+        | false -> far
+        | true  -> ir_alloc_vids e f 1 at;
+      let _ := ir_prepend_inst e f blk op_add base wide 0 bvid 1 at;
+      let _ := match is_wide_f f with
+        | false -> 0
+        | true  -> ir_prepend_inst e f blk op_extend_u far 0 0 wide 1 at;
+      let _ := ir_prepend_inst e f blk op_shl     bits by   0 far  1 at;
+      let _ := ir_prepend_inst e f blk op_and     rvid mask 0 bits 1 at;
+      let _ := ir_prepend_inst e f blk op_const32 21   0    0 by   1 at;
+      let _ := ir_prepend_inst e f blk op_const32 worker_bits 0 0 mask 1 at;
+      ir_prepend_inst e f blk (ptr_const_op f) (fr_base_addr f) 0 0 base 1 at
     )
 
 // The bytes of a frame, or of the room.
@@ -209,6 +223,14 @@ let emit_acquire : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 let emit_release : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f addr value at -> emit_atomic_store e f 2 order_release addr value at
+
+// The same for an address.
+let emit_acquire_ptr : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f addr at -> emit_atomic_load e f (2 + wide_bit_f f) order_acquire addr at
+
+let emit_release_ptr : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr value at ->
+    emit_atomic_store e f (2 + wide_bit_f f) order_release addr value at
 
 // Add to a word, and give what stood there.
 let emit_more : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=

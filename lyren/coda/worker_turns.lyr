@@ -27,6 +27,8 @@
 // of them. A worker goes along it, and only the parent puts a task behind the last one.
 // The links at 36 are those of the list that a worker has of its tasks that have
 // stopped, see worker_runs.lyr.
+//
+// Where an address has eight bytes, each of these words has as many, see wide_word.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -112,12 +114,12 @@ let channel_ring_id := 3978814
 let scope_record_bytes : bytes -> u32 :=
   | f -> match has_workers f with
     | false -> wide_word f 40
-    | true  -> 96
+    | true  -> wide_word f 96
 
 let scope_front_bytes : bytes -> u32 :=
   | f -> match has_workers f with
     | false -> wide_word f 24
-    | true  -> 40
+    | true  -> wide_word f 40
 
 // The bit in the row of a scope that has a count.
 let work_counted := 2
@@ -148,22 +150,27 @@ let workers_begin :
           host_either e f (emit_worker e f at) none more
         )
         | _ -> none;
-      let _ := emit_store32 e f (heap_addr_at e f rec work_done at) none at;
-      let _ := emit_put32 e f rec work_offers none at;
-      let _ := emit_store32 e f (heap_addr_at e f rec work_stop  at) none at;
-      let _ := emit_store32 e f (heap_addr_at e f rec work_away  at) none at;
-      let _ := emit_store32 e f (heap_addr_at e f rec work_busy  at) none at;
-      let _ := emit_store32 e f (heap_addr_at e f rec work_left  at) left at;
-      let _ := emit_store32 e f (heap_addr_at e f rec work_hand  at) none at;
-      let _ := emit_store32 e f (heap_addr_at e f rec work_crew  at) none at;
-      let _ := emit_store32 e f (heap_addr_at e f rec work_turns at) none at;
-      let _ := emit_store32 e f (heap_addr_at e f rec work_here  at) none at;
-      let _ := emit_store32 e f (heap_addr_at e f rec work_first at) none at;
-      let _ := emit_store32 e f (heap_addr_at e f rec work_last at)
-        (heap_addr_at e f rec work_first at) at;
-      emit_store32 e f (heap_addr_at e f rec work_nap at)
+      let _ := emit_store32 e f (work_at e f rec work_done   at) none at;
+      let _ := emit_store32 e f (work_at e f rec work_offers at) none at;
+      let _ := emit_store32 e f (work_at e f rec work_stop   at) none at;
+      let _ := emit_store32 e f (work_at e f rec work_away   at) none at;
+      let _ := emit_store32 e f (work_at e f rec work_busy   at) none at;
+      let _ := emit_store32 e f (work_at e f rec work_left   at) left at;
+      let _ := emit_store32 e f (work_at e f rec work_hand   at) none at;
+      let _ := emit_store32 e f (work_at e f rec work_crew   at) none at;
+      let _ := emit_store32 e f (work_at e f rec work_turns  at) none at;
+      let _ := emit_store32 e f (work_at e f rec work_here   at) none at;
+      let _ := emit_store_ptr e f (work_at e f rec work_first at)
+        (emit_ptr_from_u32 e f none at) at;
+      let _ := emit_store_ptr e f (work_at e f rec work_last at)
+        (work_at e f rec work_first at) at;
+      emit_store32 e f (work_at e f rec work_nap at)
         (emit_const32 e f nap at) at
     )
+
+// The place of such a word.
+let work_at : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f rec off at -> heap_addr_at e f rec (wide_word f off) at
 
 let work_in_main : bytes -> bytes -> u32 -> bool :=
   | b e id -> match id < declaration_count e with
@@ -186,7 +193,7 @@ let workers_offer :
         | true  -> match fr_has_scopes f with
           | false -> emit_const32 e f 0 at
           | true  -> host_either e f
-            (emit_field32 e f slot 8 at) own
+            (emit_ptr_nz e f (emit_field_ptr e f slot 8 at) at) own
             (emit_const32 e f 0 at);
       let _ := scope_put e f slot scope_claim claim at;
       match leaves with
@@ -229,7 +236,7 @@ let workers_stop : bytes -> bytes -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let _ := logs_flush e f 0;
-      emit_release e f (heap_addr_at e f rec work_stop 0) (emit_const32 e f 1 0) 0
+      emit_release e f (work_at e f rec work_stop 0) (emit_const32 e f 1 0) 0
     )
 
 // Leave main. The threads that its scopes left sleep, and have to end first.
@@ -269,7 +276,7 @@ let workers_poll :
       let bad   := ir_empty_block e f;
       let _     := host_when e f (emit_load32 e f slot 0) run ask;
       let _     := ir_enter_block f ask;
-      let seen  := emit_acquire e f (heap_addr_at e f rec work_done 0) 0;
+      let seen  := emit_acquire e f (work_at e f rec work_done 0) 0;
       let claim := work_claim e f slot;
       let cases := ir_case_start f;
       let _     := ir_push_case e f 0 free 0 0 0;
@@ -282,7 +289,7 @@ let workers_poll :
         | false -> ir_jump f take
         | true  -> (
           let hand  := work_get e f rec work_hand;
-          let turns := heap_addr_at e f rec work_turns 0;
+          let turns := work_at e f rec work_turns 0;
           host_when e f (work_may e f rec hand turns) take away
         );
       let _ := ir_enter_block f take;
@@ -296,7 +303,7 @@ let workers_poll :
       let _ := turn_become e f slot turn_gone 0;
       let _ := scope_put e f rec scope_failed
         (emit_bin_k e f op_sub claim claim_failed 0) 0;
-      let _ := scope_put e f rec scope_want slot 0;
+      let _ := scope_put_ptr e f rec scope_want slot 0;
       let _ := scope_tell e f (emit_const32 e f 2 0);
       let _ := ir_enter_block f run;
       let _ := work_set e f rec work_busy 1;
@@ -314,14 +321,14 @@ let work_claim : bytes -> bytes -> u32 -> u32 :=
 // once all workers are there. The start of a thread takes longer than many turns.
 let work_may : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f rec hand turns -> (
-    let all   := emit_acquire e f (heap_addr_at e f rec work_offers 0) 0;
-    let done  := emit_acquire e f (heap_addr_at e f rec work_done   0) 0;
+    let all   := emit_acquire e f (work_at e f rec work_offers 0) 0;
+    let done  := emit_acquire e f (work_at e f rec work_done   0) 0;
     let left  := emit_binary e f op_sub all done 0;
-    let crew  := emit_acquire e f (heap_addr_at e f rec work_crew 0) 0;
+    let crew  := emit_acquire e f (work_at e f rec work_crew 0) 0;
     let count := emit_bin_k e f op_add crew 1 0;
     let fits  := emit_binary e f op_lt_u (emit_binary e f op_mul hand count 0) left 0;
     let none  := emit_bin_k e f op_eq hand 0 0;
-    let here  := emit_acquire e f (heap_addr_at e f rec work_here 0) 0;
+    let here  := emit_acquire e f (work_at e f rec work_here 0) 0;
     let begun := emit_binary e f op_eq here crew 0;
     let given := emit_binary e f op_mul (emit_load32 e f turns 0) begun 0;
     let _     := emit_store32 e f turns given 0;
@@ -347,14 +354,14 @@ let workers_away : bytes -> bytes -> u32 -> (u32, u32) -> bool -> u32 -> u32 :=
     let _     := host_when e f (work_get e f rec work_away) put first;
     let _     := ir_enter_block f first;
     let _     := work_set e f rec work_away 1;
-    let _     := emit_put32 e f rec work_seen seen 0;
+    let _     := emit_store32 e f (work_at e f rec work_seen 0) seen 0;
     let _     := ir_jump f put;
     let _     := ir_enter_block f put;
     let _     := match queues with
       | false -> 0
       | true  -> (
-        let next := heap_addr_at e f slot 12 0;
-        let _    := emit_store32 e f next (emit_const32 e f 0 0) 0;
+        let next := heap_addr_at e f slot (wide_word f 12) 0;
+        let _    := emit_store_ptr e f next (emit_const_ptr e f 0 0) 0;
         scope_queue e f rec slot 0
       );
     ir_jump f after
@@ -369,11 +376,11 @@ let workers_hold : bytes -> bytes -> u32 -> u32 -> u32 :=
     let next := ir_empty_block e f;
     let _    := host_when e f (emit_load32 e f slot 0) old new;
     let _    := ir_enter_block f old;
-    let _    := work_add e f (heap_addr_at e f rec work_turns 0) 1;
+    let _    := work_add e f (work_at e f rec work_turns 0) 1;
     let _    := ir_jump f next;
     let _    := ir_enter_block f new;
     let _    := work_set e f rec work_turns 0;
-    let _    := work_add e f (heap_addr_at e f rec work_hand 0) 1;
+    let _    := work_add e f (work_at e f rec work_hand 0) 1;
     let _    := ir_jump f next;
     ir_enter_block f next
   )
@@ -390,14 +397,14 @@ let workers_ended : bytes -> bytes -> u32 -> u32 -> u32 :=
     | false -> 0
     | true  -> match turn_stops e f row with
       | false -> 0
-      | true  -> work_add e f (heap_addr_at e f rec work_hand 0) 4294967295
+      | true  -> work_add e f (work_at e f rec work_hand 0) 4294967295
 
 let work_set : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f rec off value ->
-    emit_store32 e f (heap_addr_at e f rec off 0) (emit_const32 e f value 0) 0
+    emit_store32 e f (work_at e f rec off 0) (emit_const32 e f value 0) 0
 
 let work_get : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f rec off -> emit_field32 e f rec off 0
+  | e f rec off -> emit_load32 e f (work_at e f rec off 0) 0
 
 // The result came from a worker. Drop it if nobody wants it.
 let workers_good : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -441,7 +448,7 @@ let workers_rest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let open  := ir_empty_block e f;
       let clear := ir_empty_block e f;
       let end   := ir_empty_block e f;
-      let _     := host_when e f want wants end;
+      let _     := host_when_ptr e f want wants end;
       let _     := ir_enter_block f wants;
       let _     := host_when e f (scope_for_one e f want) one open;
       let _     := ir_enter_block f one;
@@ -485,7 +492,7 @@ let workers_shut : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let slot  := load_word f (row + 20);
-      let rec   := scope_get e f slot 20 0;
+      let rec   := scope_get_ptr e f slot 20 0;
       let ask   := ir_empty_block e f;
       let free  := ir_empty_block e f;
       let has   := ir_empty_block e f;
@@ -496,7 +503,7 @@ let workers_shut : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       let _     := logs_flush e f 0;
       let _     := ir_jump f ask;
       let _     := ir_enter_block f ask;
-      let seen  := emit_acquire e f (heap_addr_at e f rec work_done 0) 0;
+      let seen  := emit_acquire e f (work_at e f rec work_done 0) 0;
       let claim := work_claim e f slot;
       let cases := ir_case_start f;
       let _     := ir_push_case e f 0 free 0 0 0;
@@ -519,7 +526,7 @@ let workers_shut : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
           ir_jump f ask
         );
       let _ := ir_enter_block f away;
-      let _ := emit_wait e f (heap_addr_at e f rec work_done 0) seen (work_ever e f) 0;
+      let _ := emit_wait e f (work_at e f rec work_done 0) seen (work_ever e f) 0;
       let _ := ir_jump f ask;
       let _ := ir_enter_block f good;
       let _ := workers_drop e f (load_word f (row + 12)) slot;

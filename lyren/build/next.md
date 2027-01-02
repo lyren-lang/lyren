@@ -522,8 +522,8 @@ Without it a program of the direct compiler has
 [2,000 MiB](../coda/programs.md#large-blocks), and one of the
 [generator](../generate/program.md) `256` MiB, or `15` MiB with
 [other workers](../generate/turns.md#tasks-on-other-workers). The frames and the texts of
-the program are a part of it. Its tasks stay on
-[one thread](../coda/suspension.md). Pages that nobody uses cost nothing, but Linux does not start
+the program are a part of it, and so are those of its
+[other threads](../coda/suspension.md#6-workers), 16 MiB for each. Pages that nobody uses cost nothing, but Linux does not start
 a program of the generator with more than the machine has. `--generator MIB` accepts `16`
 to `1024` MiB and takes the generator alone.
 

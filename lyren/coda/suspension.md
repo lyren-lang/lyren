@@ -523,18 +523,24 @@ available on all processors except Cortex-M3.
 
 A program for Linux on x86-64 runs tasks on other threads if one of its scopes has a
 worker count other than 1. [workers.lyr](workers.lyr) decides it before the lowering.
-Everywhere else each scope has one worker, which chapter 29 permits for any n. The scope
+Everywhere else each scope has one worker, which chapter 29 permits for any n. Then
+`lyr build` [says so](../cli/scopes.lyr): aarch64 Linux has no thread operations yet, aarch64
+macOS cannot `wait`, and WebAssembly has [other workers](../generate/turns.md#tasks-on-other-workers)
+with `--wasm-poll`. A memory that the build states changes nothing about the threads, except
+that a small one has fewer. Above 4 GiB they are the same.
+
+The scope
 stays with its parent. That thread alone takes failures and closes tasks. A worker takes a
 task, gives it all its turns and reports its end.
 
 | Subject | Rule |
 | --- | --- |
-| Which programs have workers | None with a [replay](#replays), a stated memory, a constant that a loan fills or that is a provider, or a cleanup that can fail beside other tasks |
+| Which programs have workers | None with a [replay](#replays), a constant that a loan fills or that is a provider, or a cleanup that can fail beside other tasks |
 | Which tasks leave | Those that compute and stop: their effects are at most `fail`, `diverge`, `alloc`, `sync`, `async` and [`log`](#logs). They may wait for a time, but ask no provider around the scope, and the loop around the `spawn` does not wait for them at once |
-| How many threads | n - 1 for each scope and seven for the program. A scope calls one when it offers a task, and starts it if it never ran. If all are in use or the start fails, the parent runs the tasks |
+| How many threads | n - 1 for each scope and seven for the program. With a stated memory their frames take half of it at most, so 128 MiB have four and 256 MiB all seven. A scope calls one when it offers a task, and starts it if it never ran. If all are in use or the start fails, the parent runs the tasks |
 | Number of a thread | Bits 3 to 5 of `room`. The sizes of all frames are multiples of 64, and a worker takes `128 - 8 * j` bytes first, so no function has a further input |
 | Frames | `base + room + j * 16 MiB`. A program whose room is larger than that starts no thread |
-| Header of requests | One for each thread, 1 KiB apart. It has the own free lists, provider and links |
+| Header of requests | One for each thread, 1 KiB apart, or 2 KiB with [more than 4 GiB](coverage.md#memory-above-4-gib). It has the own free lists, provider and links |
 | Request for memory | A block from the own list, then from the one cursor, moved with `atomic_cas` and compared with the end first |
 | Drop | To the own list, whoever took the block |
 | Lists of a worker that stops | Go in front of the parent's, which waits until the thread is through first |
