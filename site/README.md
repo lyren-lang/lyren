@@ -139,7 +139,10 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
 - **[Header exercise](guide/native.en.md#batches)**: extends [homepage model](core/header_model.lyr)
   to batches in full Lyren; test with `node --test --test-name-pattern="header model"
   site/tests/worker_tutorial.cjs` ([header.cjs](tests/worker/header.cjs)). Keep the masks
-  for thresholds 1–3 in [assets.lyr](tests/assets.lyr).
+  for thresholds 1–3 in [assets.lyr](tests/assets.lyr). The Full model
+  distinguishes safe and short reads. The homepage rejects an incomplete
+  or unrecognized state set. [Frame tests](tests/frames.lyr) cover both
+  languages and the invalid state case.
 - **[Galois workshop](guide/ex-galois.en.md)**: edit the four digits in `main` (checks
   all four sign choices, fixed maps, and orbits of size 1, 2, 4); separate
   [general project](../lyren/examples/galois/) uses S0.
@@ -214,6 +217,8 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
   [Worker chapters](guide/index.json) and the rest to [static pages](guide/static.json).
   The generator and navigation read slugs directly from this Full catalog.
   Navigation and search share the [Full labels](core/chapter_labels.lyr).
+  Chapters, cards and static pages use the same [language selector](core/locale.lyr).
+  Join the Playground page with `--full` as well.
   Bit 5 selects
   Japanese for 0–30. Commands 64/65 use [Full chapter search](core/chapter_search.lyr).
   It matches the title and slug separated by one space, or the topic list
