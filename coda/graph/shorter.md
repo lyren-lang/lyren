@@ -10,6 +10,7 @@ one also if it finds nothing else in it.
 | --- | --- |
 | A switch on `x = 0` or `x <> 0`, a word, with the one case 0 or 1 | A switch on x with the one case 0. The edges change sides where the comparison and the case say the opposite |
 | A switch on `t = 1`, `t <> 1` or `t xor 1`, where t is itself a comparison of words or floats, with the one case 0 or 1 | A switch on t with the one case 0, with the edges on the sides that they need |
+| `0 < x` or `x < 1` without a sign, for the one case 0 or 1 of a switch | A switch on x. `0 < x` for any other reader, in both widths, becomes `x <> 0` |
 | `x + n < k` in 64 bits, for a word x and literals n and k that a word can hold, where n is at most k | `x < k - n` in 32 bits |
 | `x / n < k` for words without a sign and literals n and k whose product is a word | `x < k * n` |
 
@@ -22,6 +23,7 @@ one also if it finds nothing else in it.
 | `(x * n) * k`, `(x & n) & k`, `(x \| n) \| k`, `(x ^ n) ^ k` with literals n and k, for words of either type in any operand order | `x * (n * k)`, `x & (n & k)`, `x \| (n \| k)`, `x ^ (n ^ k)` (and `fold` directly collapses zero, all-ones, identity or redundant-mask results, plus `(a ^ b) ^ b`, `(a & b) & b`, `(a \| b) \| b`, `a - (a - b)`) |
 | `(c1 - x) + c2`, `(c1 - x) - c2`, `c2 - (x + c1)`, `c2 - (x - c1)`, `c2 - (c1 - x)` with literals, for words of either type | `(c1 + c2) - x`, `(c1 - c2) - x`, `(c2 - c1) - x`, `(c2 + c1) - x`, `x + (c2 - c1)` |
 | `(x + c) * k + d` with literals c, k and d | `x * k + (c * k + d)` |
+| A shift by `n & m`, where m keeps all bits of a count: the low 5 for a word of 32 bits, the low 6 for one of 64 | The shift by `n`. If `extend_u` or `wrap` stands in between, it reads `n` |
 
 C0 writes the first for a `match` on a `bool`, and the [lifter](../lift/README.md) the
 second for the last byte of a word. The third asks whether so many frames still have
@@ -35,6 +37,12 @@ as sums and products, and the [lifter](../lift/README.md) knows the `and` and th
 behind the product, a load can [add it by itself](../arch/x64/README.md#distances). The
 row above it is the place of a field of such an element, whose number counts elements of
 several words.
+
+A shift counts modulo its width, and a program that says so itself needs no `and` for it.
+Others that read the masked number keep it. A processor has an answer about 0 from the
+instruction that made x, but seldom one about an order. The
+[counts](../../tests/compiler/coda/graph/modules/count_masks.coda) have both rules and the
+cases next to them that stay.
 
 `dead` keeps only what the shorter form reads. So [plain.lyr](plain.lyr) has to write that
 form wherever `order_of` finds one. Its shortcut `is_final` has a line for each row.

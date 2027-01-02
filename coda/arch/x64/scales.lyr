@@ -38,14 +38,14 @@ let env.package.arch.forms
 
 let env.package.arch.values
 
+let env.package.arch.nonzero
+
+let env.package.arch.nonzero.(incoming)
+
 // Two bytes for each value: how many read it, up to 3. The finders of the machine read
 // these numbers as well.
 let {pub} reads : u32 -> u32 :=
   | v -> tables.wishes + 2 * v
-
-// Two bytes for each block: incoming reachable edge count, capped at 2.
-let incoming : u32 -> u32 :=
-  | n -> places.visits + 2 * n
 
 // The definitions of the values are known, see distances.lyr.
 let {pub} function : bytes -> u32 -> u32 :=
@@ -211,7 +211,7 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
 // their address. 3 marks a wrap whose operand is already below 2^32 on every path here.
 // 4 means that only an `add` of a literal reads the sum, and 5 that emission left the
 // whole sum to it. chains.lyr has 8 and 9 for its carries. 10 is like 1 without a proof,
-// and 11 like 2, see segments.lyr.
+// and 11 like 2, see segments.lyr. 12 waits for the jump of its block, see latest.lyr.
 let {pub} address : u32 -> u32 :=
   | v -> places.homes + 1024 + 2 * v
 
@@ -229,7 +229,15 @@ let {pub} is_left : bytes -> u32 -> bool :=
 let other_reader := 7
 
 // The upper half of a product that already stands in rdx, see products.lyr.
-let {pub} in_rdx := 6
+let {pub} in_rdx  := 6
+
+let {pub} waiting := 12
+
+// Whether nothing is planned for a value.
+let {pub} is_plain : bytes -> u32 -> bool :=
+  | b v -> match cells.load b (address v) with
+    | 0 -> true
+    | n -> n = other_reader
 
 // A second emission must defer the same addresses as the first. Keep
 // the proof and undo just the decisions made by deferred.defer.
@@ -242,6 +250,7 @@ let {pub} retry : bytes -> u32 -> u32 -> u32 :=
         | 5  -> cells.store b (address v) 4
         | 6  -> cells.store b (address v) 0
         | 11 -> cells.store b (address v) 10
+        | 12 -> cells.store b (address v) other_reader
         | _  -> 0;
       retry b (v + 1) stop
     )
@@ -276,8 +285,8 @@ let sums : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 18 -> cleared_wrap b n (cells.load b (at + 2)) v
         // A population count takes at least 12 operations and the mask one more.
         // The two operands of the mask can stand in another block.
-        | 4 when 71 < at - start  -> bit_counts.finish b bit_counts.trailing start at
-        | 12 when 71 < at - start -> bit_counts.finish b bit_counts.trailing start at
+        | 4 when 71 < at - start  -> count_zeros b n start at
+        | 12 when 71 < at - start -> count_zeros b n start at
         | _                       -> 0;
       let next       := code.after b at;
       let after_call := match words.leaves op with
@@ -286,12 +295,34 @@ let sums : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       sums b n start after_call next stop (v + code.defined b at)
     )
 
+// A scan for a bit takes two more instructions for a word that can be 0. The mark says that
+// it cannot, see nonzero.lyr.
+let count_zeros : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n start at -> match bit_counts.finish b bit_counts.trailing start at with
+    | 0 -> 0
+    | _ -> match cells.load b (at + 2) |> nonzero.holds b n with
+      | false -> 0
+      | true  -> cells.store b at (cells.load b at + 256 * of_nonzero)
+
+// On top of the type of such a count.
+let {pub} of_nonzero := 4
+
 // Mark wrap x as cleared when a dominating single-entry switch proved x <u y
-// with y < 2^32. zeros.lyr may have already replaced zext y with the i32 y.
+// with y < 2^32. zeros.lyr may have already replaced zext y with the i32 y. A count of bits
+// is small in any case.
 let cleared_wrap : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n x v -> match guarded_small b n x 8 with
+  | b n x v -> match is_count b x with
     | true  -> cells.store b (address v) 3
-    | false -> 0
+    | false -> match guarded_small b n x 8 with
+      | true  -> cells.store b (address v) 3
+      | false -> 0
+
+let is_count : bytes -> u32 -> bool :=
+  | b x -> match constants.definition b x with
+    | 0  -> false
+    | at -> match code.operation b at with
+      | 12 -> 1 < code.type b at
+      | _  -> false
 
 let guarded_small : bytes -> u32 -> u32 -> u32 -> bool :=
   | b cur x left -> match cur with

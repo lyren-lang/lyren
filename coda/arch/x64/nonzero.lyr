@@ -1,0 +1,146 @@
+// Whether a word can be zero where it is used.
+//
+//   ? m { 0 -> ^5, _ -> ^6 }
+//   ^6:  bsf d, m                 mov r11d, 32 / cmove d, r11d
+//
+// A scan for the first bit leaves its result open for a zero, so a count needs two more
+// instructions that put the width there. They can go if each way to the block goes through a
+// switch that sends a zero somewhere else. So walk up the blocks that dominate this one. A
+// block with one way in says what the switch in front of it has found out.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.constants
+
+// Two bytes for each block: incoming reachable edge count, capped at 2. See scales.lyr.
+let {pub} incoming : u32 -> u32 :=
+  | n -> places.visits + 2 * n
+
+// How many blocks are asked, and how many operations stand between a word and a test.
+let most_blocks := 8
+
+let most_steps  := 4
+
+let {pub} holds : bytes -> u32 -> u32 -> bool :=
+  | b n x -> match constants.is_known b x with
+    | true  -> is_other b x
+    | false -> is_told b n x most_blocks
+
+let is_other : bytes -> u32 -> bool :=
+  | b x -> match constants.low b x with
+    | 0 -> 0 < constants.high b x
+    | _ -> true
+
+let is_told : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n x left -> match n with
+    | 0               -> false
+    | _ when left = 0 -> false
+    | _ -> (
+      let over := flow.parent b n;
+      let told := match cells.load b (incoming n) with
+        | 1 -> flow.ending b over |> says b n x
+        | _ -> false;
+      match told with
+        | true  -> true
+        | false -> is_told b over x (left - 1)
+    )
+
+// What the ending at a place says of x in block n, which only one of its edges leads to. A
+// key that is no 0 comes where the edge for 0 does not lead. The answer of a comparison is a
+// 0 where the edge for 1 does not lead.
+let says : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n x at -> match code.operation b at with
+    | 24 -> (
+      let key := cells.load b (at + 2);
+      let (way, left) := code.first_edge b at;
+      match target b 0 way left = n with
+        | false -> needs b key x most_steps
+        | true  -> match target b 1 way left = n with
+          | true  -> false
+          | false -> fails b (constants.definition b key) x
+    )
+    | _  -> false
+
+// The block that a switch goes to for a number.
+let target : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k way left -> match left with
+    | 1 -> cells.load b way
+    | _ when cells.load4 b (way - 4) = k -> cells.load b way
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      target b k following rest
+    )
+
+// Whether v can only be another number than 0 if x is one, too.
+let needs : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v x left -> match left with
+    | _ when v = x -> true
+    | 0            -> false
+    | _            -> result_needs b (constants.definition b v) x left
+
+// The same for what the instruction at a place gives, if there is one.
+let result_needs : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at x left -> match at with
+    | 0 -> false
+    | _ -> match code.operation b at with
+      | 3  -> both b at x left
+      | 8  -> both b at x left
+      | 11 -> needs b (cells.load b (at + 2)) x (left - 1)
+      | 12 -> needs b (cells.load b (at + 2)) x (left - 1)
+      | 14 -> beside b at x false left
+      | 15 -> beside b at x true  left
+      // Nothing is less than 0.
+      | 16 -> needs b (cells.load b (at + 4)) x (left - 1)
+      | 18 -> needs b (cells.load b (at + 2)) x (left - 1)
+      | 19 -> needs b (cells.load b (at + 2)) x (left - 1)
+      | _  -> false
+
+// A product or an `and` is 0 if one of its operands is.
+let both : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at x left -> match needs b (cells.load b (at + 2)) x (left - 1) with
+    | true  -> true
+    | false -> needs b (cells.load b (at + 4)) x (left - 1)
+
+// The same if the comparison at a place, or 0, does not hold.
+let fails : bytes -> u32 -> u32 -> bool :=
+  | b at x -> match at with
+    | 0 -> false
+    | _ -> match code.operation b at with
+      | 14 -> beside b at x true  most_steps
+      | 15 -> beside b at x false most_steps
+      // What is not below a number from 1 on is no 0.
+      | 16 when is_literal_other b (at + 4) ->
+        needs b (cells.load b (at + 2)) x (most_steps - 1)
+      | _                                   -> false
+
+// One operand of a comparison is the same as a literal, or is not. It is no 0 if the literal
+// is one and both differ, or if it is none and both are the same.
+let beside : bytes -> u32 -> u32 -> bool -> u32 -> bool :=
+  | b at x differ left -> match is_literal_for b (at + 4) differ with
+    | true  -> needs b (cells.load b (at + 2)) x (left - 1)
+    | false -> match is_literal_for b (at + 2) differ with
+      | true  -> needs b (cells.load b (at + 4)) x (left - 1)
+      | false -> false
+
+let is_literal_for : bytes -> u32 -> bool -> bool :=
+  | b place differ -> (
+    let v := cells.load b place;
+    match constants.is_known b v with
+      | false -> false
+      | true  -> match is_other b v with
+        | true  -> match differ with
+          | true  -> false
+          | false -> true
+        | false -> differ
+  )
+
+let is_literal_other : bytes -> u32 -> bool :=
+  | b place -> is_literal_for b place false

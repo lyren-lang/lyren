@@ -11,6 +11,10 @@ let env.package.graph.code
 
 let env.package.graph.number
 
+let env.package.graph.homes
+
+let env.package.graph.flow
+
 let env.package.graph.stand
 
 let env.package.graph.packed
@@ -93,6 +97,11 @@ let question_of : bytes -> u32 -> question :=
       | 15 -> match beside_zero b at with
         | 0 -> beside_one b at |> asks true
         | x -> if_other x
+      // Only 0 is less than 1, and every other word is more than 0.
+      | 16 -> match true with
+        | _ when is_small b (at + 2) 0 -> if_other (at + 4)
+        | _ when is_small b (at + 4) 1 -> if_zero  (at + 2)
+        | _                            -> no_question
       | _  -> no_question
 
 let asks : bool -> u32 -> question :=
@@ -188,6 +197,8 @@ let is_zero : bytes -> u32 -> bool :=
 // 32 bits, and a shift that a program computes on both halves is one of the whole word,
 // see packed.lyr. The number is the count. Two adjacent halves of a
 // vector lane select that lane with the vector as their only input.
+//
+// A count without its mask can have the other width. Then it goes through a change of that.
 let {pub} order := (
   | wide
   | under   (u32, u32)
@@ -196,12 +207,15 @@ let {pub} order := (
   | spread  (u32, u32, u32)
   | shifted (u32, u32, u32)
   | picked  (u32, u32)
+  | counted (u32, u32, u32)
 )
 
 // Operations on two words of 32 bits that need as many instructions as they have: those on
 // the bits of both, and whether both are the same.
 let {pub} is_never : u32 -> bool :=
-  | name -> name - 8 < 8
+  | name -> match name - 8 < 3 with
+    | true  -> true
+    | false -> name - 14 < 2
 
 let {pub} order_of : bytes -> u32 -> order :=
   | b at -> match cells.load b at with
@@ -214,6 +228,7 @@ let {pub} order_of : bytes -> u32 -> order :=
       | spread way  -> spread way
       | shifted way -> shifted way
       | picked way  -> picked way
+      | counted way -> counted way
     | 2   -> match joined_of b 0 at with
       | wide        -> grouped_of b 2 0 at
       | under way   -> under way
@@ -222,6 +237,7 @@ let {pub} order_of : bytes -> u32 -> order :=
       | spread way  -> spread way
       | shifted way -> shifted way
       | picked way  -> picked way
+      | counted way -> counted way
     | 3   -> match by_power b (at + 4) (at + 2) 11 with
       | wide -> match by_power b (at + 2) (at + 4) 11 with
         | wide        -> grouped_of b 3 0 at
@@ -231,13 +247,18 @@ let {pub} order_of : bytes -> u32 -> order :=
         | spread way  -> spread way
         | shifted way -> shifted way
         | picked way  -> picked way
+        | counted way -> counted way
       | under way   -> under way
       | grouped way -> grouped way
       | joined way  -> joined way
       | spread way  -> spread way
       | shifted way -> shifted way
       | picked way  -> picked way
+      | counted way -> counted way
     | 4   -> by_power b (at + 4) (at + 2) 12
+    | 11  -> shift_count b at 11
+    | 12  -> shift_count b at 12
+    | 13  -> shift_count b at 13
     | 257 -> grouped_of b 1 1 at
     | 258 -> match joined_of b 256 at with
       | wide        -> grouped_of b 2 1 at
@@ -247,6 +268,7 @@ let {pub} order_of : bytes -> u32 -> order :=
       | spread way  -> spread way
       | shifted way -> shifted way
       | picked way  -> picked way
+      | counted way -> counted way
     | 259 -> grouped_of b 3 1 at
     | 265 -> match packed.combination_of b at with
       | packed.still      -> wide
@@ -263,6 +285,9 @@ let {pub} order_of : bytes -> u32 -> order :=
     | 268 -> shift_count b at 268
     | 269 -> shift_count b at 269
     | 16 when stand.is_compared b at -> under (at + 2, stand.compared_with b at)
+    // A processor knows more ways to ask for zero than for an order.
+    | 16 when is_small b (at + 2) 0  -> joined (15,  at + 4, at + 2)
+    | 272 when is_small b (at + 2) 0 -> joined (271, at + 4, at + 2)
     | 16  -> match small b (at + 4) with
       | none   -> wide
       | some k -> cells.load b (at + 2) |> stand.resolve b |> pair_at b |> times_of b k
@@ -271,18 +296,59 @@ let {pub} order_of : bytes -> u32 -> order :=
       | some k -> cells.load b (at + 2) |> stand.resolve b |> pair_at b |> rest_of b k
     | _   -> wide
 
-// A scalar i64 shift only reads the low six bits of its count. Bypass
-// the AND here, leaving the masked word available to all other readers.
+// A shift only reads the low five or six bits of its count. Pass an `and` that keeps all
+// of these, and leave the masked word to all other readers. A change of the width between
+// the two keeps them as well, and then the count gets one of its own. That only pays in the
+// same block, where `share` finds equal ones. Several blocks can need one from above.
 let shift_count : bytes -> u32 -> u32 -> order :=
   | b at op -> (
-    let mask := part_at b (at + 4);
-    match operation_at b mask with
-      | 264 -> match true with
-        | _ when is_small b (mask + 4) 63 -> joined (op, at + 2, mask + 2)
-        | _ when is_small b (mask + 2) 63 -> joined (op, at + 2, mask + 4)
-        | _                               -> wide
-      | _   -> wide
+    let width := 32 + 32 * (op / 256);
+    match part_at b (at + 4) |> unmasked b width with
+      | 0 -> match converted b at with
+        | 0     -> wide
+        | place -> match part_at b place |> unmasked b width with
+          | 0 -> wide
+          | x -> counted (op, at + 2, x)
+      | x -> joined (op, at + 2, x)
   )
+
+// The place of the word behind an `and` that keeps its low bits below the width, or 0.
+let unmasked : bytes -> u32 -> u32 -> u32 :=
+  | b width at -> match operation_at b at % 256 with
+    | 8 -> match true with
+      | _ when keeps_low b width (at + 4) -> at + 2
+      | _ when keeps_low b width (at + 2) -> at + 4
+      | _                                 -> 0
+    | _ -> 0
+
+let keeps_low : bytes -> u32 -> u32 -> bool :=
+  | b width place -> (
+    let v := cells.load b place |> stand.resolve b;
+    match stand.meaning_of v with
+      | stand.known       -> stand.low b v % width = width - 1
+      | stand.other_value -> false
+  )
+
+// The place of the word that wrap or extend_u gives another width for the count of a shift
+// in the same block, or 0.
+let converted : bytes -> u32 -> u32 :=
+  | b shift -> (
+    let v := cells.load b (shift + 4) |> stand.resolve b;
+    match stand.meaning_of v with
+      | stand.known -> 0
+      | stand.other_value -> match stand.definition b v with
+        | 0 -> 0
+        | at when shift < at -> 0
+        | at -> match shift < (homes.block b v |> flow.ending b) with
+          | false -> 0
+          | true  -> source_of b at
+  )
+
+let source_of : bytes -> u32 -> u32 :=
+  | b at -> match code.operation b at with
+    | 18 -> at + 2
+    | 19 -> at + 2
+    | _  -> 0
 
 // Most sums have no number, and most others no product.
 let sum_of : bytes -> u32 -> u32 -> order :=

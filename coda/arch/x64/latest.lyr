@@ -1,0 +1,141 @@
+// A counter that goes down right in front of the jump that asks whether it is 0.
+//
+//   dec edx / xor rcx, [r8] / imul rcx, r9 / test edx, edx / jne
+//   xor rcx, [r8] / imul rcx, r9 / dec edx / jne
+//
+// The first block of a loop often only asks for its counter, and a jump back to it repeats
+// that question, see switches.lyr. `sub` answers it with ZF, but anything else that computes
+// sets that flag as well. So a `sub` that stays in its register waits for the jump if nobody
+// in between reads the new number. Its register has nothing else until then.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.constants
+
+let env.package.arch.bank
+
+let env.package.arch.encoder
+
+let env.package.arch.values
+
+let env.package.arch.scales
+
+let env.package.arch.compute
+
+// So many instructions are looked at.
+let most_steps := 24
+
+// Whether the instruction that defines v waits for the ending at `stop`. Then it has a mark,
+// and `come` has to follow.
+let {pub} waits : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v -> match is_down b at with
+    | false -> false
+    | true  -> match code.operation b stop with
+      | 23 when counter b stop = v -> can_wait b at stop v
+      | _                          -> false
+
+let can_wait : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v -> match stays b at v with
+    | false -> false
+    | true  -> match leaves b (code.after b at) stop v most_steps with
+      | false -> false
+      | true  -> (
+        let _ := cells.store b (scales.address v) scales.waiting;
+        true
+      )
+
+// An i32 less a literal.
+let is_down : bytes -> u32 -> bool :=
+  | b at -> match cells.load b at with
+    | 2 -> cells.load b (at + 4) |> constants.is_known b
+    | _ -> false
+
+// The value that the jump at a place gives to the only question of its target, or 65535.
+let counter : bytes -> u32 -> u32 :=
+  | b at -> (
+    let h    := cells.load b (at + 2);
+    let list := flow.start  b h;
+    let last := flow.ending b h;
+    match code.after_list b list = last with
+      | false -> no_value
+      | true  -> match code.operation b last with
+        | 24 -> (
+          let k := cells.load b (last + 2) - flow.first_value b h;
+          match k < cells.load b list with
+            | true  -> cells.load b (at + 6 + 2 * k)
+            | false -> no_value
+        )
+        | _  -> no_value
+  )
+
+let no_value := 65535
+
+// Whether the result takes the place of the first operand in a register, and nobody has
+// another plan for it.
+let stays : bytes -> u32 -> u32 -> bool :=
+  | b at v -> (
+    let r := values.register b v;
+    match r with
+      | 16 -> false
+      | _ when values.register b (cells.load b (at + 2)) = r ->
+        scales.is_plain b v
+      | _                                                    -> false
+  )
+
+// Whether the instructions up to the ending do without v and its register.
+let leaves : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v left -> match at with
+    | _ when at = stop   -> true
+    | _ when left = 0    -> false
+    | _ when asks b at v -> false
+    | _                  -> leaves b (code.after b at) stop v (left - 1)
+
+let asks : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match code.form b at with
+    | words.literal -> false
+    | words.single  -> reads b at v
+    | words.pair    -> match takes_more b at v with
+      | true  -> true
+      | false -> reads b at v
+    | words.acting  -> match code.operation b at |> scales.is_access with
+      | true  -> reads b at v
+      | false -> true
+    | _             -> true
+
+// A division and the upper half of a product take rax and rdx, and a shift takes rcx.
+let takes_more : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match code.operation b at with
+    | op when op - 4  < 4 -> true
+    | op when op - 11 < 3 -> values.register b v = encoder.rcx
+    | op -> op = words.mul_high_word
+
+let reads : bytes -> u32 -> u32 -> bool :=
+  | b at v -> (
+    let (one, from, stop) := code.operands b at;
+    match one with
+      | 0 -> among b from stop v
+      | _ when cells.load b one = v -> true
+      | _                           -> among b from stop v
+  )
+
+let among : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v -> match at with
+    | _ when at = stop           -> false
+    | _ when cells.load b at = v -> true
+    | _                          -> among b (at + 2) stop v
+
+// Write what waits for the jump at a place.
+let {pub} come : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> match counter b at with
+    | 65535 -> to
+    | v     -> match cells.load b (scales.address v) = scales.waiting with
+      | true  -> compute.instruction b (constants.definition b v) v to
+      | false -> to
