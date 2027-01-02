@@ -503,8 +503,11 @@ let classify : ∀ {p : type 0} -> decision p -> body := elim (
   | (d : decision p) -> body
 ) (| h -> dependent) (| f -> closed)
 
+let audit_both : ∀ (a b : dependencies) -> inspection (combine (a, b)) :=
+  | a b -> audit (combine (a, b))
+
 let {pub} checked_body : dependencies -> dependencies -> body :=
-  | a b -> classify (audit (combine (a, b)))
+  | a b -> classify (audit_both a b)
 
 let depends_on : ∀ (d : dependencies) -> witness d -> classify (audit d) = dependent :=
   opaque
@@ -557,10 +560,101 @@ let required_by_claim :
 let no_grant : witness local_evidence -> 1 ≤ 0 :=
   | h -> h.1
 
-let local_body : checked_body local_evidence local_evidence = closed :=
+let {pub} local_body : checked_body local_evidence local_evidence = closed :=
   needs_neither local_evidence local_evidence no_grant no_grant
 
 let locally_proved :
   contribution (checked_body local_evidence local_evidence) = proved := trans (
     cong contribution local_body
   ) counted_body
+
+// For a fixed law, audit each definition together with the shared claim.
+// A nonmatching written type still occupies its position in the row.
+let {pub} definitions : type 0 := (
+  | none
+  | define (reference, dependencies, definitions)
+)
+
+let {pub} collect : nat -> dependencies -> definitions -> proofs :=
+  | n a ->
+    elim (| (ds : definitions) -> proofs) empty (
+      | d tail -> include_proof n d.0 (checked_body a d.1.0) tail
+    )
+
+// An audited definition has a body, so adding a grant must leave it
+// conditional even when it was already conditional.
+let weaken_credit :
+  ∀ {p : type 0} (x : decision p) (s : proofs) ->
+    under_grant (credit (classify x) s) = granted (under_grant s) := opaque
+      | x s ->
+        elim (
+          | (d : decision p) ->
+            under_grant (credit (classify d) s) = granted (under_grant s)
+        ) (| h -> refl) (| f -> refl) x
+
+let weaken_record :
+  ∀ {p q : type 0} (d : decision p) (x : decision q) (s t : proofs) ->
+    under_grant s = t -> under_grant (record (classify x) s d) = record dependent t d :=
+  opaque
+    | d x s t h ->
+      elim (
+        | (y : decision p) ->
+          under_grant (record (classify x) s y) = record dependent t y
+      ) (| e -> trans (weaken_credit x s) (cong granted h)) (| f -> cong unrelated h) d
+
+let weaken_definition :
+  ∀ (n : nat) (r : reference) (a b : dependencies) (s t : proofs) ->
+    witness a -> under_grant s = t ->
+    under_grant (include_proof n r (checked_body local_evidence b) s)
+      = include_proof n r (checked_body a b) t :=
+  opaque
+    | n r a b s t w h ->
+      trans (weaken_record (qualify n r) (audit_both local_evidence b) s t h) (
+        cong (| (k : body) -> include_proof n r k t) (symm (claim_depends a b w))
+      )
+
+// Charging the shared claim once gives exactly the same row as auditing
+// it with every definition. This compares the ordered entries before
+// computing the status, so it also covers unmatched and repeated proofs.
+let {pub} charge_once :
+  ∀ (n : nat) (a : dependencies) (ds : definitions) ->
+    witness a -> under_grant (collect n local_evidence ds) = collect n a ds := opaque
+      | n a ds w ->
+        elim (
+          | (xs : definitions) ->
+            under_grant (collect n local_evidence xs) = collect n a xs
+        ) refl (
+          | d h ->
+            weaken_definition n d.0 a d.1.0 (
+              collect n local_evidence d.1.1
+            ) (collect n a d.1.1) w h
+        ) ds
+
+let {pub} charged_status :
+  ∀ (n : nat) (a : dependencies) (ds : definitions) ->
+    witness a ->
+    report (collect n a ds) = weaken (report (collect n local_evidence ds)) := opaque
+      | n a ds w ->
+        trans (cong report (symm (charge_once n a ds w))) (
+          claim_grant (collect n local_evidence ds)
+        )
+
+// With a grant in the claim, no choice of definitions can certify a law
+// unconditionally. The empty row is still missing.
+let unconditional_status : status -> nat := elim (| (s : status) -> nat) 0 0 1
+
+let weakened : ∀ (s : status) -> unconditional_status (weaken s) = 0 := elim (
+  | (s : status) -> unconditional_status (weaken s) = 0
+) refl refl refl
+
+let never_proved : ∀ (s : status) -> weaken s = proved -> 1 ≤ 0 := opaque
+  | s e ->
+    at_least {x := 0} {y := 1} (trans (symm (weakened s)) (cong unconditional_status e))
+
+let {pub} requires_grant :
+  ∀ (n : nat) (a : dependencies) (ds : definitions) ->
+    witness a -> report (collect n a ds) = proved -> 1 ≤ 0 := opaque
+      | n a ds w h ->
+        never_proved (report (collect n local_evidence ds)) (
+          trans (symm (charged_status n a ds w)) h
+        )

@@ -192,9 +192,22 @@ adds no assumption. The decision `audit` returns either an identity with
 a path to that axiom or a proof that no such path exists. The proofs
 `claim_depends` and `proof_depends` show that a path on either side makes
 a qualifying definition conditional. The proof `needs_neither` covers
-the case where both trees are free of assumptions. Recovering these
-trees from checked terms and verifying imports remain obligations of
-the [trust ledger](48-mathematical-foundations.md#tracking-and-checking-trust).
+the case where both trees are free of assumptions.
+
+For any ordered list of definitions, `collect` checks each written
+reference and audits the shared claim with the corresponding body.
+When the claim needs a grant, `charge_once` proves that applying
+`under_grant` once to the row computed from the bodies alone gives
+the same sequence of contributions. Unmatched definitions stay in place.
+By `charged_status`, missing coverage stays missing and every covered
+law in this case is conditional. The proof `requires_grant` excludes
+an unconditional result for any such list.
+The [two-proof example](../../../tests/dependent/library/charged_pair.lyr)
+keeps a conditional proof beside a closed one. The law is proved when
+the claim is closed and conditional when the claim needs a grant.
+
+Recovering these trees from checked terms and verifying imports remain
+obligations of the [trust ledger](48-mathematical-foundations.md#tracking-and-checking-trust).
 The model does not implement the package gate.
 
 ### What the gate does not say
