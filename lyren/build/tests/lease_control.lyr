@@ -262,6 +262,13 @@ let guest_refusals : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> 0
   )
 
+// The guest echoes the dispatch tag and key before the B0 header and instructions.
+let ticket_bytes := 40 + 64
+
+let image_bytes  := 4 + 5 * 655360
+
+let stream_bytes := ticket_bytes + image_bytes
+
 // A valid image precedes each fault. Rejection after waiting for the
 // unbounded runtime would leave the marker. No elapsed-time assertion.
 let guest_limits : u32 -> u32 -> u32 -> u32 :=
@@ -275,7 +282,9 @@ let guest_limits : u32 -> u32 -> u32 -> u32 :=
     let _     := match file_exists (under peer "continued") with
       | true  -> fail "The expired guest kept running.\n"
       | false -> 0;
-    let large := literal "dd if=/dev/zero bs=65536 count=48";
+    // Fill even an empty stream to its sentinel, then write again to trigger SIGXFSZ.
+    let block := digits (stream_bytes + 1);
+    let large := cat (literal "dd if=/dev/zero bs=") block (literal " count=2");
     let out   := append large (literal " 2>/dev/null\n: >continued\n");
     let err   := append large (literal " >&2 2>/dev/null\n: >continued\n");
     let _     := save_mode exe (append (runtime_script 0) out) 448;
@@ -291,7 +300,7 @@ let guest_limits : u32 -> u32 -> u32 -> u32 :=
 
 // A single write to stderr reaches the sentinel without a second write
 // to trigger SIGXFSZ. The successful exit and valid stdout are the same
-// on both sides. The largest allowed stream is 104 + 4 + 5 * 655360.
+// on both sides.
 let stream_boundary : u32 -> u32 -> u32 -> u32 -> u32 :=
   | exe work image cmd -> (
     let peer := copy_fixture work "packages" "guest boundary";
@@ -299,11 +308,11 @@ let stream_boundary : u32 -> u32 -> u32 -> u32 -> u32 :=
     let head := append (runtime_script 0) (literal "dd if=/dev/zero bs=");
     let tail := literal " count=1 >&2 2>/dev/null\n: >wrote\n";
     let args := "\tbuild\t//app:run";
-    let _    := save_mode exe (cat head (literal "3276909") tail) 448;
+    let _    := save_mode exe (cat head (digits (stream_bytes + 1)) tail) 448;
     let _    := refuses (trace_to cmd peer "sentinel") peer args "No native retry.";
     let _    := reports (file (under peer "sentinel")) "worker.oversize";
     let _    := ensure (file_exists (under peer "wrote")) "Missing sentinel write.\n";
-    let _    := save_mode exe (cat head (literal "3276908") tail) 448;
+    let _    := save_mode exe (cat head (digits stream_bytes) tail) 448;
     let _    := prints (trace_to cmd peer "exact") peer args "";
     reports (file (under peer "exact")) "worker.accepted"
   )

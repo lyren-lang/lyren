@@ -97,7 +97,7 @@ Without a lease store the guard runs the runtime directly.
   delivered late cannot authorize a late reply.
 * Each of stdout and stderr has its own anonymous file. A maximum B0 has
   4 header bytes and 655,360 five-byte records. With the 104-byte ticket
-  this allows 2,785,388 bytes per stream. The kernel file limit is one
+  this allows 3,276,908 bytes per stream. The kernel file limit is one
   byte higher. That byte makes a short write detectable even if the
   runtime exits successfully. Reaching it or receiving SIGXFSZ produces
   `worker.oversize`. A guest failure always prevents installation.
