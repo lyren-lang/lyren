@@ -279,7 +279,13 @@ Matching C: `int32_t ly_lookup(uint32_t key, uint32_t *out);` (unit success omit
 
 ## Binding and target selection
 
-A declaration may have multiple bindings with distinct symbols, unique per `(target, direction, symbol)`:
+A declaration may have multiple bindings with distinct symbols. An export is unique per
+`(target, symbol)`, since two functions cannot share one symbol. An import only names a C
+function, so a program may import one symbol more than once, as two packages that wrap one
+library do. All imports of a symbol for a target have to say the same: the type with its
+effects, where an alias is the type that it names, and every field, also an omitted one.
+One that differs is rejected at its symbol. So no order of the modules decides what a
+call may do, and the imports are interchangeable:
 
 ```lyren
 let change_export := (

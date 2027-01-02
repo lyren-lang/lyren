@@ -86,7 +86,9 @@ identifier, so a path or an option of the linker is a type error at the field. B
 `defines` may stand, a literal for the low bits of the result that the
 function writes. Fewer than the result has are a type error at the number, so code that
 [writes one byte](../../tests/next/rules/memory/low_byte.lyr) gives no `u64`. The number is
-unsupported for a record, which no single register holds. A second one of the same symbol and target is a type error, and an export of
+unsupported for a record, which no single register holds. A second import of the same
+symbol and target has to give the same type, effects and fields, or it is a type error at
+its symbol, see [ABI.LINK](../.x/tests/abi/link/repeated.lyr). An export of
 that symbol must lower to the same signature.
 
 The signature is all that is known of the function. Without one the body is a type

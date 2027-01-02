@@ -356,14 +356,15 @@ let binds_out     := 1
 
 let binds_in      := 2
 
-// How an earlier declaration binds the same symbol for the same target. The symbols
-// come first, since most differ and a label is spelled each time it is compared.
-let bound_way : bytes -> bytes -> u32 -> u32 -> u32 :=
+// How an earlier declaration binds the same symbol for the same target, and the field
+// that names it there. The symbols come first, since most differ and a label is spelled
+// each time it is compared.
+let bound_way : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e value own -> match foreign_match b e value with
     | true  -> bound_arms b e (first_arm b value) own
     | false -> bound_alone b e value own
 
-let bound_alone : bytes -> bytes -> u32 -> u32 -> u32 :=
+let bound_alone : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e value own -> (
     let argument  := foreign_argument b value;
     let direction := next_sibling b (record_elements b value);
@@ -373,7 +374,7 @@ let bound_alone : bytes -> bytes -> u32 -> u32 -> u32 :=
       | 0 -> next_sibling b direction
       | _ -> record_elements b argument;
     let target := next_sibling b symbol;
-    match true with
+    let way    := match true with
       | _ when symbol = 0 -> binds_nothing
       | _ when target = 0 -> binds_nothing
       | _ when opposite (same_value b e symbol own) -> binds_nothing
@@ -382,7 +383,8 @@ let bound_alone : bytes -> bytes -> u32 -> u32 -> u32 :=
         | true  -> binds_in
         | false -> binds_nothing
       | _ when binding_direction b value = 0 -> binds_nothing
-      | _                                    -> binds_out
+      | _                                    -> binds_out;
+    (way, symbol)
   )
 
 let same_binding_text : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
@@ -407,19 +409,34 @@ let same_value : bytes -> bytes -> u32 -> u32 -> bool :=
       | _ -> same_binding_text b x y (binding_start b x) (binding_start b y)
   )
 
-// Chapter 35 resolves one binding per target, direction and symbol, so a
-// second one is rejected at its symbol, whatever its subject. An import and
-// an export of one symbol have to agree instead.
+// Whether two imports of a symbol for a target say the same: the type with its effects,
+// and what may stand behind the failure policy. The other fields have one value there.
+let same_import : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e i index other symbol -> (
+    let left  := behind_failure b other;
+    let right := behind_failure b symbol;
+    match true with
+      | _ when opposite (same_extra b e left right "framework") -> false
+      | _ when opposite (same_extra b e left right "defines")   -> false
+      | _ -> same_declared e (declaration_type e i) (declaration_type e index)
+  )
+
+// Chapter 35 resolves one export per target and symbol, so a second one is rejected at
+// its symbol, whatever its subject. A second import is another name of the same function
+// of C if it says the same of it. An import and an export of one symbol have to agree.
 let check_unique : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e index way symbol bits i -> match i < index with
     | false -> 0
     | true  -> (
-      let earlier := bound_way b e (declaration_value e i) symbol;
-      let at      := node_start b (bound_value b e symbol);
-      let _       := match true with
-        | _ when earlier = binds_nothing -> 0
-        | _ when earlier = way           -> reject_rule e rule_type at
-        | _                              -> check_agreement e i index at bits;
+      let (earlier, other) := bound_way b e (declaration_value e i) symbol;
+      let at := node_start b (bound_value b e symbol);
+      let _  := match true with
+        | _ when earlier = binds_nothing  -> 0
+        | _ when opposite (earlier = way) -> check_agreement e i index at bits
+        | _ when way = binds_out          -> reject_rule e rule_type at
+        | _ when same_import b e i index other symbol -> 0
+        | _ when elaborate_failed e -> 0
+        | _                         -> reject_rule e rule_type at;
       match elaborate_step e 0 with
         | true  -> check_unique b e index way symbol bits (i + 1)
         | false -> 0
