@@ -137,7 +137,7 @@ Start at `read`. Expand `note_store` to get `state, alloc, fail oom`. Two more e
 
 In `respond`, the clause gives the input and result types and leaves the effects to inference. The handler removes only `fail u8`, so the inferred row is `state, alloc, fail oom, diverge`. The public signature of `reply` states those four entries explicitly. If the shared row grows later, the checker can point out the change at this boundary.
 
-Save this program as `notes.lyr` and run `lyr run --dialect full notes.lyr`. The result is `(404, err oom, 7)`. The first failure reaches the handler in `respond`, the second reaches the handler in `main`, and the last call succeeds.
+Save this program as `notes.lyr` and run `lyr run notes.lyr`. The result is `(404, err oom, 7)`. The first failure reaches the handler in `respond`, the second reaches the handler in `main`, and the last call succeeds.
 
 Try two edits separately. Remove only `fail oom` from `reply`. The diagnostic names the call that still needs it.
 

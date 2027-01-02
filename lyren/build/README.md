@@ -251,16 +251,26 @@ and run it with an empty environment (exit `0` + empty output, or exit `1` + one
 
 ## Native binaries in new projects
 
-`lyr new demo` (new directory) or `lyr init demo` (existing directory; neither overwrites)
-scaffolds root `.config.lyr` (`check`, `lint`, `build`, plus `test` if a suite exists) and
-`app/.config.lyr`: `app` (default, full-dialect program + `greeting` module +
-[suite](../std/next/testing.md)), `minimal` (single full-dialect file), or `s0`
-([S0](../.x/spec/s0/README.md) program + suite + multi-target profiles). Workflow:
-`lyr new demo && cd demo && lyr check && lyr build && lyr run && lyr test` (`lyr check`
-leaves out a file that neither the plan nor an import [reaches](packages.md#modules);
-`lyr run`
-builds `.work/dev/app/main` and prints `Hello, demo!`; `--release` selects `release`; see
-[next.md](next.md#run-a-project-or-a-file)).
+Use `lyr new demo` for a new directory or `lyr init demo` in an existing one.
+Both create a workspace and an `app` package and refuse to overwrite files.
+The default template adds a greeting module and a [suite](../std/next/testing.md).
+`--template minimal` gives you a single source file. Both use Lyren's default
+language without a dialect setting. Only `--template s0` selects the
+[bootstrap dialect](../.x/spec/s0/README.md).
+
+```sh
+lyr new demo
+cd demo
+lyr check
+lyr run --interpret
+lyr run
+lyr test
+```
+
+Both runs print `Hello, demo!`. The first evaluates the selected target directly.
+The second builds `.work/dev/app/main`. Use `--release` for the release profile.
+See [project commands](next.md#run-a-project-or-a-file) and
+[which sources a check reaches](packages.md#modules).
 
 `s0` profiles under `.work/PROFILE/app/`: `dev`/`release` (host native `main`),
 `aarch64_macos` (Darwin arm64 Mach-O `main`), `x64_linux` (standalone Linux x86-64 ELF
