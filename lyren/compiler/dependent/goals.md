@@ -102,6 +102,8 @@ On the last `x` the answer holds the error in `a` and the context in `b`:
   as E32, like an unknown name, but it is never the error of the unit.
 - If the cursor's own declaration is rejected as well, `recovery.error` carries
   its error with types.
+- An error in [clauses](matches.md) has the value that no clause takes in `missing` (E73)
+  or the open call in `call` (E75).
 - An error in the syntax of a declaration spoils the text up to the next line
   that starts with `let`. An unknown character spoils its part of the text as a
   whole, from one such line to the next. What stands there can declare any

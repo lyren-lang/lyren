@@ -81,6 +81,7 @@ lyr check --dependent lyren/compiler/examples/dependent/reject/levels.lyr
 | [insert](dependent/insert.lyr) | An insert into an ordered list, for every order | [The two cases of the comparison swapped](dependent/reject/insert.lyr) |
 | [numbers](dependent/numbers.lyr) | Laws of sums and products by counting, one by induction, and lists whose lengths add up | [A length that is multiplied](dependent/reject/numbers.lyr) |
 | [search](dependent/search.lyr) | Laws of lists by [`simp`](../dependent/search.md#rewriting) and of a range by [`omega`](../dependent/search.md#numbers) | [A goal that needs a rule without a name](dependent/reject/search.lyr) |
+| [clauses](dependent/clauses.lyr) | Lists and vectors by [clauses with patterns](../dependent/matches.md), and proofs that call themselves | [A vector that no clause takes](dependent/reject/clauses.lyr) |
 | [incremental](dependent/incremental.lyr) | Updating a cached count after one row changes gives the same answer as counting every row again | [Subtracting one while a witness remains](dependent/reject/incremental.lyr) |
 | [grid](dependent/grid.lyr) | Reads of a grid that cannot go past the end, with proofs that leave no code | [A row that starts in the wrong place](dependent/reject/grid.lyr) |
 | [bounds](dependent/bounds.lyr) | A small library of laws about an order, each one [opaque](../dependent/README.md#opaque-definitions) | [A look into an opaque proof](dependent/reject/bounds.lyr) |

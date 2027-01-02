@@ -170,7 +170,7 @@ let rebuild : (n : nat) -> ilist u8 n -> ilist u8 n / alloc, fail oom :=
     | cons (x, ys) -> cons (x, ys)
 ```
 
-`{n : nat}` allows callers to omit uniquely reconstructible arguments. Coverage excludes `nil` in `first` by `0 != succ n` (changing input to `ilist u8 n` fails coverage). `rebuild` fixes expected result `ilist u8 n` (with [storage effects](25-placement.md#storage-in-contracts)) before checking branches; `nil` refines `n = 0` and `cons` refines `n = succ _` locally without escaping (`cons` returning `ys` fails). Prefer contextual expected function types; otherwise infer a common result in shared binder scope and request annotations rather than guessing dependent result families or leaking branch witnesses. Check recursive groups against declared contracts when needed; proof recursion requires termination.
+`{n : nat}` allows callers to omit uniquely reconstructible arguments. Coverage excludes `nil` in `first` by `0 != succ n` (changing input to `ilist u8 n` fails coverage). `rebuild` fixes expected result `ilist u8 n` (with [storage effects](25-placement.md#storage-in-contracts)) before checking branches; `nil` refines `n = 0` and `cons` refines `n = succ _` locally without escaping (`cons` returning `ys` fails). Prefer contextual expected function types; otherwise infer a common result in shared binder scope and request annotations rather than guessing dependent result families or leaking branch witnesses. Check recursive groups against declared contracts when needed; proof recursion requires termination. The dependent checker writes such clauses [as inductions](12-kernel.md#clauses-with-patterns).
 
 ## One lexical overload set
 

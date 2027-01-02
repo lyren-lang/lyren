@@ -115,7 +115,7 @@ lyr check --dependent --export - tests/dependent/library/range.lyr
 
 | Name | Result |
 | --- | --- |
-| `compare x y` / `otherwise x y no` | `low` (`x ≤ y`) or `high` (`y < x`) / `x ≤ y` from `y < x -> 1 ≤ 0` |
+| `compare x y` / `otherwise x y no` | `not_greater` (`x ≤ y`) or `greater` (`y < x`) / `x ≤ y` from `y < x -> 1 ≤ 0` |
 | `same h k` / `at_most h`, `at_least h` | Antisymmetry `x = y` / `x ≤ y` and `y ≤ x` from `x = y` |
 | `minus x y`, `minus_law x y h` | Truncating subtraction; `minus x y + y = x` when `y ≤ x` |
 | `quotient n k`, `remainder n k`, `parts`, `remainder_below`, `quotient_most`, `quotient_least`, `only_quotient`, `only_remainder` | Euclidean division laws for `1 ≤ k` |
