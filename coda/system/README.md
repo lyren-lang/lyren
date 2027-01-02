@@ -332,6 +332,10 @@ The [image](windows/object.lyr) has three parts:
 | `.rdata` | The [names](windows/names.lyr) of the functions. The system puts their addresses there | `0x440000` |
 | `.text` | The code and the [start data](#start-data) | `0x450000` |
 
+The [name writer](windows/names.lyr) counts import slots and descriptors in
+one pass. Each used library has one terminating slot and the whole directory
+has one terminating descriptor. The writer uses the same sizes as the header.
+
 All [addresses](windows/addresses.lyr) are fixed, as on Linux, so nothing in the image can
 move. The header asks for a system from 6.0 on. Windows Server 2025 does not start this image
 if the header asks for 6.3 or more.
