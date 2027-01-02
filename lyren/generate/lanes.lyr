@@ -1,0 +1,225 @@
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let word_code : bytes -> u32 -> u32 :=
+  | b node -> prelude_code b node
+
+let lower_lanes : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b head first at -> (
+    let call := lanes_call_of b head;
+    let next := sibling_of b first;
+    match siblings b first 0 = lanes_arity call with
+      | false -> not_lowered g at
+      | true  -> match call with
+        | loads_lanes -> load_vector g b first at
+        | fills_lanes -> fill_vector g b first next at
+        | reads_lane  -> read_vector g b first next at
+        | compares_lanes how -> match how = lanes_equal with
+          | true  -> equal_vectors g b first next at
+          | false -> not_lowered g at
+        | asks_lanes how     -> match how = lanes_all with
+          | true  -> all_true g b first at
+          | false -> not_lowered g at
+        | joins_octets how   -> (
+          // Settle puts the inferred integer form on the member name.
+          let form := loan_passed - marked_type g b (second_child b head);
+          match fixed_form form with
+            | true  -> vector_bytes g b first (formed_type form) how at
+            | false -> not_lowered g at
+        )
+        | splits_octets how  -> vector_bytes g b first 0 how at
+        | shows_bits -> vector_bits g b first true  at
+        | reads_bits -> vector_bits g b first false at
+        | _          -> not_lowered g at
+  )
+
+let load_vector : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b first at -> (
+    let (ty, x) := lower g b first;
+    let (view, element, extent, start) := viewed g ty x;
+    match true with
+      | _ when generation_failed g      -> (0, 0)
+      | _ when opposite (is_slice view) -> not_lowered g at
+      | _ when extent < 2               -> not_lowered g at
+      | _ -> (
+        let count := extent - 1;
+        let out   := vector_type g element count at;
+        let size  := elements_size g element 1;
+        let _     := note_effect g;
+        let block := begin_words g 1 at;
+        let _     := emit_text g "lane_block m";
+        let _     := emit_values g b x     1;
+        let _     := emit_values g b start 1;
+        let _     := emit_offset g " " size;
+        let _     := emit_offset g " " (count * size);
+        let _     := emit_byte g 59;
+        vector_result g b out block at
+      )
+  )
+
+let fill_vector : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b first next at -> (
+    let count := index_number g b first lacking_expression;
+    let (element, x) := lower g b next;
+    let ty := vector_type g element count at;
+    match true with
+      | _ when generation_failed g -> (0, 0)
+      | _ when ty = type_u32x4     -> (
+        let _ := push_unwind g 0 x at;
+        let _ := push_unwind g 0 x at;
+        let _ := push_unwind g 0 x at;
+        let _ := push_unwind g 0 x at;
+        (ty, gather_words g b 4 at)
+      )
+      | _ -> (
+        let _     := note_effect g;
+        let block := begin_words g 1 at;
+        let _     := emit_text g "lane_fill m";
+        let _     := emit_offset g " " count;
+        let _     := emit_offset g " " (elements_size g element 1);
+        let _     := emit_values g b x (words_of element);
+        let _     := match words_of element with
+          | 1 -> emit_text g " 0 0 0"
+          | 2 -> emit_text g " 0 0"
+          | _ -> 0;
+        let _ := emit_byte g 59;
+        (ty, block)
+      )
+  )
+
+let read_vector : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b first next at -> (
+    let i := index_number g b first lacking_expression;
+    let (ty, x) := lower g b next;
+    match true with
+      | _ when generation_failed g -> (0, 0)
+      | _ when ty = type_u32x4     -> match i < 4 with
+        | true  -> (type_word, x + i)
+        | false -> mistyped g b first
+      | _ when opposite (is_array ty) -> not_lowered g at
+      | _ when i < array_length g ty  -> (
+        let element := array_element g ty;
+        let words   := words_of element;
+        let v       := begin_words g words at;
+        let _       := read_words g b (x, 0, constant_operand i) element 0 words 0;
+        let _       := discard g ty x at;
+        (element, v)
+      )
+      | _                             -> mistyped g b first
+  )
+
+let vector_result : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b ty block at -> match ty = type_u32x4 with
+    | false -> (ty, block)
+    | true  -> (
+      let x := begin_words g 4 at;
+      let _ := emit_text g "lane_words m";
+      let _ := emit_values g b block 1;
+      let _ := emit_byte g 59;
+      (ty, x)
+    )
+
+let vector_block : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b node at -> (
+    let (ty, x) := lower g b node;
+    match true with
+      | _ when generation_failed g -> (0, 0)
+      | _ when is_array ty         -> (ty, x)
+      | _ when ty = type_u32x4 -> (
+        let _     := note_effect g;
+        let _     := push_words g ty x 0 0 at;
+        let block := build_flat_block g b type_word (unwind_count g - 3) 4 at;
+        let _     := pop_unwind g 4;
+        (array_type g type_word 4 at, block)
+      )
+      | _                      -> not_lowered g at
+  )
+
+// Both directions keep the bits of an owned block. Big endian turns each
+// group once, even when it spans several words.
+let vector_bytes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b first target how at -> (
+    let (ty, block) := vector_block g b first at;
+    match generation_failed g with
+      | true  -> (0, 0)
+      | false -> (
+        let source  := array_element g ty;
+        let count   := array_length  g ty;
+        let element := match target with
+          | 0 -> source
+          | _ -> target;
+        let size   := elements_size g element 1;
+        let extent := elements_size g source  count;
+        let out    := match target with
+          | 0 -> array_type g type_u8 extent at
+          | _ -> vector_type g target (extent / size) at;
+        let _ := match true with
+          | _ when how = octets_lowest -> 0
+          | _ when size = 1            -> 0
+          | _ -> (
+            let _ := reserve_wildcard g at;
+            let _ := emit_on_line g 0 "let _ := turn_lanes m";
+            let _ := emit_values g b block 1;
+            let _ := emit_offset g " " size;
+            let _ := emit_offset g " " extent;
+            emit_byte g 59
+          );
+        vector_result g b out block at
+      )
+  )
+
+let vector_bits : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | g b first shows at -> (
+    let (ty, x) := vector_block g b first at;
+    match generation_failed g with
+      | true  -> (0, 0)
+      | false -> (
+        let element := array_element g ty;
+        let to      := match true with
+          | _ when shows -> match element = type_f32 with
+            | true  -> type_word
+            | false -> type_u64
+          | _ when element = type_word -> type_f32
+          | _                          -> type_f64;
+        vector_result g b (vector_type g to (array_length g ty) at) x at
+      )
+  )
+
+let equal_vectors : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b first next at -> (
+    let (ty, x) := vector_block g b first at;
+    let _ := push_unwind g unwind_block x at;
+    let (other, y) := vector_block g b next at;
+    let _ := pop_unwind g 1;
+    match true with
+      | _ when generation_failed g   -> (0, 0)
+      | _ when opposite (ty = other) -> not_lowered g at
+      | _ when opposite (integer_type (array_element g ty)) -> not_lowered g at
+      | _ -> (
+        let count  := array_length g ty;
+        let result := begin_words g 1 at;
+        let _      := emit_text g "lane_equal m";
+        let _      := emit_operands g b x y 1;
+        let _      := emit_offset g " " (elements_size g (array_element g ty) 1);
+        let _      := emit_offset g " " count;
+        let _      := emit_byte g 59;
+        (array_type g type_bool count at, result)
+      )
+  )
+
+let all_true : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b first at -> (
+    let (ty, x) := vector_block g b first at;
+    match generation_failed g with
+      | true  -> (0, 0)
+      | false -> (
+        let result := begin_words g 1 at;
+        let _      := emit_text g "lane_all m";
+        let _      := emit_values g b x 1;
+        let _      := emit_offset g " " (array_length g ty);
+        let _      := emit_byte g 59;
+        let _      := discard g ty x at;
+        (type_bool, result)
+      )
+  )

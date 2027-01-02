@@ -1,6 +1,6 @@
 // Lower vectors of a fixed number of lanes and their masks to the v128 of Coda.
 //
-// simd t n is as many v128 as n numbers of t fill, for the integers of 8, 16, 32 and 64
+// simd t n is as many v128 as n numbers of t fill, for the integers of 8 to 128
 // bits and for f32 and f64. The lanes behind number n hold anything, and no result
 // depends on them.
 //
@@ -9,7 +9,7 @@
 // the form that a comparison of a full v128 gives. Any other takes a shuffle to and
 // from it.
 //
-// Another element, such as u128, f16 or fast f32, is an unsupported type here.
+// A 128-bit lane fills a word. Only operations on its bits and equality use it.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -37,9 +37,7 @@ let lanes_width : bytes -> u32 -> u32 :=
 let element_width : bytes -> u32 -> u32 :=
   | e element -> (
     let t    := resolve e element;
-    let bits := match coda_is_int e t with
-      | true  -> coda_int_width e t
-      | false -> 0;
+    let bits := coda_int_width e t;
     match true with
       | _ when coda_is_f32 e t -> 32
       | _ when coda_is_f64 e t -> 64
@@ -47,7 +45,10 @@ let element_width : bytes -> u32 -> u32 :=
       | _ when bits = 16       -> 16
       | _ when bits = 32       -> 32
       | _ when bits = 64       -> 64
-      | _                      -> 0
+      | _ when bits = 128 -> match coda_is_quad e t with
+        | true  -> 0
+        | false -> 128
+      | _                 -> 0
   )
 
 let mask_width : u32 -> u32 :=
@@ -115,14 +116,21 @@ let lower_splat : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f node value at -> (
     let ty    := coda_node_type b e node;
     let words := lanes_words e ty at;
-    let x     := lower_scalar b e f value at;
+    let shape := element_shape e (type_second e ty);
+    let (lo, hi) := match shape = whole_lane with
+      | true  -> lower_long b e f value at
+      | false -> (lower_scalar b e f value at, 0);
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
-        let shape := element_shape e (type_second e ty);
-        let v     := emit_lanes_one e f does_splat shape x at;
-        let out   := ir_vlist_start f;
-        let _     := push_often e f v words at;
+        let v := match shape = whole_lane with
+          | true  -> (
+            let both := emit_lanes_one e f does_splat shape_i64 lo at;
+            emit_set_lane e f shape_i64 1 both hi at
+          )
+          | false -> emit_lanes_one e f does_splat shape lo at;
+        let out := ir_vlist_start f;
+        let _   := push_often e f v words at;
         (out, words)
       )
   )
@@ -132,9 +140,10 @@ let element_shape : bytes -> u32 -> u32 :=
   | e element -> (
     let t := resolve e element;
     match true with
-      | _ when coda_is_f32 e t -> shape_f32
-      | _ when coda_is_f64 e t -> shape_f64
-      | _                      -> integer_shape (element_width e t)
+      | _ when coda_is_f32 e t         -> shape_f32
+      | _ when coda_is_f64 e t         -> shape_f64
+      | _ when element_width e t = 128 -> whole_lane
+      | _                              -> integer_shape (element_width e t)
   )
 
 let integer_shape : u32 -> u32 :=
@@ -223,9 +232,14 @@ let join_words_from :
   | e f does shape vs ws i count at -> match i < count with
     | false -> 0
     | true  -> (
-      let v := ir_vlist_at f (vs + i);
-      let w := ir_vlist_at f (ws + i);
-      let _ := ir_vlist_push e f (emit_lanes_two e f does shape v w at) at;
+      let v      := ir_vlist_at f (vs + i);
+      let w      := ir_vlist_at f (ws + i);
+      let result := match shape = whole_lane with
+        | false -> emit_lanes_two e f does shape v w at
+        | true  -> match does = does_veq with
+          | true  -> equal_halves e f v w at
+          | false -> unsupported e missing_expression at;
+      let _ := ir_vlist_push e f result at;
       join_words_from e f does shape vs ws (i + 1) count at
     )
 
@@ -283,7 +297,9 @@ let lower_lanes_compare : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, 
             turn_words e f ns count at
           )
           | _ -> join_words e f (order_of e element) shape vs ws count at;
-        mask_formed e f ms lanes width at
+        match width with
+          | 128 -> mask_between e f ms lanes 128 (mask_width lanes) at
+          | _   -> mask_formed e f ms lanes width at
       )
   )
 
@@ -364,8 +380,8 @@ let lower_lanes_count : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         )
     )
 
-// A count fits in the number of lanes. A comparison with a numeral or with another count
-// needs no `nat`, so a library has it too.
+// A count fits in the number of lanes. Comparing it with a numeral or another
+// count needs no `nat`, so a library has it too.
 let compare_lane_counts :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f left right mode at -> (
@@ -566,8 +582,12 @@ let lower_one_lane : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) 
         let per     := 128 / lanes_width e ty;
         let v       := ir_vlist_at f (vs + k / per);
         let shape   := element_shape e element;
-        let x       := read_one_lane e f shape (k % per) v before at;
-        ir_vlist_one e f (sign_lane e f x element at) at
+        match shape = whole_lane with
+          | true  -> lane_halves e f v at
+          | false -> (
+            let x := read_one_lane e f shape (k % per) v before at;
+            ir_vlist_one e f (sign_lane e f x element at) at
+          )
       )
   )
 

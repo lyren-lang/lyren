@@ -21,6 +21,16 @@ rest.
   [drop_before_call.lyr](../../tests/compiler/placement/values/drop_before_call.lyr)
   tests releasing record fields when a read fails.
 
+## Integer lanes
+
+[Lane lowering](lanes.lyr) uses packed [array blocks](arrays.md) for the byte
+orders of [chapter 35](../.x/spec/35-abi.md#byte-order-of-lanes). A load copies
+the range once. The checker supplies the integer form on the member name even
+when a later use determines it. Little endian keeps the block and big endian
+reverses each group in the owned copy. Four `u32` lanes still cross the SHA
+interface as four words. The [memory cases](../.x/tests/evaluation/lanes/memory.lyr)
+exercise both orders, signed reads, integer equality and floating bit patterns.
+
 ## Filter architecture and pipeline
 
 Generation runs in four filters (fitting C0 limits) over the parse filter's tree image:

@@ -1,5 +1,5 @@
 // Elements of one or two bytes in a block, for the program of a test and of a user.
-// The bytes of an element stand in the order of get4, the lowest first. Its value is one
+// The bytes follow the order of get4, the lowest first. The value is one
 // word, whose upper bits repeat the sign of a signed number. block_spot of the runtime
 // tells where a byte of the block lies. The machine goes on behind every block, so a
 // load of four bytes may take the two behind an element.
@@ -81,7 +81,7 @@ let block_copy : bytes -> u32 -> u32 -> u32 :=
   )
 
 // A block with the bytes of a part of another one, for an array that lies in an array.
-// The room of a block is whole words, so a word that reaches past the part does no harm.
+// A block holds whole words, so a word that reaches past the part does no harm.
 let block_part : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m block from extent -> (
     let part := bytes_new m extent;
@@ -166,7 +166,7 @@ let drop_box_words : bytes -> u32 -> u32 -> u32 -> u32 :=
       drop_box_words m block (left - width) width
     )
 
-// Put the slots of a row into a part of the block around it, from a byte on. What is left
+// Put the slots of a row into the enclosing block, from a byte on. What is left
 // of the row has none.
 let give_boxes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | m block from row extent -> (
@@ -227,3 +227,96 @@ let release_input : bytes -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> slot_drop m handle
         | _ -> 0
     )
+
+// A load snapshots the slice. Array elements already lie lowest octet first.
+let lane_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m block first width extent -> (
+    let from := octet_start m block (first * width) extent;
+    let out  := bytes_new m extent;
+    let _    := copy_octets m from (block_start m out) extent;
+    out
+  )
+
+let lane_fill : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m count width a b c d -> (
+    let extent := width * count;
+    let out    := bytes_new m extent;
+    let at     := block_start m out;
+    let _      := match width with
+      | 1 -> octet_put m out 0 a
+      | 2 -> half_put m out 0 a
+      | 4 -> set_word m at a
+      | 8 -> set_word m at a + set_word m (at + 4) b
+      | _ -> set_word m at a + set_word m (at + 4) b +
+        set_word m (at + 8) c + set_word m (at + 12) d;
+    let _ := copy_lane m at width (at + width) (at + extent);
+    out
+  )
+
+let copy_lane : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m from width at stop -> match at < stop with
+    | false -> 0
+    | true  -> (
+      let _ := copy_octets m from at width;
+      copy_lane m from width (at + width) stop
+    )
+
+let lane_words : bytes -> u32 -> (u32, u32, u32, u32) :=
+  | m block -> (
+    let words := (
+      block_word m block 0, block_word m block 1,
+      block_word m block 2, block_word m block 3
+    );
+    let _ := block_drop m block;
+    words
+  )
+
+let turn_lanes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m block width extent -> match extent with
+    | 0 -> 0
+    | _ -> (
+      let past := block_start m block + extent;
+      let _    := turn_octets m (past - width) (past - 1);
+      turn_lanes m block width (extent - width)
+    )
+
+let turn_octets : bytes -> u32 -> u32 -> u32 :=
+  | m a b -> match a < b with
+    | false -> 0
+    | true  -> (
+      let x := get (m, a);
+      let _ := put (m, a, get (m, b));
+      let _ := put (m, b, x);
+      turn_octets m (a + 1) (b - 1)
+    )
+
+let lane_equal : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m x y width count -> (
+    let mask := bytes_new m count;
+    let _    := compare_lanes m (block_start m x) (block_start m y) width mask count;
+    let _    := block_drop m y;
+    let _    := block_drop m x;
+    mask
+  )
+
+let compare_lanes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m a b width mask count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let i := count - 1;
+      let k := i * width;
+      let _ := octet_put m mask i (same_octets m (a + k) (b + k) width);
+      compare_lanes m a b width mask i
+    )
+
+let same_octets : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m a b left -> match left with
+    | 0 -> 1
+    | _ when get (m, a) = get (m, b) -> same_octets m (a + 1) (b + 1) (left - 1)
+    | _                              -> 0
+
+let lane_all : bytes -> u32 -> u32 -> u32 :=
+  | m mask count -> match count with
+    | 0 -> 1
+    | _ when octet_word m mask (count - 1) = 1 -> lane_all m mask (count - 1)
+    | _                                        -> 0
