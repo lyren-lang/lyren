@@ -1,42 +1,20 @@
-let env.core.(bool.(bool, false, true), num.(u32))
+// A tag creation and a release lookup have different success conditions.
+let env.core.(bool.(bool, decide_bool), num.(u32))
 
-// Stages are lookup, reserve, inspect, publish, done and stopped (0..5).
-// The caller supplies an observation from the completed stage. Only a
-// reservation conflict may consume a retry, always by repeating lookup.
-// Match the observation first. Matching both numbers at once repeats
-// tuple tests in the lowered module, crowding the offline suite.
-let {pub} transition : u32 -> u32 -> u32 -> u32 :=
-  | stage 0 _ -> (
-    match stage with
-      | 0 -> 1 // Absent tag.
-      | 1 -> 3 // Reserved here.
-      | 2 -> 3 // Confirmed missing release.
-      | 3 -> 4 // Publication succeeded.
-      | _ -> 5
-  )
-  | stage 1 retries -> (
-    match stage with
-      | 0 -> 2 // Existing tag at the requested commit.
-      | 1 when 0 < retries -> 0
-      | 2 -> 4 // Already a published prerelease.
-      | _ -> 5
-  )
-  | _ _ _ -> 5
-
-let {pub} lookup := (
-  | malformed
-  | stale
-  | proceed u32
+let {pub} request := (
+  | create_ref
+  | find_release
 )
 
-// A concurrent writer may have reserved this very commit. Only a new
-// reservation needs a serial strictly above the last failed attempt.
-let {pub} after_lookup : u32 -> u32 -> bool -> u32 -> lookup :=
-  | previous serial found retries -> match serial with
-    | 0            -> malformed
-    | _ when found -> proceed (transition 0 1 retries)
-    | _ when previous < serial -> proceed (transition 0 0 retries)
-    | _                        -> stale
+// A numeric result alone cannot distinguish a conflict from a
+// published release. Keep each observation tied to its request.
+let {pub} observation := (
+  | ref_created
+  | ref_conflict
+  | release_absent
+  | release_present
+  | refused
+)
 
 let {pub} action := (
   | retry_with u32
@@ -45,10 +23,20 @@ let {pub} action := (
   | stopped
 )
 
-// Give the caller the remaining budget only on the edge back to lookup.
-let {pub} after_reply : u32 -> u32 -> u32 -> action :=
-  | stage observed retries -> match transition stage observed retries with
-    | 0 when 0 < retries -> retry_with (retries - 1)
-    | 3 -> upload
-    | 4 -> already_published
-    | _ -> stopped
+// Only a conflict can repeat lookup. Crossed replies stop even when
+// their numeric codes in the standalone adapter are identical.
+let {pub} respond : request -> observation -> u32 -> action :=
+  | command reply left -> match command with
+    | create_ref   -> match reply with
+      | ref_created  -> upload
+      | ref_conflict -> match left with
+        | 0 -> stopped
+        | _ -> retry_with (left - 1)
+      | _            -> stopped
+    | find_release -> match reply with
+      | release_absent  -> upload
+      | release_present -> already_published
+      | _               -> stopped
+
+let {pub} uploaded : u32 -> bool :=
+  | status -> decide_bool (status = 0)

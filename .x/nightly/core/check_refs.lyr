@@ -11,9 +11,11 @@ let env.core.(
 )
 
 let env.refs.(
-  advance, complete, gap, open_listing, planned, prepare, scan_with, valid_run,
-  read_row, valid_sha, daily_row, invalid, looking, record_serial, retry, row,
-  tag_layout, write_suffix, japanese_date, wrong_length, invalid_calendar, dated,
+  after_lookup, bad_listing, create_tag, inspect_tag, no_progress, existing_tag,
+  new_tag, no_serial, decided, read_next, advance, complete, gap, open_listing, planned,
+  prepare, scan_with, valid_run, read_row, valid_sha, daily_row, invalid, looking,
+  record_serial, retry, row, tag_layout, write_suffix, japanese_date, wrong_length,
+  invalid_calendar, dated,
 )
 let env.std.(
   num.words.hex.(hex_digit),
@@ -83,12 +85,12 @@ let consecutive : () -> exit / alloc, fail problem, state :=
         let prefix := open_listing data[0..144] base date sha;
         let sparse := open_listing data[0..288] base date sha;
         match prefix with
-          | planned (1, true) -> (
+          | planned (existing_tag 1) -> (
             match sparse with
               | gap (20, 2, advance (5, 216, retry 1)) -> serials ()
               | _                                      -> failure 40
           )
-          | _                 -> failure 42
+          | _                        -> failure 42
       )
       | _   -> failure 41
   )
@@ -108,8 +110,13 @@ let serials : () -> exit / alloc, fail problem, state :=
         let last  := record_serial (mut b[0..8]) 3 2 2 (retry   1) 0;
         let full  := record_serial (mut b[0..8]) 2 2 2 (looking 3) 0;
         match (over, first, again, last, full) with
-          | (some (0, false), none, some (0, false), some (1, true), some (0, false)) ->
-            partial_slots ()
+          | (
+            decided no_serial,
+            read_next,
+            decided no_serial,
+            decided (existing_tag 1),
+            decided no_serial,
+          ) -> partial_slots ()
           | _ -> failure 1
       )
       | _ -> failure 2
@@ -125,13 +132,18 @@ let partial_slots : () -> exit / alloc, fail problem, state :=
     put_u32 little 255 b;
     match vec.len b with
       | 12 -> (
-        let left := record_serial (mut b[0..11]) 1 72  144 (retry 1) 0;
-        let last := record_serial (mut b[0..11]) 3 144 144 (retry 1) 0;
-        let full := record_serial (mut b[0..11]) 5 144 144 (retry 1) 0;
-        let tail := (u32 b[8], u32 b[9], u32 b[10]);
-        match (left, last, full, u32 b[0], u32 b[4], tail) with
-          | (none, some (1, true), some (0, false), 3, 1, (255, 0, 0)) -> suffixes ()
-          | _                                                          -> failure 6
+        let left  := record_serial (mut b[0..11]) 1 72  144 (retry 1) 0;
+        let last  := record_serial (mut b[0..11]) 3 144 144 (retry 1) 0;
+        let full  := record_serial (mut b[0..11]) 5 144 144 (retry 1) 0;
+        let tail  := (u32 b[8], u32 b[9], u32 b[10]);
+        let slots := (u32 b[0], u32 b[4], tail);
+        match (left, last, full, slots) with
+          | (read_next, decided (existing_tag 1), decided no_serial, saved) -> (
+            match saved with
+              | (3, 1, (255, 0, 0)) -> suffixes ()
+              | _                   -> failure 6
+          )
+          | _                                                               -> failure 6
       )
       | _  -> failure 7
   )
@@ -244,8 +256,8 @@ let listings : () -> exit :=
     let old  := row line (str.bytes "refs/tags/nightly-2026-12-26.") 0 sha (looking 0);
     let late := daily_row line base date 0 sha (retry 7);
     match (done, old, late) with
-      | (planned (9, true), advance (9, 72, retry 9), invalid) -> opening ()
-      | _                                                      -> failure 4
+      | (planned (existing_tag 9), advance (9, 72, retry 9), invalid) -> opening ()
+      | _                                                             -> failure 4
   )
 
 // Even one extra byte must defer a retry. The saved first row
@@ -264,7 +276,7 @@ let opening : () -> exit :=
     let bad     := open_listing empty base date empty;
     match pending with
       | gap (12, 0, advance (9, 72, retry 9)) -> match (fresh, bad) with
-        | (planned (1, false), planned (0, false)) -> sizes date sha empty
+        | (planned (new_tag 1), planned no_serial) -> sizes date sha empty
         | _                                        -> failure 13
       | _                                     -> failure 13
   )
@@ -272,8 +284,27 @@ let opening : () -> exit :=
 let sizes : ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> exit :=
   | date sha empty ->
     match (prepare date sha 0, prepare date sha 73, prepare empty sha 0) with
-      | (complete (1, false), scan_with (12, looking 0), complete (0, false)) -> runs ()
+      | (complete (new_tag 1), scan_with (12, looking 0), complete no_serial) ->
+        requests ()
       | _ -> failure 14
+
+// A collision requires progress only if this commit has no reservation.
+// Even a forged zero must never name a tag.
+let requests : () -> exit :=
+  | () -> (
+    let next := after_lookup 1;
+    match (next no_serial, next (new_tag 0), next (existing_tag 0)) with
+      | (bad_listing, bad_listing, bad_listing) -> (
+        let stale := next (new_tag      1);
+        let fresh := next (new_tag      2);
+        let known := next (existing_tag 1);
+        let older := after_lookup 2 (existing_tag 1);
+        match (stale, fresh, known, older) with
+          | (no_progress, create_tag 2, inspect_tag 1, inspect_tag 1) -> runs ()
+          | _                                                         -> failure 14
+      )
+      | _                                       -> failure 13
+  )
 
 let runs : () -> exit :=
   | () -> (

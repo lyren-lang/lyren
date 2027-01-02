@@ -147,6 +147,12 @@ through that count has appeared exactly once, even when a retry has already
 matched. A repeat in that range is invalid. The last row can finish without
 a table if it is the first gap. Empty and single-row inputs also need no table.
 
+A completed plan is `no_serial`, `new_tag n` or `existing_tag n`. A malformed
+listing or an exhausted range carries no serial. A match at the maximum
+serial can still resume. After a conflict, `after_lookup` requires a new
+serial to advance. A tag already at this commit can keep an earlier serial.
+It rejects a zero supplied in either case.
+
 The reader returns `planned result` when it has an answer. At the first gap
 with more rows to read it returns `gap (room, high, first)`. Only that case
 needs storage. The [adapter](version.lyr) allocates a zeroed table sized for
@@ -171,26 +177,28 @@ checks the matrix directly and reports a failure at `publication transitions`
 for a mismatch across eight stages, four observations and three retry budgets.
 The suite also checks when another reservation must
 advance the serial and when the caller receives a smaller retry budget.
-Check the matrix with the same module name that
-[the join script](../join.sh) gives it in the offline suite.
+The matrix translates the numeric stages of the model into calls to
+`after_lookup`, `respond` and `uploaded`. Check it with the same module names
+that [the join script](../join.sh) gives them in the offline suite.
 
 ```sh
 {
   cat .x/nightly/flow/steps.lyr
   printf '\nlet env.module := env.x.nightly.flow.steps\n\n'
+  cat .x/nightly/core/refs.lyr
+  printf '\nlet env.module := env.x.nightly.core.refs\n\n'
   cat .x/nightly/flow/matrix.lyr
 } > .work/nightly-matrix.lyr
 lyr check --dialect full .work/nightly-matrix.lyr
 ```
 
-The [publisher](publish.lyr) asks [commands](flow/commands.lyr) which
-request to send after lookup. It keeps that same request to interpret the
-reply. Each observation names its source. A reservation can create
+The [publisher](publish.lyr) sends the request selected by `after_lookup`
+and keeps the same request to interpret the reply. A reservation can create
 a ref or report a conflict. An inspection can report a missing or a
-published release. A mismatched observation stops the state machine,
-even if its numeric code would have allowed an upload. The standalone
-`reserve` and `inspect` adapters retain their numeric results. The host
-bundles the assets only on the upload action.
+published release. [The state machine](flow/steps.lyr) stops on a reply
+for a different request. Only a creation conflict can consume a retry.
+Only the upload action lets the host bundle assets. The standalone
+`reserve` and `inspect` adapters keep their [numeric results](flow/commands.lyr).
 
 Check the [dispatch cases](flow/check_commands.lyr) with the same module
 names. Running the last file alone cannot resolve the two workspace

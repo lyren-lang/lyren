@@ -8,17 +8,21 @@ let env.s0.mem.(bytes)
 let env.deps.driver.native.records.(initialize_driver)
 let env.x.nightly.core.refs.(checkout_matches, read_invocation)
 let env.x.nightly.core.refs.(check_bundle, publish_run, invalid_commit)
-let env.x.nightly.version.(plan, tag, valid_sha)
-let env.x.nightly.flow.commands.(
-  bad_listing, choose_request, create_ref, find_release, invalid_stage,
-  no_progress, respond, send, uploaded
+let env.x.nightly.core.refs.(
+  after_lookup, bad_listing, no_progress, create_tag, inspect_tag
 )
-let env.x.nightly.flow.steps.(already_published, retry_with, stopped, upload)
+let env.x.nightly.version.(plan, tag, valid_sha)
+let env.x.nightly.flow.steps.(
+  already_published, create_ref, find_release, request, respond, retry_with, stopped,
+  upload, uploaded,
+)
 let env.x.nightly.host.(input, local, fail)
 let env.x.nightly.github.(day, require, tags, observe_ref, observe_release, publish)
 let env.x.nightly.bundle.(bundle)
 let env.deps.driver.native.host.(transfer)
 let env.std.text.parts.(concat)
+
+let reservation_retries : u32 := 16
 
 let main :=
   | () -> (
@@ -34,7 +38,7 @@ let main :=
       )
       | publish_run    -> (
         let _ := checkout first;
-        select (day (input 2) first) first 0 16
+        select (day (input 2) first) first 0 reservation_retries
       )
   )
 
@@ -45,28 +49,29 @@ let checkout : bytes -> u32 :=
   )
 
 let select : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | date sha previous retries -> (
-    let (serial, found) := plan date sha (tags date);
-    match choose_request previous serial found retries with
-      | bad_listing   -> fail "malformed tag list or exhausted serial"
-      | no_progress   -> fail "no new tag after conflict"
-      | invalid_stage -> fail "invalid tag state"
-      | send command  -> (
-        let name     := tag date serial;
-        let observed := match command with
-          | create_ref   -> observe_ref name sha
-          | find_release -> observe_release name;
-        match respond command observed retries with
-          | retry_with left -> select date sha serial left
-          | upload -> (
-            let _  := bundle name sha;
-            let ok := uploaded (publish name sha) retries;
-            let _  := require ok "upload failed, rerun this workflow";
-            report "Published " name
-          )
-          | already_published -> report "Already published " name
-          | stopped           -> fail "could not reserve a nightly version"
+  | date sha previous retries ->
+    match plan date sha (tags date) |> after_lookup previous with
+      | bad_listing        -> fail "malformed tag list or exhausted serial"
+      | no_progress        -> fail "no new tag after conflict"
+      | create_tag serial  -> send date sha serial retries create_ref
+      | inspect_tag serial -> send date sha serial retries find_release
+
+let send : bytes -> bytes -> u32 -> u32 -> request -> u32 :=
+  | date sha serial retries command -> (
+    let name     := tag date serial;
+    let observed := match command with
+      | create_ref   -> observe_ref name sha
+      | find_release -> observe_release name;
+    match respond command observed retries with
+      | retry_with left -> select date sha serial left
+      | upload -> (
+        let _  := bundle name sha;
+        let ok := publish name sha |> uploaded;
+        let _  := require ok "upload failed, rerun this workflow";
+        report "Published " name
       )
+      | already_published -> report "Already published " name
+      | stopped           -> fail "could not reserve a nightly version"
   )
 
 let report : bytes -> bytes -> u32 :=

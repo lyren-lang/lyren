@@ -2,57 +2,105 @@
 // Only a conflict at reserve depends on the retry budget.
 let env.core.(bool.(bool, decide_bool, false, true), num.(u32))
 
-let env.x.nightly.flow.steps.(
-  after_lookup, after_reply, malformed, proceed, retry_with, stale, stopped, transition,
+let env.x.(
+  nightly.core.refs.(
+    after_lookup, new_tag, existing_tag, create_tag, inspect_tag, no_serial,
+  ),
+  nightly.flow.steps.(
+    action, already_published, create_ref, find_release, ref_created, ref_conflict,
+    refused, release_absent, release_present, respond, retry_with, stopped, upload,
+    uploaded,
+  ),
 )
 
+// Encode the executable result in the numbering used by laws.lyr.
+// Only this comparison with the model needs stage numbers.
+let lookup : u32 := 0
+
+let reserve : u32 := 1
+
+let inspect : u32 := 2
+
+let publish : u32 := 3
+
+let done : u32 := 4
+
+let halt : u32 := 5
+
+let unknown_phase : u32 := halt + 1
+
+let unknown_reply : u32 := 2
+
+let maximum : u32 := 4294967295
+
+let transition : u32 -> u32 -> u32 -> u32 :=
+  | phase outcome budget -> match phase with
+    | _ when phase = lookup  -> (
+      let result := match outcome with
+        | 0 -> new_tag 1
+        | 1 -> existing_tag 1
+        | _ -> no_serial;
+      match after_lookup 0 result with
+        | create_tag _  -> reserve
+        | inspect_tag _ -> inspect
+        | _             -> halt
+    )
+    | _ when phase = reserve -> (
+      let reply := match outcome with
+        | 0 -> ref_created
+        | 1 -> ref_conflict
+        | _ -> refused;
+      respond create_ref reply budget |> stage
+    )
+    | _ when phase = inspect -> (
+      let reply := match outcome with
+        | 0 -> release_absent
+        | 1 -> release_present
+        | _ -> refused;
+      respond find_release reply budget |> stage
+    )
+    | _ when phase = publish -> match uploaded outcome with
+      | true  -> done
+      | false -> halt
+    | _                      -> halt
+
+let stage : action -> u32 :=
+  | retry_with _      -> lookup
+  | upload            -> publish
+  | already_published -> done
+  | stopped           -> halt
+
 let {pub} check_matrix : () -> bool :=
-  | () -> matrix 0 5 ∧ matrix 1 0 ∧ matrix 4294967295 0 ∧ decisions ()
+  | () -> matrix 0 halt ∧ matrix 1 lookup ∧ matrix maximum lookup ∧ decisions ()
 
 let matrix : u32 -> u32 -> bool :=
   | budget conflict ->
-    row 0 budget 1 2
-      ∧ row 1 budget 3 conflict
-      ∧ row 2 budget 3 4
-      ∧ row 3 budget 4 5
-      ∧ row 4 budget 5 5
-      ∧ row 5 budget 5 5
-      ∧ row 6 budget 5 5
-      ∧ row 4294967295 budget 5 5
+    row lookup budget reserve inspect
+      ∧ row reserve budget publish conflict
+      ∧ row inspect budget publish done
+      ∧ row publish budget done halt
+      ∧ row done budget halt halt
+      ∧ row halt budget halt halt
+      ∧ row unknown_phase budget halt halt
+      ∧ row maximum budget halt halt
 
 // Every stage must stop on an unknown observation.
 let row : u32 -> u32 -> u32 -> u32 -> bool :=
-  | stage budget first second ->
-    decide_bool (transition stage 0 budget = first)
-      ∧ decide_bool (transition stage 1 budget = second)
-      ∧ decide_bool (transition stage 2 budget = 5)
-      ∧ decide_bool (transition stage 4294967295 budget = 5)
+  | phase budget first second ->
+    decide_bool (transition phase 0 budget = first)
+      ∧ decide_bool (transition phase 1 budget = second)
+      ∧ decide_bool (transition phase unknown_reply budget = halt)
+      ∧ decide_bool (transition phase maximum budget = halt)
 
-// Equal serials after a conflict mean different things for a new reservation
-// and a tag already at this commit.
 let decisions : () -> bool :=
   | () -> (
-    let empty := match after_lookup 0 0 true 1 with
-      | malformed -> true
-      | _         -> false;
-    let unchanged := match after_lookup 7 7 false 1 with
-      | stale -> true
-      | _     -> false;
-    let existing := match after_lookup 7 7 true 1 with
-      | proceed stage -> decide_bool (stage = 2)
-      | _             -> false;
-    let exhausted := match after_reply 1 1 0 with
+    let exhausted := match respond create_ref ref_conflict 0 with
       | stopped -> true
       | _       -> false;
-    empty
-      ∧ unchanged
-      ∧ existing
-      ∧ exhausted
-      ∧ remaining 1 0
-      ∧ remaining 4294967295 4294967294
+    exhausted ∧ remaining 1 0 ∧ remaining maximum (maximum - 1)
   )
 
 let remaining : u32 -> u32 -> bool :=
-  | budget expected -> match after_reply 1 1 budget with
+  | budget expected -> match respond create_ref ref_conflict budget with
     | retry_with left -> decide_bool (left = expected)
     | _               -> false

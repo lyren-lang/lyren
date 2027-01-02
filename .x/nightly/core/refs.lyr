@@ -25,8 +25,34 @@ let {pub} step := (
   | advance (u32, u32, search)
 )
 
+// A failed lookup carries no serial. A tag at this commit can be older
+// than the most recent reservation attempted by this process.
+let {pub} reservation := (
+  | no_serial
+  | new_tag      u32
+  | existing_tag u32
+)
+
+let {pub} tag_request := (
+  | bad_listing
+  | no_progress
+  | create_tag  u32
+  | inspect_tag u32
+)
+
+let {pub} after_lookup : u32 -> reservation -> tag_request :=
+  | previous result -> match result with
+    | no_serial -> bad_listing
+    | existing_tag n -> match n with
+      | 0 -> bad_listing
+      | _ -> inspect_tag n
+    | new_tag n -> match n with
+      | 0 -> bad_listing
+      | _ when previous < n -> create_tag n
+      | _                   -> no_progress
+
 let {pub} preparation := (
-  | complete  (u32, bool)
+  | complete  reservation
   | scan_with (u32, search)
 )
 
@@ -36,17 +62,17 @@ let {pub} prepare : ref (slice u8) -> ref (slice u8) -> u32 -> preparation :=
     | none        -> scan_with (table_size n, looking 0)
 
 // Validate both inputs even when there are no tags to inspect.
-let initial : ref (slice u8) -> ref (slice u8) -> u32 -> option (u32, bool) :=
+let initial : ref (slice u8) -> ref (slice u8) -> u32 -> option reservation :=
   | date sha length -> match valid_date date ∧ valid_sha sha with
-    | false -> some (0, false)
+    | false -> some no_serial
     | true  -> match length with
-      | 0 -> some (1, false)
+      | 0 -> some (new_tag 1)
       | _ -> none
 
 // The first gap leaves a table to allocate, the contiguous range already
 // seen and the first row to insert. A complete result needs no table.
 let {pub} listing := (
-  | planned (u32, bool)
+  | planned reservation
   | gap     (u32, u32, step)
 )
 
@@ -68,9 +94,9 @@ let ordered :
         | _ when next = slice.len refs -> planned (finish state)
         | _ when n = high + 1 -> ordered (left - 1) refs base date sha next n state
         | _                   -> gap (table_size (slice.len refs - at), high, item)
-      | _                                      -> planned (0, false)
+      | _                                      -> planned no_serial
   )
-  | _ _ _ _ _ _ _ _ -> planned (0, false)
+  | _ _ _ _ _ _ _ _ -> planned no_serial
 
 let {pub} valid_tag : ref (slice u8) -> u32 -> bool :=
   | date serial -> 0 < serial ∧ valid_date date
@@ -102,17 +128,22 @@ let {pub} write_suffix : mut (slice u8) -> u32 -> u32 -> bool / state :=
 let {pub} table_size : u32 -> u32 :=
   | length -> (div length 36 + 1) * 4
 
+let {pub} progress := (
+  | decided reservation
+  | read_next
+)
+
 // A retry stays provisional until even the last serial is unique.
 // Check the prefix before the table, which only holds later serials.
 // Return no decision only when another row remains to be read.
 let {pub} record_serial :
-  mut (slice u8) -> u32 -> u32 -> u32 -> search -> u32 -> option (u32, bool) / state :=
+  mut (slice u8) -> u32 -> u32 -> u32 -> search -> u32 -> progress / state :=
   | seen serial next end state high -> (
     match high < serial ∧ next ≤ end ∧ remember seen serial with
-      | false -> some (0, false)
+      | false -> decided no_serial
       | true  -> match decide_bool (next = end) with
-        | true  -> some (finish state)
-        | false -> none
+        | true  -> decided (finish state)
+        | false -> read_next
   )
 
 // The caller provides a zeroed table. Serial zero cannot occur in a row.
@@ -152,12 +183,12 @@ let insert : mut (slice u8) -> u32 -> u32 -> u32 -> bool / state :=
     )
     | _                                                   -> false
 
-// Only the planner boundary uses zero for a failed or exhausted lookup.
-let {pub} finish : search -> (u32, bool) :=
-  | retry serial -> (serial, true)
+// A matching reservation remains usable even at the maximum serial.
+let {pub} finish : search -> reservation :=
+  | retry serial -> existing_tag serial
   | looking high -> match high with
-    | 4294967295 -> (0, false)
-    | _          -> (high + 1, false)
+    | 4294967295 -> no_serial
+    | _          -> new_tag (high + 1)
 
 // Reject calendar errors as well as noncanonical spellings of YYYY-MM-DD.
 let {pub} valid_date : ref (slice u8) -> bool :=
