@@ -122,6 +122,13 @@ name, which binds the loan. Any other pattern looks
 [through the loan](guards.md#patterns-through-a-loan), and a name
 below it is a loan of its part, or the part itself where that copies.
 
+[Postfix await](../.x/spec/02-language.md#stage-boundaries-and-partial-application)
+needs its own receiver. In `x |> f.await`, the future holds the function.
+In `(x |> f).await`, the function returns the future. Neither `x |> .await`
+nor `x |> (.await)` supplies that receiver. The checker rejects both at the
+dot. [INF.PIPE.109–114](../.x/tests/inference/pipelines/effects.lyr) use
+inferred futures. The written future types in INF.PIPE.016–020 remain pending.
+
 A stage of a pipeline may be a clause value that names locals, as in
 `x |> (| y -> y + z)`. The input runs first. Where it is more than a name, no
 local of the clause value may be mutable, and none that the clause value would
