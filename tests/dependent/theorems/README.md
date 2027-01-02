@@ -28,6 +28,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [paxos_rules.lyr](paxos_rules.lyr) | sets.lyr | The messages and the rules of Paxos (Lamport), a protocol by which computers agree on a value. The next two files share this |
 | [paxos.lyr](paxos.lyr) | paxos_rules.lyr | Two values are never both chosen, also if messages get lost, wait or come twice and computers stop. A proposal needs k promises and a value m votes of n computers, where any k and m with `n < k + m` will do, so a majority for both |
 | [paxos_progress.lyr](paxos_progress.lyr) | paxos_rules.lyr | Whatever happened before, a new round can choose a value if enough computers answer |
+| [byzantine.lyr](byzantine.lyr) | sets.lyr | Replicas that may lie need larger quorums than those of Paxos. If at most t of n replicas are faulty and a quorum misses at most m of them, then two quorums share an honest replica if n is above `2 * m + t`. The honest replicas alone must make a quorum, so m is at least t and n above `3 * t`. Then two values with `n - t` votes each in one view are one value, if each honest replica votes once (PBFT of Castro and Liskov). Three replicas do not stand one faulty one: the quorums 0, 1 and 1, 2 share only the faulty replica 1 |
 | [proposals.lyr](proposals.lyr) | sets.lyr | The proposals of Gale and Shapley, by which n proposers and n receivers find pairs, and the rules that each step keeps. The next file shares this |
 | [stable.lyr](stable.lyr) | proposals.lyr | The proposals end after n * n steps at most with pairs that are stable: each receiver that a proposer wants more than its own keeps one that it likes no less (Gale and Shapley). So no two of them leave their pairs for each other. Clients and servers or tasks and machines can be such pairs, one for each |
 | [spanning.lyr](spanning.lyr) | sets.lyr | A lightest edge across a cut lies in a minimum spanning tree, also in one that holds the edges chosen so far if none of them crosses the cut (cut property). So the algorithms of Kruskal and Prim build a network of least cost, for cables, pipes or the links of a cluster |
@@ -576,6 +577,13 @@ fails, the log shows the first line of the reply of the checker below its name.
   protocol can rule this out (Fischer, Lynch and Paterson). The files are about a single
   value. A log of many has such a history for each place. No counterpart in Mathlib was
   found.
+- **Byzantine faults.** byzantine.lyr counts replicas and has no messages. The votes
+  of a view are sets, and an honest replica is one that votes for one value at most,
+  so a faulty one may vote for each. `honest_common` needs `n > 2 * m + t` and
+  `too_few` shows that `n = 3` fails for `m = t = 1`. The file does not show that each
+  protocol needs `n > 3 * t` (Lamport, Shostak and Pease), nor the change of views in
+  PBFT. Signatures, which let a replica prove what another one said, are assumed. No
+  counterpart in Mathlib was found.
 - **Pairs.** In proposals.lyr each row has all receivers, and a receiver may like two
   proposers equally. Then the pairs are stable in the weak sense. A receiver may like a
   proposer who wants it more as much as its own, and with ties there need not be pairs

@@ -83,6 +83,7 @@ must fail in its last line:
 | `reject/shortest` | E38 at A* with any expectation, also one that a step can lower by more than it costs |
 | `reject/paxos` | E38 at one value for all if a proposal needs only half of the computers and a value the other half |
 | `reject/paxos_progress` | E38 at a new round that ends although one promise is missing |
+| `reject/byzantine` | E38 at an honest replica in two quorums of two out of three replicas with one faulty one |
 | `reject/stable` | E38 at pairs that no receiver likes as much as a proposer who wants it more, also if it likes two the same |
 | `reject/spanning` | E38 at the cut property for chosen edges of which one may cross the cut, so that e can take its place |
 | `reject/handshake` | E38 at the degrees of a graph as many as its edges, although each edge gives both of its ends a neighbour |

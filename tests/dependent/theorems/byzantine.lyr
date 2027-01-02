@@ -1,0 +1,182 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(otherwise, joined, at_most, at_least)
+let env.cases.(void, absurd, by_cases)
+let env.sets.(
+  flag, off, on, weight, is_on, equal, either, both, both_least, both_cases, count,
+  union, common, count_two, count_le, decided, everybody, count_everybody, count_before,
+)
+
+// Quorums of replicas that tolerate t Byzantine ones, which may lie and send anything.
+// n replicas take part, a quorum misses at most m of them, and the faulty ones are
+// the set f with at most t members. If n > 2 * m + t, then two quorums share an honest
+// replica, and for m = t this asks for n > 3 * t (Lamport, Shostak and Pease; PBFT of
+// Castro and Liskov). paxos.lyr has the quorums of replicas that only stop.
+
+// The replicas that are not in f.
+let {pub} outside : (nat -> flag) -> nat -> flag :=
+  | f i -> elim (| (b : flag) -> flag) on off (f i)
+
+let flipped :
+  ∀ (b : flag) -> weight b + weight (elim (| (b : flag) -> flag) on off b) = 1 :=
+  opaque elim (
+    | (b : flag) -> weight b + weight (elim (| (b : flag) -> flag) on off b) = 1
+  ) refl refl
+
+let {pub} count_outside :
+  ∀ (f : nat -> flag) (n : nat) -> count n f + count n (outside f) = n := opaque
+    | f ->
+      elim (| (n : nat) -> count n f + count n (outside f) = n) refl (
+        | (n : nat) (r : count n f + count n (outside f) = n) ->
+          joined r (flipped (f n))
+      )
+
+let step_up :
+  ∀ (s : nat -> flag) (n : nat) ->
+    (i : nat, i < n, is_on (s i)) -> (i : nat, i < n + 1, is_on (s i)) := opaque
+      | s n w -> (w.0, w.1.0, w.1.1)
+
+// A set with a member below n has one, as in paxos.lyr.
+let member :
+  ∀ (s : nat -> flag) (n : nat) -> 1 ≤ count n s -> (i : nat, i < n, is_on (s i)) :=
+  opaque
+    | s ->
+      elim (
+        | (n : nat) -> 1 ≤ count n s -> (i : nat, i < n, is_on (s i))
+      ) (| (l : 1 ≤ 0) -> absurd (i : nat, i < 0, is_on (s i)) l) (
+        | (n : nat) (r : 1 ≤ count n s -> (i : nat, i < n, is_on (s i)))
+          (l : 1 ≤ count (n + 1) s) ->
+            by_cases (
+              i : nat,
+              i < n + 1,
+              is_on (s i)
+            ) (decided (s n)) (| o -> (n, refl, o)) (
+              | u -> step_up s n (r (l + otherwise (weight (s n)) 0 u))
+            )
+      )
+
+let split :
+  ∀ (q r f : nat -> flag) (n : nat) ->
+    (i : nat, i < n, is_on (common (common q r) (outside f) i)) ->
+    (i : nat, i < n, is_on (q i), is_on (r i), is_on (outside f i)) := opaque
+      | q r f n w ->
+        both_cases (
+          i : nat,
+          i < n,
+          is_on (q i),
+          is_on (r i),
+          is_on (outside f i)
+        ) (both (q w.0) (r w.0)) (outside f w.0) (
+          | a b ->
+            both_cases (
+              i : nat,
+              i < n,
+              is_on (q i),
+              is_on (r i),
+              is_on (outside f i)
+            ) (q w.0) (r w.0) (| c d -> (w.0, w.1.0, c, d, b)) a
+        ) w.1.1
+
+// Two quorums that miss at most m of n replicas each share an honest replica if at
+// most t replicas are faulty and n > 2 * m + t.
+let {pub} honest_common :
+  ∀ (q r f : nat -> flag) (n m t : nat) ->
+    n ≤ count n q + m -> n ≤ count n r + m -> count n f ≤ t -> t + m + m < n ->
+    (i : nat, i < n, is_on (q i), is_on (r i), is_on (outside f i)) := opaque
+      | q r f n m t a b c l ->
+        split q r f n (
+          member (common (common q r) (outside f)) n (
+            at_least (count_two (common q r) (outside f) n)
+              + count_le (union (common q r) (outside f)) everybody n (| i k o -> refl)
+              + at_most (count_everybody n)
+              + at_least (count_two q r n)
+              + count_le (union q r) everybody n (| i k o -> refl)
+              + at_most (count_everybody n)
+              + at_least (count_outside f n)
+              + a
+              + b
+              + c
+              + l
+          )
+        )
+
+// The honest replicas alone make a quorum for m = t, so the faulty ones cannot stop
+// the protocol by silence.
+let {pub} honest_quorum :
+  ∀ (f : nat -> flag) (n t : nat) -> count n f ≤ t -> n ≤ count n (outside f) + t :=
+  opaque
+    | f n t c -> at_least (count_outside f n) + c
+
+// If the honest replicas must make a quorum and two quorums must share an honest one,
+// then n > 3 * t.
+let {pub} three_t : ∀ (n m t : nat) -> t ≤ m -> t + m + m < n -> t + t + t < n := opaque
+  | n m t a l -> a + a + l
+
+let agreed :
+  ∀ (vote : nat -> nat -> flag) (f : nat -> flag) (n a b : nat) ->
+    (
+      ∀ (i c d : nat) ->
+        is_on (outside f i) -> is_on (vote c i) -> is_on (vote d i) -> c = d
+    ) ->
+    (i : nat, i < n, is_on (vote a i), is_on (vote b i), is_on (outside f i)) ->
+    a = b := opaque
+      | vote f n a b h w -> h w.0 a b w.1.1.1.1 w.1.1.0 w.1.1.1.0
+
+// vote c is the set of replicas that vote for c in a view, and an honest replica votes
+// for one value at most. If n > 3 * t, then two values with n - t votes each are one,
+// whatever the faulty replicas vote.
+let {pub} one_value :
+  ∀ (vote : nat -> nat -> flag) (f : nat -> flag) (n t a b : nat) ->
+    t + t + t < n -> count n f ≤ t ->
+    (
+      ∀ (i c d : nat) ->
+        is_on (outside f i) -> is_on (vote c i) -> is_on (vote d i) -> c = d
+    ) ->
+    n ≤ count n (vote a) + t -> n ≤ count n (vote b) + t -> a = b := opaque
+      | vote f n t a b l c h x y ->
+        agreed vote f n a b h (honest_common (vote a) (vote b) f n t t x y c l)
+
+// Three replicas do not stand one fault. The quorums 0, 1 and 1, 2 miss one replica
+// each, and only the faulty replica 1 is in both.
+let {pub} first_two : nat -> flag :=
+  | i -> either (equal i 0) (equal i 1)
+
+let {pub} last_two : nat -> flag :=
+  | i -> either (equal i 1) (equal i 2)
+
+let {pub} middle : nat -> flag :=
+  | i -> equal i 1
+
+let on_all :
+  ∀ (b c d : flag) -> is_on b -> is_on c -> is_on d -> is_on (both (both b c) d) :=
+  opaque
+    | b c d x y z -> x + y + z + both_least b c + both_least (both b c) d
+
+let {pub} too_few :
+  (
+    3 ≤ count 3 first_two + 1,
+    3 ≤ count 3 last_two  + 1,
+    count 3 middle ≤ 1,
+    (
+      i : nat,
+      i < 3,
+      is_on (first_two i),
+      is_on (last_two  i),
+      is_on (outside middle i)
+    ) ->
+      void
+  ) :=
+  (
+    refl,
+    refl,
+    refl,
+    | w ->
+      count_before (common (common first_two last_two) (outside middle)) w.0 3 (
+        on_all (first_two w.0) (last_two w.0) (
+          outside middle w.0
+        ) w.1.1.0 w.1.1.1.0 w.1.1.1.1
+      ) w.1.0
+  )
