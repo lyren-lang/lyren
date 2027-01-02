@@ -2,7 +2,7 @@
 
 [Full dialect library](README.md)
 
-Use [`env.std.encoding.charset`](encoding/charset.lyr) to convert a complete
+Use [`env.std.encoding.charset`](../encoding/charset.lyr) to convert a complete
 byte field to text or back. `lookup label` returns an optional `kind`,
 ignoring ASCII case. `name kind` gives the canonical label. There is no
 whitespace trimming, alias matching or byte order detection from content
@@ -24,7 +24,7 @@ the failure.
 
 - `non_ascii` points to the first byte above 127.
 - `bad_utf8` points to the start of the broken sequence.
-- `bad_utf16 flaw` preserves the [UTF-16 reader](encoding/utf16.lyr)
+- `bad_utf16 flaw` preserves the [UTF-16 reader](../encoding/utf16.lyr)
   diagnosis and byte offset.
 - `unrepresentable code` gives the first scalar that the output encoding
   cannot represent and points to its first UTF-8 byte. Writing `"éÿĀ"`
@@ -36,7 +36,7 @@ all 256 byte values and the first unrepresentable scalars.
 
 ## Text in a MIME part
 
-Call [`content.read fallback part`](encoding/mime/content.lyr) on a
+Call [`content.read fallback part`](../encoding/mime/content.lyr) on a
 [multipart](mime.md#multipart-mail) part that you want to interpret as
 text. It returns `ok text` or `err problem`.
 Select a fallback such as `charset.us_ascii` for a missing

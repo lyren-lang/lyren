@@ -686,7 +686,7 @@ The median peak footprint for this driver fell by 16 KiB.
 ## Searching for HTML entities
 
 Compare the Full library at 14a8c021a2 with the fixed byte sets in
-[the encoder](../../../lyren/std/src/encoding/html.lyr) on Apple M2 Max.
+[the encoder](../../../lyren/std/encoding/html.lyr) on Apple M2 Max.
 The old scan combined four table lookups at a time. Now the content
 search checks for ampersands and both angle brackets. Attribute values
 also check for both quotes. After each entity in a chunk, check the next
@@ -708,7 +708,7 @@ with cycles from `/usr/bin/time -l`.
 | --- | ---: | ---: | ---: | ---: |
 | lyren/std/README.md | −27.0% | −45.1% | −24.9% | −40.1% |
 | lyren/syntax/lexer.lyr | −19.3% | −21.9% | −16.7% | −19.2% |
-| lyren/std/src/encoding/html.lyr | −18.4% | −23.2% | −15.7% | −19.9% |
+| lyren/std/encoding/html.lyr | −18.4% | −23.2% | −15.7% | −19.9% |
 | `class-identifier` | −15.2% | −23.4% | −13.2% | −22.0% |
 | 512 copies of `x` | −43.6% | −59.3% | −41.6% | −56.3% |
 | Eight copies of `<a x='y'>&"</a>` | −9.5% | −11.9% | −3.0% | −4.3% |

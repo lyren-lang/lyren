@@ -1,88 +1,450 @@
-// Base64 of RFC 4648. Three bytes become four characters of six bits.
-let env.core.bool.(false, true)
-let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, put, put4, size)
+// env.std.encoding.base64: bytes as texts of 64 signs, which RFC 4648 defines. Three
+// bytes take four signs. See encoding.md.
+//
+// Each text stands for bytes in one way only. So a reader refuses any other spelling: a
+// line end, a blank, a filler too many or too few, and bits that belong to no byte.
+let env.core.(
+  arith.(div, mod),
+  array.(array, slice, vec),
+  bool.(false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref, stack),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(text.builder, text.builder.(builder))
 
-let env.package.encoding.sextets.(decode_group, encode_group, payload_end, sextet, sign)
-let {pub} env.package.encoding.sextets.(encoded_size, standard, url, variant)
-
-let env.package.int.digits.(digit, mark, other)
-
-let {pub} encode : variant -> bytes -> bytes :=
-  | form data -> (
-    let text := alloc (encoded_size form (size data));
-    let _    := encode_from form data text 0 0;
-    text
-  )
-
-let encode_from : variant -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | form data text start at -> match start with
-    | _ when start < size data -> (
-      let (n, word) := encode_group form data start;
-      match n with
-        | 4 -> (
-          let _ := put4 (text, at, word);
-          encode_from form data text (start + 3) (at + 4)
-        )
-        | _ -> (
-          let _ := put (text, at, word % 256);
-          let _ := put (text, at + 1, word / 256 % 256);
-          match n with
-            | 2 -> at + 2
-            | _ -> (let _ := put (text, at + 2, word / 65536); at + 3)
-        )
-    )
-    | _                        -> at
-
-// The S0 entry point has always selected one of the last two symbols by
-// parity for numbers above 63. The encoder passes six bits directly to sign.
-let {pub} symbol : variant -> u32 -> u32 :=
-  | form number -> match number with
-    | _ when number < 64 -> sign form number
-    | _                  -> sign form (62 + number % 2)
-
-// Keep the public digit constructors for callers that read one symbol at a time.
-let {pub} value : variant -> u32 -> mark :=
-  | form code -> (
-    let (valid, number) := sextet form code;
-    match valid with
-      | true  -> digit number
-      | false -> other
-  )
-
-// What a text means, or the index of its first wrong character, which is
-// the end of the text if characters are missing. Every bit counts, so no
-// two texts stand for the same bytes.
-let {pub} decoded := (
-  | means bytes
-  | wrong u32
+// The standard form ends its signs with + and /, and = fills up the last four. The url
+// form has - and _ and no filler, so it can stand in a link and in the name of a file.
+let {pub} form := (
+  | standard
+  | url
 )
 
-let {pub} decode : variant -> bytes -> decoded :=
-  | form text -> (
-    let (valid, stop) := payload_end form text;
-    match valid with
-      | true  -> decode_from form text stop (alloc (stop * 3 / 4)) 0 0
-      | false -> wrong stop
+let {pub} problem := (
+  at   : u32,
+  what : mistake,
+)
+
+let {pub} mistake := (
+  | stray
+  | unfinished
+  | loose_bits
+  | no_text
+  | no_room
+)
+
+// The text of some bytes.
+let {pub} encode : form -> bytes -> string / alloc, fail oom :=
+  | form data -> (
+    let room := arena 4294967295;
+    let page := mut (builder.empty_in room);
+    add form data page;
+    builder.text page
   )
 
-let decode_from : variant -> bytes -> u32 -> bytes -> u32 -> u32 -> decoded :=
-  | form text stop region start at -> match start with
-    | _ when start < stop -> (
-      let (n, word) := decode_group form text start stop;
-      match n with
-        | 0 -> wrong (stop - 1)
-        | 1 -> (let _ := put (region, at, word); means region)
-        | 2 -> (
-          let _ := put (region, at, word / 256);
-          let _ := put (region, at + 1, word % 256);
-          means region
-        )
-        | _ -> (
-          let _ := put (region, at, word / 65536);
-          let _ := put (region, at + 1, word / 256 % 256);
-          let _ := put (region, at + 2, word % 256);
-          decode_from form text stop region (start + 4) (at + 3)
-        )
+// Put the text of some bytes behind what a builder has.
+let {pub} add : form -> bytes -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | standard data page -> write standard_signs 4 data page
+  | url data page      -> write url_signs 0 data page
+
+// Put the bytes that a text stands for behind those that a vec has.
+let {pub} into : form -> mut {r} (vec u8) -> str -> () / alloc, state r, fail problem :=
+  | standard xs text -> read standard_values 4 xs text
+  | url xs text      -> read url_values 0 xs text
+
+// The text whose bytes a text stands for.
+let {pub} text : form -> str -> string / alloc, fail problem, fail oom :=
+  | form source -> (
+    let room := arena 4294967295;
+    let xs   := mut (vec.empty_in room ());
+    into form xs source;
+    match str.from_utf8 (vec.view xs) with
+      | ok made -> "${made}"
+      | err at  -> wrong no_text (div at 3 * 4 + mod at 3)
+  )
+
+// What a problem is in words, to stand behind the name of the text.
+let {pub} message : problem -> string / alloc, fail oom :=
+  | (at := at, what := what) -> "${told what} at offset ${at}"
+
+let told : mistake -> str :=
+  | stray      -> "has no sign of its form"
+  | unfinished -> "ends too early"
+  | loose_bits -> "has bits that belong to no byte"
+  | no_text    -> "stands for bytes that are no text"
+  | no_room    -> "finds no room for its bytes"
+
+let wrong : mistake -> u32 -> a / fail problem :=
+  | what at -> fail (problem (at := at, what := what))
+
+// The signs of the last group are full if it has four of them, also with fillers.
+let write :
+  ref (array u8 64) -> u32 -> bytes -> mut {r} builder ->
+    () / alloc, fail oom, state r :=
+  | signs full data page -> (
+    let part := mut (stack.array u8 1024);
+    let runs := div (slice.len data) 768 + 1;
+    write_runs runs 0 signs data part page;
+    let from := div (slice.len data) 3 * 3;
+    match (slice.get from data, slice.get (from + 1) data) with
+      | (none, _) -> ()
+      | (some a, none)   -> (
+        let last := [sign (a >> 2) signs, sign ((a & 3) << 4) signs, 61, 61];
+        put_last 2 full last page
+      )
+      | (some a, some b) -> (
+        let middle := sign ((a & 3) << 4 | (b >> 4)) signs;
+        let last   := [sign (a >> 2) signs, middle, sign ((b & 15) << 2) signs, 61];
+        put_last 3 full last page
+      )
+  )
+
+let put_last :
+  u32 -> u32 -> ref (array u8 4) -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | _ 4 last page -> put last[0..4] page
+  | 2 _ last page -> put last[0..2] page
+  | _ _ last page -> put last[0..3] page
+
+// A run takes up to 768 bytes to 1,024 signs.
+let write_runs :
+  u32 -> u32 -> ref (array u8 64) -> bytes -> mut {s} (array u8 1024) ->
+    mut {r} builder -> () / alloc, fail oom, state r, state s :=
+  | 0 _ _ _ _ _ -> ()
+  | n from signs data part page -> (
+    match write_groups from 0 signs data part with
+      | count when count < 1025 -> put part[0..count] page
+      | _                       -> ();
+    write_runs (n - 1) (from + 768) signs data part page
+  )
+
+// Every written byte comes from the ASCII sign tables or '=' (61), so
+// appending directly preserves the builder's UTF-8 invariant and oom semantics.
+let put : slice u8 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | part page -> match vec.append part page.octets with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Take four groups (12 bytes, 16 signs) while both rows have room. The bound on
+// i leaves room for the advance in u32, so the last index cannot wrap either.
+// Keep consecutive loads and stores together so native code can check their
+// addresses together. Look up eight signs at a time to limit live values.
+// Finish with single groups and return the number of signs written.
+let write_groups :
+  u32 -> u32 -> ref (array u8 64) -> bytes -> mut {s} (array u8 1024) ->
+    u32 / state s :=
+  | i at signs data part
+    when at < 1009 ∧ 11 < slice.len data ∧ i < slice.len data - 11 -> (
+      let x := triple data[i] data[i + 1] data[i + 2];
+      let y := triple data[i + 3] data[i + 4]  data[i + 5];
+      let z := triple data[i + 6] data[i + 7]  data[i + 8];
+      let w := triple data[i + 9] data[i + 10] data[i + 11];
+      let (x0, x1, x2, x3) := (
+        signs[(x >> 18) & 63],
+        signs[(x >> 12) & 63],
+        signs[(x >> 6)  & 63],
+        signs[x & 63],
+      );
+      let (y0, y1, y2, y3) := (
+        signs[(y >> 18) & 63],
+        signs[(y >> 12) & 63],
+        signs[(y >> 6)  & 63],
+        signs[y & 63],
+      );
+      part[at] := x0;
+      part[at + 1] := x1;
+      part[at + 2] := x2;
+      part[at + 3] := x3;
+      part[at + 4] := y0;
+      part[at + 5] := y1;
+      part[at + 6] := y2;
+      part[at + 7] := y3;
+      let (z0, z1, z2, z3) := (
+        signs[(z >> 18) & 63],
+        signs[(z >> 12) & 63],
+        signs[(z >> 6)  & 63],
+        signs[z & 63],
+      );
+      let (w0, w1, w2, w3) := (
+        signs[(w >> 18) & 63],
+        signs[(w >> 12) & 63],
+        signs[(w >> 6)  & 63],
+        signs[w & 63],
+      );
+      part[at + 8] := z0;
+      part[at + 9] := z1;
+      part[at + 10] := z2;
+      part[at + 11] := z3;
+      part[at + 12] := w0;
+      part[at + 13] := w1;
+      part[at + 14] := w2;
+      part[at + 15] := w3;
+      write_groups (i + 12) (at + 16) signs data part
     )
-    | _                   -> means region
+  | i at signs data part -> write_singles i at signs data part
+
+// At most three triples still fit. Taking one can never restore room
+// for four, so keep the single-group loop out of the full-group path.
+let write_singles :
+  u32 -> u32 -> ref (array u8 64) -> bytes -> mut {s} (array u8 1024) ->
+    u32 / state s :=
+  | i at signs data part
+    when at < 1021 ∧ 2 < slice.len data ∧ i < slice.len data - 2 -> (
+      let x := triple data[i] data[i + 1] data[i + 2];
+      part[at] := signs[(x >> 18) & 63];
+      part[at + 1] := signs[(x >> 12) & 63];
+      part[at + 2] := signs[(x >> 6) & 63];
+      part[at + 3] := signs[x & 63];
+      write_singles (i + 3) (at + 4) signs data part
+    )
+  | _ at _ _ _ -> at
+
+let triple : u8 -> u8 -> u8 -> u32 :=
+  | a b c -> (u32 a << 16 | (u32 b << 8) | u32 c)
+
+let sign : u8 -> ref (array u8 64) -> u8 :=
+  | n signs -> signs[n & 63]
+
+let read :
+  ref (array u32 256) -> u32 -> mut {r} (vec u8) -> str ->
+    () / alloc, state r, fail problem :=
+  | worths full xs text -> (
+    let part := mut (stack.array u8 768);
+    let runs := div (str.len text) 1024 + 1;
+    let at   := read_runs runs 0 worths (str.bytes text) part xs;
+    read_end at worths full text xs
+  )
+
+// Read whole groups, and give the place where the text ends or anything else stands.
+let read_runs :
+  u32 -> u32 -> ref (array u32 256) -> bytes -> mut {s} (array u8 768) ->
+    mut {r} (vec u8) -> u32 / alloc, state r, state s, fail problem :=
+  | 0 at _ _ _ _ -> at
+  | n at worths text part xs -> match read_groups at 0 worths text part with
+    | (next, count) when count < 769 -> (
+      keep at part[0..count] xs;
+      match count with
+        | 768 -> read_runs (n - 1) next worths text part xs
+        | _   -> next
+    )
+    | _                              -> at
+
+let keep : u32 -> slice u8 -> mut {r} (vec u8) -> () / alloc, state r, fail problem :=
+  | at part xs -> match vec.append part xs with
+    | ok _  -> ()
+    | err _ -> wrong no_room at
+
+// Decode 16 signs into private scratch space. The guard leaves room
+// for i + 16 and for all 12 bytes. Only the prefix before the first
+// invalid group reaches keep. That group stays for read_end, including
+// any padding. A short block goes through read_singles.
+// Extract the bytes before writing them so the twelve consecutive
+// stores can share one base address in native code.
+let read_groups :
+  u32 -> u32 -> ref (array u32 256) -> bytes -> mut {s} (array u8 768) ->
+    (u32, u32) / state s :=
+  | i to map src part when to < 757 ∧ 15 < slice.len src ∧ i < slice.len src - 15 -> (
+    let (x0, x1, x2, x3) := (src[i], src[i + 1], src[i + 2], src[i + 3]);
+    let (y0, y1, y2, y3) := (src[i + 4], src[i + 5], src[i + 6], src[i + 7]);
+    let x := pack map[x0] map[x1] map[x2] map[x3];
+    let y := pack map[y0] map[y1] map[y2] map[y3];
+    let (z0, z1, z2, z3) := (src[i + 8], src[i + 9], src[i + 10], src[i + 11]);
+    let (w0, w1, w2, w3) := (src[i + 12], src[i + 13], src[i + 14], src[i + 15]);
+    let z := pack map[z0] map[z1] map[z2] map[z3];
+    let w := pack map[w0] map[w1] map[w2] map[w3];
+    let (xh, xm, xl) := unpack x;
+    let (yh, ym, yl) := unpack y;
+    let (zh, zm, zl) := unpack z;
+    let (wh, wm, wl) := unpack w;
+    part[to] := xh;
+    part[to + 1] := xm;
+    part[to + 2] := xl;
+    part[to + 3] := yh;
+    part[to + 4] := ym;
+    part[to + 5] := yl;
+    part[to + 6] := zh;
+    part[to + 7] := zm;
+    part[to + 8] := zl;
+    part[to + 9] := wh;
+    part[to + 10] := wm;
+    part[to + 11] := wl;
+    match ((x | y) | (z | w)) < 16777216 with
+      | true  -> read_groups (i + 16) (to + 12) map src part
+      | false -> match 0 with
+        | _ when 16777216 ≤ x -> (i, to)
+        | _ when 16777216 ≤ y -> (i + 4,  to + 3)
+        | _ when 16777216 ≤ z -> (i + 8,  to + 6)
+        | _                   -> (i + 12, to + 9)
+  )
+  | i to map src part -> read_singles i to map src part
+
+let read_singles :
+  u32 -> u32 -> ref (array u32 256) -> bytes -> mut {s} (array u8 768) ->
+    (u32, u32) / state s :=
+  | i to map src part when to < 766 ∧ 3 < slice.len src ∧ i < slice.len src - 3 -> (
+    let word := pack map[src[i]] map[src[i + 1]] map[src[i + 2]] map[src[i + 3]];
+    match word < 16777216 with
+      | false -> (i, to)
+      | true  -> (
+        part[to] := octet (word >> 16);
+        part[to + 1] := octet (word >> 8);
+        part[to + 2] := octet word;
+        read_singles (i + 4) (to + 3) map src part
+      )
+  )
+  | i to _ _ _ -> (i, to)
+
+// Four values of six bits fit below 2^24. An invalid table entry is all
+// ones in u32 (0xffffffff). Even after the largest shift (18), bit 31 stays
+// set, so one comparison of the OR of several words detects any invalid sign.
+// Form two independent pairs, low digit first in each so the OR
+// can absorb the shift. Join them at the twelve-bit boundary.
+let pack : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b c d -> (
+    let high := b | (a << 6);
+    d | (c << 6) | (high << 12)
+  )
+
+let unpack : u32 -> (u8, u8, u8) :=
+  | n -> (octet (n >> 16), octet (n >> 8), octet n)
+
+let octet : u32 -> u8 :=
+  | n -> u8 (n & 255)
+
+// The last group has up to three signs and, if it has to be full, the fillers.
+let read_end :
+  u32 -> ref (array u32 256) -> u32 -> str -> mut {r} (vec u8) ->
+    () / alloc, state r, fail problem :=
+  | at worths full text xs -> (
+    let a    := worth at worths (str.bytes text);
+    let b    := worth (at + 1) worths (str.bytes text);
+    let c    := worth (at + 2) worths (str.bytes text);
+    let last := [octet (a << 2 | (b >> 4)), octet (b << 4 | (c >> 2))];
+    match (a < 64, b < 64, c < 64) with
+      | (false, _, _) when at = str.len text -> ()
+      | (false, _, _) -> missing at text
+      | (_, false, _) -> missing (at + 1) text
+      | (_, _, false) -> (
+        close (at + 2) (at + full) text;
+        ended (at + 1) (b & 15);
+        keep at last[0..1] xs
+      )
+      | (_, _, true)  -> (
+        close (at + 3) (at + full) text;
+        ended (at + 2) (c & 3);
+        keep at last[0..2] xs
+      )
+  )
+
+// The number of the sign at a place, or a larger one than 63.
+let worth : u32 -> ref (array u32 256) -> bytes -> u32 :=
+  | at worths text when at < slice.len text -> worths[text[at]]
+  | _ _ _ -> 255
+
+let missing : u32 -> str -> a / fail problem :=
+  | at text when at < str.len text -> wrong stray at
+  | at _ -> wrong unfinished at
+
+// The text ends behind the fillers of the group, which stop at a place if it needs any.
+let close : u32 -> u32 -> str -> () / fail problem :=
+  | at stop text when at < stop -> (
+    match str.get at text with
+      | some 61 -> close (at + 1) stop text
+      | _       -> missing at text
+  )
+  | at _ text when at = str.len text -> ()
+  | at _ _ -> wrong stray at
+
+let ended : u32 -> u32 -> () / fail problem :=
+  | _ 0  -> ()
+  | at _ -> wrong loose_bits at
+
+let standard_signs : array u8 64 := [
+  65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85,
+  86, 87, 88, 89, 90, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110,
+  111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 48, 49, 50, 51, 52, 53,
+  54, 55, 56, 57, 43, 47,
+]
+
+let url_signs : array u8 64 := [
+  65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85,
+  86, 87, 88, 89, 90, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110,
+  111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 48, 49, 50, 51, 52, 53,
+  54, 55, 56, 57, 45, 95,
+]
+
+// Inverses of the two alphabets above, indexed by the entire byte.
+// A sign with value k has entry k. 0xffffffff rejects every other
+// byte, including the full non-ASCII half of the table.
+let standard_values : array u32 256 := [
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 62, 0xffffffff, 0xffffffff, 0xffffffff, 63, 52, 53, 54, 55, 56, 57, 58,
+  59, 60, 61, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+  21, 22, 23, 24, 25, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43,
+  44, 45, 46, 47, 48, 49, 50, 51, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff,
+]
+
+let url_values : array u32 256 := [
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 62, 0xffffffff, 0xffffffff, 52, 53, 54, 55, 56,
+  57, 58, 59, 60, 61, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+  18, 19, 20, 21, 22, 23, 24, 25, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 63,
+  0xffffffff, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43,
+  44, 45, 46, 47, 48, 49, 50, 51, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+  0xffffffff, 0xffffffff, 0xffffffff,
+]
+
+let env.module := env.std.encoding.base64

@@ -4,11 +4,11 @@
 
 ## import の先にあるモジュールを探す {#dialect}
 
-[read.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/read.lyr) を開いてください．`let env.std.encoding.hex` とあります．`hex.encode` の定義は，呼び出し元のファイルの dialect によって違います．
+[read.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/read.lyr) を開いてください．`let env.std.encoding.hex` とあります．`env.std` に続く名前をたどると，定義は [encoding/hex.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/hex.lyr) にあります．
 
-dialect は，ファイルを置いたディレクトリで決まります．[tests/full の設定](https://github.com/lyren-lang/lyren/blob/main/tests/full/.config.lyr) は dialect に `full` を指定しています．[full の hex](https://github.com/lyren-lang/lyren/blob/main/lyren/std/src/encoding/hex.lyr) では大文字か小文字かを選んでからバイト列を渡します．S0 のプログラムが同じ import を書くと，ライブラリの移行が済むまでは[別のモジュール](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/hex.lyr)が選ばれます．
+`hex.encode` には英字の大文字・小文字の指定，バイト列の順に渡します．`wire` パッケージが内部で使う [`env.std.codec.hex`](https://github.com/lyren-lang/lyren/blob/main/lyren/std/codec/hex.lyr) は別のモジュールです．
 
-移行が済んだモジュールにはバージョンが一つしかありません．`env.std.compress.deflate` は[その例](https://github.com/lyren-lang/lyren/blob/main/lyren/std/compress/deflate.lyr)で，[設定](https://github.com/lyren-lang/lyren/blob/main/lyren/std/compress/.config.lyr)に `dialect := full` とあります．
+同じように，`env.std.compress.deflate` の定義は [compress/deflate.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/std/compress/deflate.lyr) にあります．
 
 まずはファイルを元の場所で実行しましょう．dialect を明示しないと，[ドライバ](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md) はファイルのあるディレクトリから親へと設定を探します．
 

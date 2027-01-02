@@ -364,7 +364,7 @@ fewer cycles. Short runs varied with host load.
 
 ## Looking up JSON pointers
 
-For the [pointer scan](../../lyren/std/src/encoding/json/names.lyr)
+For the [pointer scan](../../lyren/std/encoding/json/names.lyr)
 compare `d3319904b4` with the change using the same packed compiler and
 `lyr build --dialect full`. The new loop tests slash and tilde together,
 then validates escapes from the first tilde. On M2 Max the two

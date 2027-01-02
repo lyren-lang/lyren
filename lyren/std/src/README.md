@@ -67,14 +67,14 @@ package supplies a module only if it is absent here. S0 callers use their
 | [math/pi.lyr](math/pi.lyr), [num/wide.lyr](../num/wide.lyr) | `env.std.math.pi` ([digits of pi](math.md#digits-of-pi)), `env.std.num.wide` ([pairs](math.md#pairs)) |
 | [stats.lyr](stats.lyr), [stats/paired.lyr](stats/paired.lyr) | `env.std.stats` ([samples](stats.md) and [paired readings](stats.md#paired-readings)) |
 | [hash.lyr](hash.lyr), [derive.lyr](derive.lyr) | `env.std.hash` ([hashes](hash.md)), `env.std.derive` ([functions that fields tell](derive.md)) |
-| [encoding/base32.lyr](encoding/base32.lyr) | [Base32 and Base32hex](base32.md) |
-| [encoding/utf8.lyr](encoding/utf8.lyr), [encoding/utf16.lyr](encoding/utf16.lyr) | Strict and lossy decoding of [UTF-8](encoding.md#utf-8-packets-and-files) and [UTF-16](utf16.md), [streaming UTF-16](utf16.md#streaming-utf-16) |
-| [encoding/hex.lyr](encoding/hex.lyr), [encoding/base64.lyr](encoding/base64.lyr), [encoding/html.lyr](encoding/html.lyr) | `env.std.encoding.hex` ([hex](encoding.md#hexadecimal-digits)), `base64` ([Base64](encoding.md#base64)), `html` ([HTML](encoding.md#texts-inside-of-html)) |
-| [encoding/charset.lyr](encoding/charset.lyr), [encoding/mime/content.lyr](encoding/mime/content.lyr) | [Character encodings and MIME text](charset.md) |
-| [encoding/quote.lyr](encoding/quote.lyr), [encoding/pem.lyr](encoding/pem.lyr) | `env.std.encoding.quote` ([quoted bytes](encoding.md#quoted-bytes)), `pem` ([PEM](encoding.md#blocks-with-a-label)) |
-| [encoding/json.lyr](encoding/json.lyr), [json/names.lyr](encoding/json/names.lyr) | `env.std.encoding.json` ([JSON](json.md)) and `env.std.encoding.json.names` |
-| [encoding/mime/fields.lyr](encoding/mime/fields.lyr), [media.lyr](encoding/mime/media.lyr), [quoted.lyr](encoding/mime/quoted.lyr) | `env.std.encoding.mime.fields` ([headers](mime.md#header-fields)), `media` ([media types](mime.md#media-types)), `quoted` ([quoted-printable](mime.md#quoted-printable)) |
-| [encoding/binary.lyr](encoding/binary.lyr), [encoding/percent.lyr](encoding/percent.lyr) | `env.std.encoding.binary` ([binary](encoding.md#numbers-in-bytes)), `percent` ([URL percent](encoding.md#texts-inside-of-a-url)) |
+| [encoding/base32.lyr](../encoding/base32.lyr) | [Base32 and Base32hex](base32.md) |
+| [encoding/utf8.lyr](../encoding/utf8.lyr), [encoding/utf16.lyr](../encoding/utf16.lyr) | Strict and lossy decoding of [UTF-8](encoding.md#utf-8-packets-and-files) and [UTF-16](utf16.md), [streaming UTF-16](utf16.md#streaming-utf-16) |
+| [encoding/hex.lyr](../encoding/hex.lyr), [encoding/base64.lyr](../encoding/base64.lyr), [encoding/html.lyr](../encoding/html.lyr) | `env.std.encoding.hex` ([hex](encoding.md#hexadecimal-digits)), `base64` ([Base64](encoding.md#base64)), `html` ([HTML](encoding.md#texts-inside-of-html)) |
+| [encoding/charset.lyr](../encoding/charset.lyr), [encoding/mime/content.lyr](../encoding/mime/content.lyr) | [Character encodings and MIME text](charset.md) |
+| [encoding/quote.lyr](../encoding/quote.lyr), [encoding/pem.lyr](../encoding/pem.lyr) | `env.std.encoding.quote` ([quoted bytes](encoding.md#quoted-bytes)), `pem` ([PEM](encoding.md#blocks-with-a-label)) |
+| [encoding/json.lyr](../encoding/json.lyr), [json/names.lyr](../encoding/json/names.lyr) | `env.std.encoding.json` ([JSON](json.md)) and `env.std.encoding.json.names` |
+| [encoding/mime/fields.lyr](../encoding/mime/fields.lyr), [media.lyr](../encoding/mime/media.lyr), [quoted.lyr](../encoding/mime/quoted.lyr) | `env.std.encoding.mime.fields` ([headers](mime.md#header-fields)), `media` ([media types](mime.md#media-types)), `quoted` ([quoted-printable](mime.md#quoted-printable)) |
+| [encoding/binary.lyr](../encoding/binary.lyr), [encoding/percent.lyr](../encoding/percent.lyr) | `env.std.encoding.binary` ([binary](encoding.md#numbers-in-bytes)), `percent` ([URL percent](encoding.md#texts-inside-of-a-url)) |
 | [size.lyr](size.lyr), [color.lyr](color.lyr) | `env.std.size` ([sizes in bytes](size.md)), `env.std.color` ([colors](color.md)) |
 | [state.lyr](state.lyr), [reader.lyr](reader.lyr), [writer.lyr](writer.lyr) | `env.std.state`, `reader`, `writer` ([handlers](handlers.md)) |
 | [testing.lyr](testing.lyr), [testing/sample.lyr](testing/sample.lyr), [testing/bench.lyr](testing/bench.lyr) | `env.std.testing` ([tests](testing.md)), `sample` ([samples](sample.md)), `bench` ([benchmarks](bench.md)) |

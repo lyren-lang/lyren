@@ -134,7 +134,7 @@ Same Linux VM; [`lyr test --mutate`](../../lyren/test/mutation.md) batches ≤64
 | All 54 together | 19,979 / 19,776 | 261.3 | 65.9 | `//std/regex:spec` | 2,257 | 18.0 | 2.5 |
 | `//std/regex:drawn_spec` | 2,154 | 79.2 | 15.1 | `//std/compress:spec` | 549 | 12.9 | 2.8 |
 | `//std/regex:both_spec` | 2,317 | 66.0 | 10.7 | `//bootstrap:spec` | 4,497 | 10.0 | 1.5 |
-| `//std/regex:back_spec` | 2,871 | 62.7 | 12.7 | `//std/encoding:json_spec` | 593 | 1.8 | 0.4 |
+| `//std/regex:back_spec` | 2,871 | 62.7 | 12.7 | `//std/codec:json_spec` | 593 | 1.8 | 0.4 |
 | `//std/regex:sweep_spec` | 2,319 | 48.0 | 8.3 | 39 suites <2 s (serial) | — | 27.8 | 8.1 |
 | `//std/text/unicode:case_spec` | 552 | 23.3 | 4.9 | | | | |
 

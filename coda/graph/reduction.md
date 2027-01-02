@@ -199,7 +199,7 @@ last:       → ^1(i + lowest_bit(some))
 
 ### ASCII decoding on Apple M2 Max · 31 December 2026
 
-Build a Full driver with [charset.decode](../../lyren/std/src/encoding/charset.lyr)
+Build a Full driver with [charset.decode](../../lyren/std/encoding/charset.lyr)
 and the `us_ascii` argument. Read two copies of a source separated by
 NUL, validate UTF-8 and split once. In each iteration compare the string
 view returned by the decoder to the second copy and check the total number

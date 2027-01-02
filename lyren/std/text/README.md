@@ -381,5 +381,5 @@ end that stands alone on a line takes the line with it. A hole cannot have two s
 the same place.
 
 Words go in as they are, and a value with braces is not filled again. A page needs
-[encoding.html](../encoding/README.md#texts-inside-of-other-texts) for its words first.
+[codec.html](../codec/README.md#texts-inside-of-other-texts) for its words first.
 The names of nested holes grow with the depth, so a thousand levels of rows take 4 MiB.

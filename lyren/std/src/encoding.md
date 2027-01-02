@@ -6,7 +6,7 @@ These modules encode arbitrary bytes into text-safe formats and decode them back
 
 ## UTF-8 packets and files
 
-Use [`env.std.encoding.utf8`](encoding/utf8.lyr) at a byte boundary. For
+Use [`env.std.encoding.utf8`](../encoding/utf8.lyr) at a byte boundary. For
 counting or splitting an existing text, use [`text.utf8`](text.md#characters).
 
 | Operation | Result |
@@ -136,7 +136,7 @@ encode lower data = ascii.lower (encode upper data)
 
 ## Quoted bytes
 
-[`env.std.encoding.quote`](encoding/quote.lyr) formats arbitrary bytes as a single-line double-quoted ASCII literal (e.g., `97, 10, 0` -> `"a\n\x00"`). Tab, LF, CR, `"`, and `\` become `\t`, `\n`, `\r`, `\"`, and `\\`; other printable ASCII stays literal; all other bytes use `\x` + two lowercase hex digits.
+[`env.std.encoding.quote`](../encoding/quote.lyr) formats arbitrary bytes as a single-line double-quoted ASCII literal (e.g., `97, 10, 0` -> `"a\n\x00"`). Tab, LF, CR, `"`, and `\` become `\t`, `\n`, `\r`, `\"`, and `\\`; other printable ASCII stays literal; all other bytes use `\x` + two lowercase hex digits.
 
 | Call | Result |
 | --- | --- |
@@ -145,7 +145,7 @@ encode lower data = ascii.lower (encode upper data)
 | `quote.into row at data` | `some stop` after writing to mutable slice `row` at `[at, stop)`, or `none` without writing if too short |
 | `quote.decode data` | `ok` with a `vec` of decoded bytes, or `err at` at the first invalid byte |
 
-Both inputs in [cases.lyr](../../../tests/full/encoding/quote/cases.lyr) are byte slices (`str.bytes (string.view text)` reads `encode`'s output). `decode` accepts either hex case, reports input length for a missing byte, and fails at the first byte after the closing quote. Only `encode` and `decode` allocate and can fail with `oom`. The [S0 suite](../encoding/texts_spec.lyr) matches spellings, error offsets, and offset-1 writes, except its writer traps on a short destination.
+Both inputs in [cases.lyr](../../../tests/full/encoding/quote/cases.lyr) are byte slices (`str.bytes (string.view text)` reads `encode`'s output). `decode` accepts either hex case, reports input length for a missing byte, and fails at the first byte after the closing quote. Only `encode` and `decode` allocate and can fail with `oom`. The [S0 suite](../codec/texts_spec.lyr) matches spellings, error offsets, and offset-1 writes, except its writer traps on a short destination.
 
 ## Base64
 

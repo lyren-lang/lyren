@@ -132,7 +132,7 @@ a % without two hexadecimal digits behind it
 The parts are `scheme`, `server`, `path`, `query` and `fragment`. A part is
 `given text` or `absent`, and a server is `on (user := ..., host := ..., port := ...)`
 or `nowhere`. They hold their text as it stands, with its percent signs, since
-`%2F` in a path is no `/`. [percent.decode](../encoding/README.md#texts-inside-of-other-texts)
+`%2F` in a path is no `/`. [percent.decode](../codec/README.md#texts-inside-of-other-texts)
 gives the meaning of one segment.
 
 `join` puts a percent sign where a character cannot stand, so a `?` in a path or

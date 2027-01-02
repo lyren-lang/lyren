@@ -1,22 +1,24 @@
-// Lines with a name and a value, such as Subject: Hello. They stand in front of a
-// mail, of each part of one and of a message of HTTP, and end with an empty line.
-// A name can come more than once, and its letters count without their case. Values
-// are bytes: words in the form =?utf-8?q?..?=, dates and lists stay as they are.
-// Each value is a copy of its own.
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
-let env.package.text.ascii
-let env.package.text.copy
-let env.package.text.list
-let env.package.text.pairs.(reversed)
-let env.package.text.scan
-let env.package.text.split
+// A header block ends at the first empty line. A mail reader can join
+// continuations, whereas a reader of HTTP must refuse them.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(
+  encoding.mime.syntax.(past_blanks, past_token),
+  list,
+  list.(cons, list, nil),
+  text.ascii,
+  text.rules.byte_runs.(past_break),
+)
 
-let {pub} env.package.text.maybe.(found, maybe, missing)
-
-// What a line that starts with a space or a tab is. Mail continues the value of the
-// line before with it. HTTP refuses it, since not all programs see the same there.
 let {pub} folding := (
   | joined
   | refused
@@ -30,209 +32,211 @@ let {pub} flaw := (
   | no_end
 )
 
-// The fields in their order with the index behind the empty line, or the place that
-// is wrong. no_end stands at the end of the text, so more bytes can still help.
-let {pub} reading := (
-  | parsed (fields : [(bytes, bytes)], after : u32)
-  | wrong  (at : u32, flaw : flaw)
+let {pub} problem := (
+  at   : u32,
+  flaw : flaw,
 )
 
-// Fields from an index on. A line ends with CR LF or with LF alone. The value has no
-// spaces and tabs at its ends, and no other control character inside.
-let {pub} parse : folding -> bytes -> u32 -> reading :=
-  | folds text at -> parse_from folds text at []
+// The index after the empty line is relative to the original input.
+let {pub} parse :
+  folding -> str -> u32 ->
+    result (list (string, string), u32) problem / alloc, fail oom :=
+  | mode source start ->
+    match fold mode (collect source) nil (str.bytes source) start with
+      | err why          -> err why
+      | ok (made, after) -> ok (list.reverse made, after)
 
-let parse_from : folding -> bytes -> u32 -> [(bytes, bytes)] -> reading :=
-  | folds text at done -> match line_at text at with
-      | ended      -> wrong (at := at, flaw := no_end)
-      | empty next -> parsed (fields := reversed done, after := next)
-      | indented -> match more_of folds text at done with
-        | fails it            -> it
-        | goes_on (now, next) -> parse_from folds text next now
-      | starts   -> match one_of text at done with
-        | fails it            -> it
-        | goes_on (now, next) -> parse_from folds text next now
-
-// The fields behind one more line, the newest one first, and the index of the next.
-let progress := (
-  | goes_on ([(bytes, bytes)], u32)
-  | fails   reading
+// Half-open byte ranges of a physical line without its terminator.
+// The value range excludes surrounding horizontal whitespace.
+let {pub} line := (
+  start : u32,
+  colon : u32,
+  first : u32,
+  last  : u32,
 )
 
-let line := (
-  | ended
-  | empty u32
-  | indented
-  | starts
-)
+// An empty name marks a continuation. It can only follow a field.
+// The ranges refer to the input, including any non-UTF-8 octets.
+// The step has already seen each complete line before a later error.
+let {pub} fold :
+  folding -> (b -> line -> b / e) -> b -> bytes -> u32 -> result (b, u32) problem / e :=
+  | mode step made input start ->
+    lines (slice.len input) mode step made input start false
 
-let line_at : bytes -> u32 -> line :=
-  | text at -> match at < size text with
-    | false -> ended
-    | true  -> match get (text, at) with
-      | 32 -> indented
-      | 9  -> indented
-      | _  -> match break_at text at with
-        | 0 -> starts
-        | _ -> empty (at + break_at text at)
+let lines :
+  u32 -> folding -> (b -> line -> b / e) -> b -> bytes -> u32 -> bool ->
+    result (b, u32) problem / e :=
+  | left mode step made input at previous when 0 < left ∧ at < slice.len input -> (
+    let after := past_break input at;
+    match at < after with
+      | true  -> ok (made, after)
+      | false -> match name_end mode previous at input with
+        | err why -> err why
+        | ok (colon, begin) -> match value_end begin input with
+          | err why -> err why
+          | ok (first, last, next) -> (
+            let item := line (
+              start := at,
+              colon := colon,
+              first := first,
+              last  := last,
+            );
+            let more := step made item;
+            lines (left - 1) mode step more input next true
+          )
+  )
+  | _ _ _ _ _ at _ -> err (problem (at := at, flaw := no_end))
 
-// How many bytes the line break at an index has, or 0 if there is none.
-let break_at : bytes -> u32 -> u32 :=
-  | text at -> scan.past_break text at - at
+let name_end : folding -> bool -> u32 -> bytes -> result (u32, u32) problem :=
+  | mode previous at input when at < past_blanks at input -> (
+    match mode with
+      | refused              -> err (problem (at := at, flaw := folded))
+      | joined when previous -> ok (at, at)
+      | joined               -> err (problem (at := at, flaw := bad_name))
+  )
+  | _ _ at input -> (
+    let stop := past_token at input;
+    match octet stop input with
+      | 58 when at < stop -> ok (stop, stop + 1)
+      | 256               -> err (problem (at := stop, flaw := no_end))
+      | 13 when stop + 1 = slice.len input -> err (problem (at := stop, flaw := no_end))
+      | _ when stop < past_break input stop ->
+        err (problem (at := stop, flaw := no_colon))
+      | _ -> err (problem (at := stop, flaw := bad_name))
+  )
 
-// Past the letters, digits and signs that a name can have. RFC 9110 calls such a
-// word a token.
-let {pub} past_token : bytes -> u32 -> u32 :=
-  | text at -> match in_token (byte_at text at) with
-    | true  -> past_token text (at + 1)
-    | false -> at
+let octet : u32 -> bytes -> u32 :=
+  | at input when at < slice.len input -> u32 input[at]
+  | _ _ -> 256
 
-// A byte of the text, or 256 behind its end.
-let byte_at : bytes -> u32 -> u32 :=
-  | text at -> match at with
-    | _ when at < size text -> get (text, at)
-    | _                     -> 256
+let value_end : u32 -> bytes -> result (u32, u32, u32) problem :=
+  | from input -> (
+    let start := past_blanks from  input;
+    let stop  := past_value  start input;
+    let after := past_break input stop;
+    match octet stop input with
+      | _ when stop < after -> ok (start, trim_end start stop input, after)
+      | 256                 -> err (problem (at := stop, flaw := no_end))
+      | 13 when stop + 1 = slice.len input ->
+        err (problem (at := stop + 1, flaw := no_end))
+      | _ -> err (problem (at := stop, flaw := bad_value))
+  )
 
-let in_token : u32 -> bool :=
-  | code -> match code with
-    | 33  -> true
-    | 35  -> true
-    | 36  -> true
-    | 37  -> true
-    | 38  -> true
-    | 39  -> true
-    | 42  -> true
-    | 43  -> true
-    | 45  -> true
-    | 46  -> true
-    | 94  -> true
-    | 95  -> true
-    | 96  -> true
-    | 124 -> true
-    | 126 -> true
-    | 256 -> false
-    | _   -> ascii.alphanumeric code
+let past_value : u32 -> bytes -> u32 :=
+  | at input when at < slice.len input -> (
+    match input[at] with
+      | 9             -> past_value (at + 1) input
+      | 127           -> at
+      | c when c < 32 -> at
+      | _             -> past_value (at + 1) input
+  )
+  | at _ -> at
 
-let one_of : bytes -> u32 -> [(bytes, bytes)] -> progress :=
-  | text at done ->
-    let colon := past_token text at
-    match name_at text at colon with
-      | unnamed it -> fails (wrong (at := colon, flaw := it))
-      | named -> match value_at text (colon + 1) with
-        | bad where -> fails (wrong (at := where,     flaw := bad_value))
-        | cut       -> fails (wrong (at := size text, flaw := no_end))
-        | whole (value, next) ->
-          goes_on ([(copy.slice at colon text, value), ..done], next)
+let trim_end : u32 -> u32 -> bytes -> u32 :=
+  | start stop input when start < stop ∧ stop ≤ slice.len input -> (
+    match input[stop - 1] with
+      | 9  -> trim_end start (stop - 1) input
+      | 32 -> trim_end start (stop - 1) input
+      | _  -> stop
+  )
+  | _ stop _ -> stop
 
-let more_of : folding -> bytes -> u32 -> [(bytes, bytes)] -> progress :=
-  | folds text at done -> match folds with
-      | refused -> fails (wrong (at := at, flaw := folded))
-      | joined  -> match done with
-        | [] -> fails (wrong (at := at, flaw := bad_name))
-        | [(name, value), ..rest] -> match value_at text at with
-          | bad where -> fails (wrong (at := where,     flaw := bad_value))
-          | cut       -> fails (wrong (at := size text, flaw := no_end))
-          | whole (more, next) ->
-            goes_on ([(name, continued value more), ..rest], next)
+// Decode only the header. A binary attachment may start immediately
+// after the empty line. fold remains available for raw field octets.
+let {pub} parse_bytes :
+  folding -> bytes -> u32 ->
+    result (list (string, string), u32) problem / alloc, fail oom :=
+  | mode source start ->
+    match with (
+      attempt problem
+    ) (fold mode (collect_bytes source) nil source start) with
+      | err why               -> err why
+      | ok (err why)          -> err why
+      | ok (ok (made, after)) -> ok (list.reverse made, after)
 
-let label := (
-  | named
-  | unnamed flaw
-)
+let collect_bytes :
+  bytes -> list (string, string) -> line ->
+    list (string, string) / alloc, fail oom, fail problem :=
+  | input made item -> (
+    let key   := segment item.start item.colon input;
+    let value := segment item.first item.last  input;
+    add key value made
+  )
 
-let name_at : bytes -> u32 -> u32 -> label :=
-  | text start stop -> match byte_at text stop with
-    | 58 when start < stop -> named
-    | 10  -> unnamed no_colon
-    | 256 -> unnamed no_end
-    | 13  -> match byte_at text (stop + 1) with
-      | 10  -> unnamed no_colon
-      | 256 -> unnamed no_end
-      | _   -> unnamed bad_name
-    | _   -> unnamed bad_name
+let segment : u32 -> u32 -> bytes -> str / fail problem :=
+  | start end input when start ≤ end ∧ end ≤ slice.len input -> (
+    match str.from_utf8 input[start..end] with
+      | ok text -> text
+      | err at  -> fail (problem (at := start + at, flaw := bad_value))
+  )
+  | start _ _ -> fail (problem (at := start, flaw := bad_value))
 
-let content := (
-  | whole (bytes, u32)
-  | bad   u32
-  | cut
-)
+// Text input and ASCII separators guarantee UTF-8 boundaries.
+let collect :
+  str -> list (string, string) -> line -> list (string, string) / alloc, fail oom :=
+  | source made item -> (
+    let key   := part item.start item.colon source;
+    let value := part item.first item.last  source;
+    add key value made
+  )
 
-// The rest of a line without the blanks around it, and the index of the next line.
-let value_at : bytes -> u32 -> content :=
-  | text at ->
-    let stop := past_value text at
-    match break_at text stop with
-      | 0 -> match byte_at text stop with
-        | 256 -> cut
-        | 13 when stop + 1 = size text -> cut
-        | _                            -> bad stop
-      | _ ->
-        let start := scan.past_blanks text at
-        whole (split.trim_end (copy.slice start stop text), stop + break_at text stop)
+let add :
+  str -> str -> list (string, string) -> list (string, string) / alloc, fail oom :=
+  | "" value (cons ((name, old), rest)) -> cons ((name, continued old value), rest)
+  | "" _ nil       -> nil
+  | key value made -> cons (("${key}", "${value}"), made)
 
-let past_value : bytes -> u32 -> u32 :=
-  | text at -> match byte_at text at with
-    | 9   -> past_value text (at + 1)
-    | 256 -> at
-    | _   -> match ascii.control (get (text, at)) with
-      | true  -> at
-      | false -> past_value text (at + 1)
+let part : u32 -> u32 -> str -> str :=
+  | start end source -> match str.slice start end source with
+    | ok it -> it
+    | err _ -> ""
 
-let continued : bytes -> bytes -> bytes :=
-  | first more -> match size more with
-    | 0 -> first
-    | _ -> match size first with
-      | 0 -> more
-      | _ -> copy.concat [first, " ", more]
+let continued : string -> str -> string / alloc, fail oom :=
+  | old "" -> old
+  | old more when string.view old = "" -> "${more}"
+  | old more -> "${old} ${more}"
 
-// The value of the first field with a name.
-let {pub} value_of : bytes -> [(bytes, bytes)] -> maybe :=
-  | name fields -> match fields with
-    | [] -> missing
-    | [(first, text), ..rest] -> match ascii.same name first with
-      | true  -> found text
-      | false -> value_of name rest
+let {pub} value_of :
+  str -> ref (list (string, string)) -> option string / alloc, fail oom :=
+  | _ nil -> none
+  | name (cons ((key, value), _)) when ascii.same name (string.view key) ->
+    some "${value}"
+  | name (cons (_, rest)) -> value_of name rest
 
-// The values of all fields with a name, in their order.
-let {pub} values_of : bytes -> [(bytes, bytes)] -> [bytes] :=
-  | name fields -> values_from name fields [] |> list.reversed
+let {pub} values_of :
+  str -> ref (list (string, string)) -> list string / alloc, fail oom :=
+  | name pairs -> matching name nil pairs |> list.reverse
 
-let values_from : bytes -> [(bytes, bytes)] -> [bytes] -> [bytes] :=
-  | name fields done -> match fields with
-      | [] -> done
-      | [(first, text), ..rest] -> match ascii.same name first with
-        | true  -> values_from name rest [text, ..done]
-        | false -> values_from name rest done
+let matching :
+  str -> list string -> ref (list (string, string)) -> list string / alloc, fail oom :=
+  | _ made nil -> made
+  | name made (cons ((key, value), rest)) when ascii.same name (string.view key) ->
+    matching name (cons ("${value}", made)) rest
+  | name made (cons (_, rest)) -> matching name made rest
 
-// The lines of some fields with the empty line behind them, or the number of the
-// first field that does not fit into a line. So no value can bring in a field of its
-// own. The lines keep their length: a mail should not have more than 998 bytes in one.
-let {pub} writing := (
-  | written bytes
-  | unfit   u32
-)
+// Report the zero-based index of the first field that cannot fit on
+// one line. A value can never insert another field through the writer.
+let {pub} encode : ref (list (string, string)) -> result string u32 / alloc, fail oom :=
+  | pairs -> write 0 "" pairs
 
-let {pub} encode : [(bytes, bytes)] -> writing :=
-  | fields -> encode_from fields 0 []
+let write :
+  u32 -> string -> ref (list (string, string)) -> result string u32 / alloc, fail oom :=
+  | _ made nil -> ok "${made}\r\n"
+  | index made (cons ((key, value), rest)) -> (
+    let name := str.bytes (string.view key);
+    let data := str.bytes (string.view value);
+    match slice.len name with
+      | 0 -> err index
+      | n when past_token 0 name < n              -> err index
+      | _ when past_value 0 data < slice.len data -> err index
+      | _ -> write (index + 1) "${made}${key}: ${value}\r\n" rest
+  )
 
-let encode_from : [(bytes, bytes)] -> u32 -> [bytes] -> writing :=
-  | fields number done -> match fields with
-      | [] -> written (list.reversed ["\r\n", ..done] |> copy.concat)
-      | [(name, value), ..rest] -> match fits name value with
-        | true  -> encode_from rest (number + 1) ["\r\n", value, ": ", name, ..done]
-        | false -> unfit number
+let {pub} explain : flaw -> str :=
+  | no_colon  -> "a line has no colon"
+  | bad_name  -> "a name has a character that it cannot have"
+  | bad_value -> "a value has a control character"
+  | folded    -> "a line starts with a space"
+  | no_end    -> "the empty line at the end is missing"
 
-let fits : bytes -> bytes -> bool :=
-  | name value -> match size name with
-    | 0 -> false
-    | _ when past_token name 0 < size name -> false
-    | _                                    -> past_value value 0 = size value
-
-// Why some lines are no fields, for a message.
-let {pub} explain : flaw -> bytes :=
-  | it -> match it with
-    | no_colon  -> "a line has no colon"
-    | bad_name  -> "a name has a character that it cannot have"
-    | bad_value -> "a value has a control character"
-    | folded    -> "a line starts with a space"
-    | no_end    -> "the empty line at the end is missing"
+let env.module := env.std.encoding.mime.fields

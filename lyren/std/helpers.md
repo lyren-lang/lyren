@@ -9,7 +9,7 @@ when its last copy is gone.
 | What the helper does | Copies | Files | Usual names | Module |
 | --- | --- | --- | --- | --- |
 | Find the end of a word, a line or a run of bytes | 155 | 89 | `word_end`, `line_end`, `name_stop`, `skip` | `text.scan` |
-| Load or store a word as bytes | 112 | 72 | `word`, `half`, `load`, `store`, `save` | `encoding.little`, `encoding.big` |
+| Load or store a word as bytes | 112 | 72 | `word`, `half`, `load`, `store`, `save` | `codec.little`, `codec.big` |
 | Copy a text or a part of it, join two texts | 115 | 86 | `copy`, `copy_into`, `copy_text`, `copy_name` | `text.copy` |
 | Write a text or a part of it to the output | 92 | 84 | `emit`, `send`, `write_bytes`, `emit_text` | `io.print` |
 | Compare two texts, or a text with the start of another | 86 | 72 | `same`, `starts`, `same_bytes`, `matches_at` | `cmp`, `text.find` |
@@ -26,7 +26,7 @@ when its last copy is gone.
 
 Thirteen test programs also look for the values in a line of JSON with
 functions of their own, such as `string_field`, `text_field` and `quote_end`.
-[`encoding.json`](encoding/README.md#json) reads the lines of such a file, and
+[`codec.json`](codec/README.md#json) reads the lines of such a file, and
 a line that is no JSON is an error there instead of a wrong answer.
 
 The [formatter](../fmt/), the [linter](../lint/), the

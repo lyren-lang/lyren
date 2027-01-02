@@ -65,7 +65,7 @@ Verdicts observed on 2026-12-25 from checker (or `eval` / `gen` where noted):
 | `text.suffix` | Go `index/suffixarray` | None | `storage`, `integers` | alloc | medium |
 | `regex` | `regex.h`, Go `regexp`, `regexp/syntax` | Library: [search/groups/replace](regex/README.md), [looks/refs](regex/README.md#looks-and-references), [paired](regex/README.md#two-expressions-together) (no Unicode classes) | `views`, `storage` | alloc | large |
 | `fmt` | `printf`, `wchar.h`, `inttypes.h`, `fmtmsg.h`, Go `fmt` | Full dialect: [ints](src/fmt.md), [shortest `f64`](src/floats.md). Prelude: [holes](../interpret/README.md#text) | `dictionaries`, `closures`, `floats` | caller's | large |
-| `parse` | `strtol`/`strtod`, `scanf`, `inttypes.h`, Go `strconv` | Full dialect: [ints + `f64`](src/parse.md). Library: [numerals](num/README.md#numerals), [quotes](encoding/README.md#texts-inside-of-other-texts). Tool: [exact bits](../../tests/compiler/syntax/numerals.md) | `parameters`, `integers`, `views` | none | medium |
+| `parse` | `strtol`/`strtod`, `scanf`, `inttypes.h`, Go `strconv` | Full dialect: [ints + `f64`](src/parse.md). Library: [numerals](num/README.md#numerals), [quotes](codec/README.md#texts-inside-of-other-texts). Tool: [exact bits](../../tests/compiler/syntax/numerals.md) | `parameters`, `integers`, `views` | none | medium |
 
 ### Numbers
 
@@ -178,16 +178,16 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
 | `encoding` | Go `encoding` | None | `dictionaries`, `parameters` | caller's | small |
-| `encoding.binary` | `endian.h`, `htonl`, `swab`, Go `encoding/binary` | Full dialect: [16/32/64-bit](src/encoding.md#numbers-in-bytes). Library: [words](encoding/README.md#words) | `integers`, `storage` | none | small |
-| `encoding.hex` | Go `encoding/hex` | Full dialect: [hex](src/encoding.md#hexadecimal-digits). Library: [S0](encoding/README.md#texts) | `integers`, `storage` | none | small |
+| `encoding.binary` | `endian.h`, `htonl`, `swab`, Go `encoding/binary` | Full dialect: [16/32/64-bit](src/encoding.md#numbers-in-bytes). Library: [words](codec/README.md#words) | `integers`, `storage` | none | small |
+| `encoding.hex` | Go `encoding/hex` | Full dialect: [hex](src/encoding.md#hexadecimal-digits). Library: [S0](codec/README.md#texts) | `integers`, `storage` | none | small |
 | `encoding.base32` | Go `encoding/base32` | Full dialect: [Base32/Base32hex](src/base32.md) | `integers`, `storage` | alloc | small |
-| `encoding.base64` | `a64l`, Go `encoding/base64`, `ascii85` | Full dialect: [RFC 4648](src/encoding.md#base64). Library: [S0](encoding/README.md#texts) (no Ascii85) | `integers`, `storage` | none | small |
-| `encoding.json` | Go `encoding/json`, `jsontext`, `v2` | Full dialect: [JSON](src/json.md). Library: [S0](encoding/README.md#json) | `views`, `storage`; typed + `comptime` | alloc | large |
+| `encoding.base64` | `a64l`, Go `encoding/base64`, `ascii85` | Full dialect: [RFC 4648](src/encoding.md#base64). Library: [S0](codec/README.md#texts) (no Ascii85) | `integers`, `storage` | none | small |
+| `encoding.json` | Go `encoding/json`, `jsontext`, `v2` | Full dialect: [JSON](src/json.md). Library: [S0](codec/README.md#json) | `views`, `storage`; typed + `comptime` | alloc | large |
 | `encoding.csv` | Go `encoding/csv` | [Cells one after another and whole tables](encoding/csv/README.md) | `views`, `text.scan` | none | small |
-| `encoding.xml` | Go `encoding/xml` | Library: [trees](encoding/README.md#xml) (no custom decls) | `views`, `storage` | alloc | large |
-| `encoding.html` | Go `html` | Full dialect: [entities](src/encoding.md#texts-inside-of-html) (write only). Library: [S0](encoding/README.md#texts-inside-of-other-texts), [doc](doc/README.md) | `storage` | none | small |
+| `encoding.xml` | Go `encoding/xml` | Library: [trees](codec/README.md#xml) (no custom decls) | `views`, `storage` | alloc | large |
+| `encoding.html` | Go `html` | Full dialect: [entities](src/encoding.md#texts-inside-of-html) (write only). Library: [S0](codec/README.md#texts-inside-of-other-texts), [doc](doc/README.md) | `storage` | none | small |
 | `encoding.html.template` | Go `html/template` | Full dialect: [`env.std.html`](src/html.md) (context-aware escaping) | `text.template` | caller's | large |
-| `encoding.mime` | Go `mime`, `multipart`, `quotedprintable`, `net/mail` | Library: [fields/media/QP/parts](encoding/mime/README.md) (no addresses/encoded-words) | `views`, `net.line` | none | medium |
+| `encoding.mime` | Go `mime`, `multipart`, `quotedprintable`, `net/mail` | Library: [fields/media/QP/parts](codec/mime/README.md) (no addresses/encoded-words) | `views`, `net.line` | none | medium |
 | `encoding.pem` | Go `encoding/pem` | Full dialect: [RFC 7468](src/encoding.md#blocks-with-a-label) (no RFC 1421 headers) | `encoding.base64` | none | small |
 | `encoding.asn1` | Go `encoding/asn1` | None | `integers`, `storage` | none | medium |
 | `encoding.charset` | `iconv.h`, multibyte `wchar.h`/`stdlib.h` | Full dialect: [ASCII/Latin-1/UTF-8/UTF-16/MIME](src/charset.md) | `storage`, `views` | alloc | large |

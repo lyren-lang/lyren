@@ -1,56 +1,594 @@
-// Texts in quotes, as a Lyren source holds them. A quote, a backslash and
-// every byte that is not printable ASCII stand behind a backslash, so any
-// region of bytes becomes one line.
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put, size)
-let env.package.encoding.quoted.(decoded_width, delimiter, scan, write_byte)
-let {pub} env.package.encoding.quoted.(decoded, means, width, wrong)
+// env.std.encoding.quote: one ASCII line for any sequence of bytes.
+// Only the spelling is text. Neither the input nor the decoded bytes need UTF-8.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref, stack),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
 
-let {pub} encode : bytes -> bytes :=
-  | text -> (
-    let quoted := alloc (width text);
-    let _      := into quoted text 0;
-    quoted
+// Count both quotes. Four characters per byte can exceed the length of a slice.
+let {pub} width : bytes -> u64 :=
+  | data -> measured byte_widths 0 2 data
+
+let measured : ref (array u8 256) -> u32 -> u64 -> bytes -> u64 :=
+  | widths i n data when i < slice.len data ->
+    measured widths (i + 1) (n + u64 widths[u32 data[i]]) data
+  | _ _ n _ -> n
+
+// Encoded byte width per octet: 1 for plain printable ASCII (32..126 except " and \),
+// 2 for \t \n \r \" \\, and 4 for \xHH.
+let byte_widths : array u8 256 := [
+  4, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 4, 4, 2, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+  4, 4, 4, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+  4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+  4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+  4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+  4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+]
+
+let lower_digits : array u8 16 := [
+  48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102,
+]
+
+// 0..15 for ASCII hexadecimal digits (both cases) and 255 for every other byte.
+let digit_values : array u8 256 := [
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 1, 2, 3, 4,
+  5, 6, 7, 8, 9, 255, 255, 255, 255, 255, 255, 255, 10, 11, 12, 13, 14, 15, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 10, 11, 12, 13, 14, 15, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+]
+
+let page := arena 4294967295
+
+// 1,073,741,823 * 4 + 2 = 4,294,967,294 <= u32::MAX, so shorter inputs cannot
+// exceed the maximum string length and skip the width pre-pass.
+let {pub} encode : bytes -> string / alloc, fail oom :=
+  | data when 1073741823 < slice.len data -> (
+    match width data with
+      | n when n ≤ 4294967295 -> encode_vec data
+      | _                     -> fail (oom ())
+  )
+  | data -> encode_vec data
+
+// Build encoded ASCII bytes in a geometrically growing vec in page so both S0 native
+// and direct Coda scale linearly and report allocation refusal as catchable oom, then
+// materialize the string once.
+let encode_vec : bytes -> string / alloc, fail oom :=
+  | data -> (
+    let out := mut (vec.empty_in page ());
+    push_byte 34 out;
+    let len := slice.len data;
+    let _   := match 32 ≤ len with
+      | true  -> encode_long len data out
+      | false -> encode_short 0 data lower_digits out;
+    push_byte 34 out;
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
   )
 
-// The S0 adapter walks both buffers and keeps the bounds trap of put.
-let {pub} into : bytes -> bytes -> u32 -> u32 :=
-  | region text at -> put_from region text 0 (delimiter region at)
+let encode_short :
+  u32 -> bytes -> ref (array u8 16) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r :=
+  | at data digits out when at < slice.len data -> (
+    let b := data[at];
+    match b with
+      | 34                 -> push_escaped b digits out
+      | 92                 -> push_escaped b digits out
+      | _ when b - 32 < 95 -> push_byte b out
+      | _                  -> push_escaped b digits out;
+    encode_short (at + 1) data digits out
+  )
+  | _ _ _ _ -> ()
 
-// At the input length write the closing quote. One step later return its stop.
-let put_from : bytes -> bytes -> u32 -> (bool, u32) -> u32 :=
-  | region text from (fits, at) -> match fits with
-    | false -> put (region, size region, 0)
-    | true  -> match from with
-      | _ when from < size text -> (
-        let next := write_byte region (get (text, from)) at;
-        put_from region text (from + 1) next
+let encode_long : u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | len data out -> (
+    let buf := mut (stack.array u8 256);
+    encode_runs len 0 lower_digits (mut buf[0..256]) data out
+  )
+
+// Append encoded chunks (up to 256 bytes) or direct plain runs without changing
+// geometric capacity steps: scalar push while span < 8, then cap appends to
+// cap - have (0 allocations) or min(limit, have) when full (exact 2 * cap).
+let encode_runs :
+  u32 -> u32 -> ref (array u8 16) -> mut {s} (slice u8) -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state s :=
+  | left at digits buf data out when 0 < left ∧ at < slice.len data -> (
+    let have := vec.len out;
+    let cap  := vec.capacity out;
+    let span := match have < cap with
+      | true  -> cap - have
+      | false -> have;
+    match 8 ≤ span with
+      | false -> (
+        push_encoded data[at] digits out;
+        encode_runs (left - 1) (at + 1) digits buf data out
       )
-      | _ when from = size text -> put_from region text (from + 1) (delimiter region at)
-      | _                       -> at
+      | true  -> (
+        let rem     := slice.len data - at;
+        let cap_run := match span < rem with
+          | true  -> span
+          | false -> rem;
+        let bound     := at + cap_run;
+        let end_plain := next_special cap_run at data;
+        let run       := end_plain - at;
+        match end_plain with
+          | n when (8 ≤ run) ∨ ((n = bound) ∧ (0 < run)) -> (
+            append_slice at n data out;
+            encode_runs (left - 1) n digits buf data out
+          )
+          | _ -> (
+            let limit := match 256 < span with
+              | true  -> 256
+              | false -> span;
+            let packed := fill_chunk at data digits buf limit 0;
+            let stop   := u32 (packed >> 32);
+            let count  := u32 (packed & 4294967295);
+            append_part count buf out;
+            encode_runs (left - 1) stop digits buf data out
+          )
+      )
+  )
+  | _ _ _ _ _ _ -> ()
 
-// What a text in quotes means, or the index of the first byte that has no
-// meaning there. The index is the end of the text if the last quote is
-// missing.
-let {pub} decode : bytes -> decoded :=
-  | quoted -> (
-    let (valid, count, place) := decoded_width quoted;
-    match valid with
-      | true  -> decode_from quoted (alloc count) 1 0
-      | false -> wrong place
+let push_encoded :
+  u8 -> ref (array u8 16) -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | b digits out when is_plain b -> push_byte b out
+  | b digits out                 -> push_escaped b digits out
+
+let push_escaped :
+  u8 -> ref (array u8 16) -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | b digits out -> (
+    push_byte 92 out;
+    match b with
+      | 9  -> push_byte 116 out
+      | 10 -> push_byte 110 out
+      | 13 -> push_byte 114 out
+      | 34 -> push_byte 34  out
+      | 92 -> push_byte 92  out
+      | _  -> (
+        push_byte 120 out;
+        push_byte digits[u32 (b >> 4)] out;
+        push_byte digits[u32 (b & 15)] out
+      )
   )
 
-// The first pass checked the closing quote and counted the destination bytes.
-let decode_from : bytes -> bytes -> u32 -> u32 -> decoded :=
-  | quoted text at count -> (
-    let (valid, (more, (byte, stop)), place) := scan quoted at;
-    match valid with
-      | false -> wrong place
-      | true  -> match more with
-        | false -> means text
+// Once a nonempty chunk reaches a plain word, return it so encode_runs
+// can append the next run directly. Always consume input on an empty chunk.
+let fill_chunk :
+  u32 -> bytes -> ref (array u8 16) -> mut {s} (slice u8) -> u32 -> u32 ->
+    u64 / state s :=
+  | at data digits buf limit out
+    when at < slice.len data
+      ∧ limit ≤ slice.len buf
+      ∧ 3 < limit
+      ∧ out < limit - 3
+      ∧ is_plain data[at] -> (
+        match true with
+          | _
+            when 0 < out
+              ∧ 7 < limit - out
+              ∧ 7 < slice.len data - at
+              ∧ plain_word data[at..at + 8] -> ((u64 at << 32) | u64 out)
+          | _ -> (
+            buf[out] := data[at];
+            fill_chunk (at + 1) data digits buf limit (out + 1)
+          )
+      )
+  | at data digits buf limit out
+    when at < slice.len data ∧ limit ≤ slice.len buf ∧ 3 < limit ∧ out < limit - 3 -> (
+      let next := write_escaped data[at] digits buf out;
+      fill_chunk (at + 1) data digits buf limit next
+    )
+  | at _ _ _ _ out -> ((u64 at << 32) | u64 out)
+
+// The index after the closing quote, or none without changing the destination.
+let {pub} into : mut {r} (slice u8) -> u32 -> bytes -> option u32 / state r :=
+  | row at data when at ≤ slice.len row ∧ width data ≤ u64 (slice.len row - at) ->
+    some (write_into row at data)
+  | _ _ _ -> none
+
+let write_into : mut {r} (slice u8) -> u32 -> bytes -> u32 / state r :=
+  | row at data -> (
+    let start := put_quote at row;
+    let stop  := written 0 data lower_digits row start;
+    put_quote stop row
+  )
+
+let put_quote : u32 -> mut {s} (slice u8) -> u32 / state s :=
+  | out buf when out < slice.len buf -> (
+    buf[out] := 34;
+    out + 1
+  )
+  | out _ -> out
+
+// Because into checks width data <= slice.len row - at, any 4-byte \xHH escape leaves
+// at least 5 bytes (4 + closing quote) and enters clause 2; a trailing 2-byte escape
+// with 3 bytes left (2 + closing quote) enters clause 3.
+let written :
+  u32 -> bytes -> ref (array u8 16) -> mut {r} (slice u8) -> u32 -> u32 / state r :=
+  | i data digits row at
+    when i < slice.len data ∧ at < slice.len row ∧ is_plain data[i] -> (
+      row[at] := data[i];
+      written (i + 1) data digits row (at + 1)
+    )
+  | i data digits row at
+    when i < slice.len data ∧ 3 < slice.len row ∧ at < slice.len row - 3 -> (
+      let next := write_escaped data[i] digits row at;
+      written (i + 1) data digits row next
+    )
+  | i data digits row at when i < slice.len data -> (
+    let next := write_escaped_tail data[i] row at;
+    written (i + 1) data digits row next
+  )
+  | _ _ _ _ at -> at
+
+let write_escaped :
+  u8 -> ref (array u8 16) -> mut {s} (slice u8) -> u32 -> u32 / state s :=
+  | b digits buf out when 3 < slice.len buf ∧ out < slice.len buf - 3 -> (
+    buf[out] := 92;
+    match b with
+      | 9  -> (
+        buf[out + 1] := 116;
+        out + 2
+      )
+      | 10 -> (
+        buf[out + 1] := 110;
+        out + 2
+      )
+      | 13 -> (
+        buf[out + 1] := 114;
+        out + 2
+      )
+      | 34 -> (
+        buf[out + 1] := 34;
+        out + 2
+      )
+      | 92 -> (
+        buf[out + 1] := 92;
+        out + 2
+      )
+      | _  -> (
+        buf[out + 1] := 120;
+        buf[out + 2] := digits[u32 (b >> 4)];
+        buf[out + 3] := digits[u32 (b & 15)];
+        out + 4
+      )
+  )
+  | _ _ _ out -> out
+
+let write_escaped_tail : u8 -> mut {r} (slice u8) -> u32 -> u32 / state r :=
+  | b row at when 1 < slice.len row ∧ at < slice.len row - 1 -> (
+    row[at] := 92;
+    match b with
+      | 9  -> (
+        row[at + 1] := 116;
+        at + 2
+      )
+      | 10 -> (
+        row[at + 1] := 110;
+        at + 2
+      )
+      | 13 -> (
+        row[at + 1] := 114;
+        at + 2
+      )
+      | 34 -> (
+        row[at + 1] := 34;
+        at + 2
+      )
+      | 92 -> (
+        row[at + 1] := 92;
+        at + 2
+      )
+      | _  -> at
+  )
+  | _ _ at -> at
+
+let step := (
+  | more u32
+  | done
+  | bad  u32
+)
+
+// The first bad byte, including the end for a missing byte. Only a closing
+// quote at the very end releases the bytes accumulated so far.
+let {pub} decode : bytes -> result (vec u8) u32 / alloc, fail oom :=
+  | data when 0 < slice.len data ∧ (data[0] = 34) -> (
+    let out    := mut (vec.empty_in page ());
+    let status := match 32 ≤ slice.len data with
+      | true  -> read_long data out
+      | false -> read_short digit_values (slice.len data) 1 data out;
+    match status with
+      | none    -> ok out
+      | some at -> err at
+  )
+  | _                                             -> err 0
+
+let read_short :
+  ref (array u8 256) -> u32 -> u32 -> bytes -> mut {r} (vec u8) ->
+    option u32 / alloc, fail oom, state r :=
+  | values left at data out when 0 < left ∧ at < slice.len data -> (
+    let b := data[at];
+    match b with
+      | 34 when at + 1 = slice.len data -> none
+      | 34 -> some (at + 1)
+      | 92 -> (
+        let code := decode_esc values (at + 1) data;
+        match code < 1024 with
+          | true  -> (
+            push_byte (u8 (code & 255)) out;
+            let next := match code >> 8 with
+              | 1 -> at + 2
+              | _ -> at + 4;
+            read_short values (left - 1) next data out
+          )
+          | false -> some (bad_esc values (at + 1) data)
+      )
+      | _ when b - 32 < 95 -> (
+        push_byte b out;
+        read_short values (left - 1) (at + 1) data out
+      )
+      | _                  -> some at
+  )
+  | _ _ at _ _ -> some at
+
+let read_long : bytes -> mut {r} (vec u8) -> option u32 / alloc, fail oom, state r :=
+  | data out -> (
+    let buf := mut (stack.array u8 128);
+    read_runs digit_values (slice.len data) 1 data (mut buf[0..128]) out
+  )
+
+// Direct-copy plain runs or batch mixed spans while preserving exact geometric
+// capacity boundaries on page: scalar push while span < 8, then cap appends to
+// cap - have (0 allocations) or min(128, have) / have when full (exact 2 * cap).
+let read_runs :
+  ref (array u8 256) -> u32 -> u32 -> bytes -> mut {s} (slice u8) -> mut {r} (vec u8) ->
+    option u32 / alloc, fail oom, state r, state s :=
+  | values left at data buf out when 0 < left ∧ at < slice.len data -> (
+    let have := vec.len out;
+    let cap  := vec.capacity out;
+    let span := match have < cap with
+      | true  -> cap - have
+      | false -> have;
+    match 8 ≤ span with
+      | false -> (
+        match read_one values at data out with
+          | more next -> read_runs values (left - 1) next data buf out
+          | done      -> none
+          | bad pos   -> some pos
+      )
+      | true  -> (
+        let rem     := slice.len data - at;
+        let cap_run := match span < rem with
+          | true  -> span
+          | false -> rem;
+        let bound     := at + cap_run;
+        let end_plain := next_special cap_run at data;
+        let run       := end_plain - at;
+        match end_plain with
+          | n when (16 ≤ run) ∨ ((n = bound) ∧ (0 < run)) -> (
+            append_slice at n data out;
+            read_runs values (left - 1) n data buf out
+          )
+          | _ -> (
+            // A full plain run after a two-byte escape can use append_slice.
+            // Give the chunk room through that escape. The run was shorter
+            // than both 16 and span. The decoder still validates the escape.
+            let limit := match span with
+              | _
+                when end_plain < slice.len data
+                  ∧ 17 < slice.len data - end_plain
+                  ∧ plain_word data[end_plain + 2..end_plain + 10]
+                  ∧ plain_word data[end_plain + 10..end_plain + 18] -> run + 1
+              | n when 128 < n -> 128
+              | n              -> n;
+            match read_chunk values limit at data buf out with
+              | more next -> read_runs values (left - 1) next data buf out
+              | done      -> none
+              | bad pos   -> some pos
+          )
+      )
+  )
+  | _ _ at _ _ _ -> some at
+
+let read_one :
+  ref (array u8 256) -> u32 -> bytes -> mut {r} (vec u8) ->
+    step / alloc, fail oom, state r :=
+  | values at data out when at < slice.len data -> (
+    let b := data[at];
+    match b with
+      | 34 when at + 1 = slice.len data -> done
+      | 34 -> bad (at + 1)
+      | 92 -> (
+        let code := decode_esc values (at + 1) data;
+        match code < 1024 with
+          | true  -> (
+            push_byte (u8 (code & 255)) out;
+            let next := match code >> 8 with
+              | 1 -> at + 2
+              | _ -> at + 4;
+            more next
+          )
+          | false -> bad (bad_esc values (at + 1) data)
+      )
+      | _ when b - 32 < 95 -> (
+        push_byte b out;
+        more (at + 1)
+      )
+      | _                  -> bad at
+  )
+  | _ at _ _ -> bad at
+
+let read_chunk :
+  ref (array u8 256) -> u32 -> u32 -> bytes -> mut {s} (slice u8) -> mut {r} (vec u8) ->
+    step / alloc, fail oom, state r, state s :=
+  | values limit at data buf out -> (
+    let packed := decode_chunk values limit at data buf 0;
+    let stop   := u32 (packed >> 32);
+    let count  := u32 (packed & 4294967295);
+    let _      := match 0 < count with
+      | true  -> append_part count buf out
+      | false -> ();
+    match stop < slice.len data with
+      | false -> bad stop
+      | true  -> match data[stop] with
+        | 34 when stop + 1 = slice.len data -> done
+        | 34 -> bad (stop + 1)
+        | _ when count < limit -> bad (bad_at values stop data)
+        | _                    -> more stop
+  )
+
+let decode_chunk :
+  ref (array u8 256) -> u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 ->
+    u64 / state s :=
+  | values rem at data buf out
+    when 0 < rem ∧ at < slice.len data ∧ out < slice.len buf -> (
+      let b    := data[at];
+      let code := match b with
+        | 34                 -> 1024
+        | 92                 -> decode_esc values (at + 1) data
+        | _ when b - 32 < 95 -> u32 b
+        | _                  -> 1024;
+      match code < 1024 with
         | true  -> (
-          let _ := put (text, count, byte);
-          decode_from quoted text stop (count + 1)
+          buf[out] := u8 (code & 255);
+          let next := match code >> 8 with
+            | 0 -> at + 1
+            | 1 -> at + 2
+            | _ -> at + 4;
+          decode_chunk values (rem - 1) next data buf (out + 1)
         )
+        | false -> ((u64 at << 32) | u64 out)
+    )
+  | _ _ at _ _ out -> ((u64 at << 32) | u64 out)
+
+// 256 + byte for 2-byte escapes, 512 + byte for 4-byte \xHH escapes, 1024 for invalid.
+let decode_esc : ref (array u8 256) -> u32 -> bytes -> u32 :=
+  | values at data when at < slice.len data -> (
+    match data[at] with
+      | 110 -> 266
+      | 114 -> 269
+      | 116 -> 265
+      | 34  -> 290
+      | 92  -> 348
+      | 120 when 2 < slice.len data ∧ at < slice.len data - 2 -> (
+        let hi := values[u32 data[at + 1]];
+        let lo := values[u32 data[at + 2]];
+        match (hi | lo) < 16 with
+          | true  -> 512 + u32 ((hi << 4) | lo)
+          | false -> 1024
+      )
+      | _                                                     -> 1024
   )
+  | _ _ _ -> 1024
+
+let bad_at : ref (array u8 256) -> u32 -> bytes -> u32 :=
+  | values at data when at < slice.len data -> (
+    match data[at] with
+      | 92 -> bad_esc values (at + 1) data
+      | _  -> at
+  )
+  | _ at _ -> at
+
+let bad_esc : ref (array u8 256) -> u32 -> bytes -> u32 :=
+  | values at data when at < slice.len data -> (
+    match data[at] with
+      | 120 -> bad_hex values (at + 1) data
+      | _   -> at
+  )
+  | _ at _ -> at
+
+let bad_hex : ref (array u8 256) -> u32 -> bytes -> u32 :=
+  | values at data when at < slice.len data -> (
+    match values[u32 data[at]] < 16 with
+      | false -> at
+      | true  -> at + 1
+  )
+  | _ at _ -> at
+
+// left is the remaining span, bounded by both capacity and unread input.
+let next_special : u32 -> u32 -> bytes -> u32 :=
+  | left at data
+    when 7 < left
+      ∧ at ≤ slice.len data
+      ∧ 7 < slice.len data - at
+      ∧ plain_word data[at..at + 8] -> next_special (left - 8) (at + 8) data
+  | left at data -> scalar_special at (at + left) data
+
+// A plain lane is in 32..126 and differs from both quote and backslash.
+// At the first other byte, subtracting 32 marks 0..31 and 255, adding
+// one marks 127..254, and subtracting one marks a zero XOR. A carry or
+// borrow into later lanes cannot change this first mark. Only test for
+// presence and let the scalar loop locate the byte.
+let plain_word : bytes -> bool :=
+  | data when 7 < slice.len data -> (
+    let low  := pack data[0] data[1] data[2] data[3];
+    let high := pack data[4] data[5] data[6] data[7];
+    let word := u64 low | (u64 high << 32);
+    let ones : u64 := 0x0101010101010101;
+    let range := (word + ones) | (word - 0x2020202020202020);
+    let quote := (word ^ 0x2222222222222222) - ones;
+    let slash := (word ^ 0x5c5c5c5c5c5c5c5c) - ones;
+    decide_bool (((range | quote | slash) & 0x8080808080808080) = 0)
+  )
+  | _                            -> false
+
+let pack : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+let scalar_special : u32 -> u32 -> bytes -> u32 :=
+  | at stop data when at < stop ∧ at < slice.len data ∧ is_plain data[at] ->
+    scalar_special (at + 1) stop data
+  | at _ _ -> at
+
+let is_plain : u8 -> bool :=
+  | 34                 -> false
+  | 92                 -> false
+  | b when b - 32 < 95 -> true
+  | _                  -> false
+
+let push_byte : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | b out -> match vec.push b out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append_part :
+  u32 -> ref (slice u8) -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | count buf out when count ≤ slice.len buf -> (
+    match vec.append buf[0..count] out with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | _ _ _ -> ()
+
+let append_slice :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | from stop data out when from ≤ stop ∧ stop ≤ slice.len data -> (
+    match vec.append data[from..stop] out with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | _ _ _ _ -> ()
+
+let env.module := env.std.encoding.quote

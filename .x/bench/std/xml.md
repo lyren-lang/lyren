@@ -2,7 +2,7 @@
 
 [Library benchmarks](README.md)
 
-Compare b995b5f7dc with the [shared scan](../../../lyren/std/src/encoding/xml/syntax.lyr).
+Compare b995b5f7dc with the [shared scan](../../../lyren/std/encoding/xml/syntax.lyr).
 The two internal callers pass a `str`. UTF-8 has already excluded
 surrogates and numbers above U+10FFFF. Only ASCII controls, U+FFFE
 and U+FFFF need checking. On Apple M2 Max the native search uses
@@ -49,7 +49,7 @@ by 16 KiB for encoding.
 ## Finding the next character to escape
 
 Repeat the encoder measurement on 71cf98ce00 and with the new
-[escape loops](../../../lyren/std/src/encoding/xml.lyr). Both versions
+[escape loops](../../../lyren/std/encoding/xml.lyr). Both versions
 already include the shared character check. Keep the text driver and
 also put the input into the sole attribute `x` of an empty element `a`.
 For the latter also replace double quotes with `&quot;`, tabs with `&#9;`

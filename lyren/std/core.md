@@ -235,7 +235,7 @@ What is left, in the order of what it costs:
   front. A `let` for `vec.view p.xs` gives it one.
 - **A row of its own.** A generic function that makes an arena and a vec in it cannot
   give that vec on to another generic function, which is an `unsupported region`. So
-  [json](src/encoding/json.lyr) makes the vec where the type of its items is known.
+  [json](encoding/json.lyr) makes the vec where the type of its items is known.
 - **`none` for the evaluator.** A generic function that pushes `none` into an empty vec
   gives the evaluator no size for the slot if the program names `attempt`. It answers
   "Not evaluated yet", and [btree_edit](src/btree_edit.lyr) puts the first item in at once.

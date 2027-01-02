@@ -176,7 +176,7 @@ line and column packed into a word grew from 1,354 to 1,998 bytes.
 
 ## Hexadecimal output on Apple M2 Max
 
-The [hex encoder](../../../lyren/std/src/encoding/hex.lyr) reads
+The [hex encoder](../../../lyren/std/encoding/hex.lyr) reads
 eight bytes and writes sixteen ASCII digits per step inside the same
 128-byte chunks. For each group of four bytes the AArch64 release
 build uses one 32-bit load and one 64-bit store. Up to seven final

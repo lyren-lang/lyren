@@ -1,6 +1,6 @@
 # Tables as texts
 
-[csv.lyr](csv.lyr) · [Encodings](../README.md) · [Standard library](../../README.md)
+[csv.lyr](csv.lyr) · [Encodings](../../codec/README.md) · [Standard library](../../README.md)
 
 `env.std.encoding.csv` reads and writes tables as
 [RFC 4180](https://www.rfc-editor.org/rfc/rfc4180) defines them. Each row has a line and

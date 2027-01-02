@@ -4,7 +4,7 @@
 
 ## Header fields
 
-[`env.std.encoding.mime.fields`](encoding/mime/fields.lyr) reads through
+[`env.std.encoding.mime.fields`](../encoding/mime/fields.lyr) reads through
 the first empty line. It accepts CR LF and LF. The
 [letter example](../examples/letter.lyr) uses the index behind that empty
 line to keep the body, including any later empty lines.
@@ -36,7 +36,7 @@ non-UTF-8 input, duplicates, missing terminators and refused output.
 
 ## Media types
 
-[`env.std.encoding.mime.media`](encoding/mime/media.lyr) reads a single
+[`env.std.encoding.mime.media`](../encoding/mime/media.lyr) reads a single
 Content-Type or Content-Disposition value. `parse text` gives `ok it` with
 `it.name` and `it.parameters`, or `err at` with the first wrong byte offset.
 A malformed suffix rejects the entire field. Parameters keep their order.
@@ -51,11 +51,11 @@ lowercased, values keep their spelling and extended parameters such as
 `text_of it` quotes empty values and values outside the token alphabet.
 Use `fields.encode` to check the complete line before writing it.
 The [media tests](../../../tests/full/encoding/mime/media.lyr) include the
-reference examples from the [S0 suite](../encoding/mime/spec.lyr).
+reference examples from the [S0 suite](../codec/mime/spec.lyr).
 
 ### Extended parameters
 
-[`env.std.encoding.mime.extended`](encoding/mime/extended.lyr) handles one
+[`env.std.encoding.mime.extended`](../encoding/mime/extended.lyr) handles one
 starred value such as `filename*=UTF-8'ja'%E8%8C%B6.csv`. Use
 `extended.parameter "filename" it` to get `ok (some "茶.csv")`. The first
 starred value wins, including an empty value. Only when the starred name
@@ -69,7 +69,7 @@ neither name the answer is `ok none`.
 - `encode language content` gives a token for use with a starred name.
   To send it, write the media value and then use `fields.encode`.
 - A missing separator, unsupported charset, malformed label, forbidden
-  raw byte or [percent decoding error](encoding/percent.lyr) gives `err`.
+  raw byte or [percent decoding error](../encoding/percent.lyr) gives `err`.
   A nested offset counts from the encoded payload for syntax errors
   and from the decoded bytes for invalid UTF-8.
 
@@ -79,7 +79,7 @@ to its use. The letter example checks for ASCII controls before display.
 
 ## Quoted-printable
 
-[`env.std.encoding.mime.quoted`](encoding/mime/quoted.lyr) reads and writes
+[`env.std.encoding.mime.quoted`](../encoding/mime/quoted.lyr) reads and writes
 quoted-printable as used in [the letter example](../examples/letter.lyr).
 Both sides of a transfer may contain bytes outside UTF-8.
 
@@ -110,12 +110,12 @@ Earlier appends and effects of the callback stay in place. Only `into`
 needs a provider for a growing vec.
 
 The [cases](../../../tests/full/encoding/mime/quoted.lyr) use spellings from
-the [S0 suite](../encoding/mime/spec.lyr), check all 256 bytes in a round
+the [S0 suite](../codec/mime/spec.lyr), check all 256 bytes in a round
 trip and exercise both failures after a valid prefix.
 
 ## Multipart mail
 
-[`env.std.encoding.mime.multipart`](encoding/mime/multipart.lyr) takes the
+[`env.std.encoding.mime.multipart`](../encoding/mime/multipart.lyr) takes the
 boundary parameter without the leading pair of hyphens. `parse boundary input`
 gives a list of parts. Each part owns its `fields` and a `body` of type
 `vec u8`. The body still has its transfer encoding.
@@ -145,7 +145,7 @@ Both indices start at zero. Pick another boundary on a clash.
 
 ## Transfer encodings
 
-[`env.std.encoding.mime.transfer`](encoding/mime/transfer.lyr) packs one part
+[`env.std.encoding.mime.transfer`](../encoding/mime/transfer.lyr) packs one part
 and decodes its content. `pack kind fields bytes` uses one of three forms.
 
 - `as_is` keeps the original headers and bytes.

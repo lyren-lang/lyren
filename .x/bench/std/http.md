@@ -31,7 +31,7 @@ the expected totals are 1,417,920 fields and 59,013,184 bytes.
 For complete heads, call `reader.news_of 0` 50,000 times on the same bytes.
 Require `asked` and sum the consumed lengths. Use GET, HTTP/1.1, CRLF, a
 `Host: example.org` field and an empty final line. The short case requests
-`/`. The ordinary case requests `/lyren/std/src/encoding/json/names.lyr`
+`/`. The ordinary case requests `/lyren/std/encoding/json/names.lyr`
 and adds an Accept field with the MIME value below. For the long cases
 either replace that target with `/docs/guide/` and 128 copies of `example/`
 or append an `X-Example` field of 1,024 lowercase x bytes. Each colon is

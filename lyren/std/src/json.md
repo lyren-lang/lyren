@@ -127,7 +127,7 @@ second search. Adjacent escapes leave no text to copy between them.
 Each item and each member goes straight to the end of its list, so a list is built
 once and its length takes nothing from the stack. An object with up to 16 names
 compares each one with those before. For more it keeps
-[their hashes](encoding/json/names.lyr), so the time grows with the text.
+[their hashes](../encoding/json/names.lyr), so the time grows with the text.
 If two of these hashes meet, somebody chose the names for that. Then the names go into a
 [tree](tree.md), and n of them take n log n comparisons at most.
 

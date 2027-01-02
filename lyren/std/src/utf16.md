@@ -1,6 +1,6 @@
 # UTF-16 files and packets
 
-[Bytes as texts](encoding.md) · [Source](encoding/utf16.lyr) ·
+[Bytes as texts](encoding.md) · [Source](../encoding/utf16.lyr) ·
 [Units and positions](text.md#units-of-utf-16)
 
 Use `env.std.encoding.utf16` for bytes on disk or on a wire. Its byte
@@ -56,7 +56,7 @@ and [the framing rule](../../.x/spec/49-unicode.md#decoding-and-recovery).
 
 ## Streaming UTF-16
 
-[`env.std.encoding.utf16.stream`](encoding/utf16/stream.lyr) accepts
+[`env.std.encoding.utf16.stream`](../encoding/utf16/stream.lyr) accepts
 short-lived byte slices. Use `stream.start stream.strict binary.little`
 for a packet with a known order or `stream.file stream.lossy` for a file
 with a required mark. Both constructors support both modes. The decoder
@@ -112,9 +112,9 @@ the start of the first failing page plus one instead of the count.
 
 ## Converting ASCII runs
 
-[Both directions](encoding/utf16.lyr) cap each batch at the next growth
+[Both directions](../encoding/utf16.lyr) cap each batch at the next growth
 boundary of the destination or 256 bytes of scratch space, whichever
-comes first. [The encoder](encoding/utf16/ascii.lyr) interleaves 16 bytes
+comes first. [The encoder](../encoding/utf16/ascii.lyr) interleaves 16 bytes
 with zeros. A lane mask gives the first non-ASCII byte. Only the prefix
 before it is appended. After a multibyte character the next ASCII run
 can use the same loop.

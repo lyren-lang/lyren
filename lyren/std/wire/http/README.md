@@ -7,7 +7,7 @@ itself, since nothing here opens a connection.
 ```lyren
 let env.core.num.(u32)
 let env.s0.mem.(size)
-let env.std.encoding.mime.fields
+let env.std.codec.mime.fields
 let env.std.io.print
 let env.std.wire.http
 
@@ -61,7 +61,7 @@ Hello
 | `reason_of status` | The words for a status, such as `Not Found`, or nothing |
 | `explain flaw` | A sentence for a flaw |
 
-The fields are pairs, as [encoding.mime.fields](../../encoding/mime/README.md#fields)
+The fields are pairs, as [encoding.mime.fields](../../codec/mime/README.md#fields)
 has them.
 
 ## Messages that are not complete

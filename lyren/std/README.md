@@ -83,7 +83,7 @@ joins before its own code.
 | [compress](compress/README.md) | DEFLATE and the frames of zlib and gzip, reading and writing |
 | [core](core/) | The [words of the language](../.x/spec/17-library.md#declared-words), as `u32` and `some`, each with its type and a comment |
 | [doc](doc/README.md) | Document trees, Markdown, search, HTML and [markup checks](doc/markup.md) |
-| [encoding](encoding/README.md) | Words in bytes, LEB128, Base64 and hexadecimal text, JSON, [tables](encoding/csv/README.md), and [mail and forms](encoding/mime/README.md) |
+| [codec](codec/README.md) | Words in bytes, LEB128, Base64 and hexadecimal text, JSON, [tables](encoding/csv/README.md), and [mail and forms](codec/mime/README.md) |
 | [examples](examples/README.md) | Programs that use several modules |
 | [flags](flags/README.md) | The options of a command line |
 | [fs](fs/README.md) | Files, directories and links, and [paths](fs/path.md) as texts |

@@ -1,6 +1,6 @@
 # Quoting byte strings
 
-Both directions of [quote](../../../lyren/std/src/encoding/quote.lyr)
+Both directions of [quote](../../../lyren/std/encoding/quote.lyr)
 scan eight printable bytes at a time, stopping for a quote or backslash.
 After writing an escape the encoder can finish its current chunk early
 and append the next plain run directly. Capacity still bounds each append.
@@ -56,7 +56,7 @@ Use two warmup pairs then 25 alternating AB/BA pairs per input.
 | --- | ---: | ---: | ---: | ---: |
 | Library guide | 14.72 | 10.68 | -27.9% | -36.6% |
 | Lexer | 29.19 | 21.51 | -26.3% | -30.2% |
-| `lyren/std/src/encoding/quote.lyr` | 30.41 | 25.46 | -16.3% | -19.2% |
+| `lyren/std/encoding/quote.lyr` | 30.41 | 25.46 | -16.3% | -19.2% |
 
 For 25,000 calls on eight copies of `<a x='y'>&"</a>`, time rose
 2.7%. The backslash and Japanese controls changed by +0.7% and

@@ -4,11 +4,11 @@ Turn `Hé` into six hexadecimal digits and read it back. Then unpack compressed 
 
 ## Find the module behind the import {#dialect}
 
-Open [read.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/read.lyr). It says `let env.std.encoding.hex`. The definition of `hex.encode` depends on the dialect of the file that calls it.
+Open [read.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/read.lyr). It says `let env.std.encoding.hex`. Follow the names after `env.std` to [encoding/hex.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/hex.lyr).
 
-The directory of the file decides the dialect. The [configuration for tests/full](https://github.com/lyren-lang/lyren/blob/main/tests/full/.config.lyr) selects the full dialect. Its [hex module](https://github.com/lyren-lang/lyren/blob/main/lyren/std/src/encoding/hex.lyr) takes a choice of letter case followed by bytes. A program in S0 with the same import gets [another module](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/hex.lyr) until the library has moved.
+`hex.encode` takes a choice of letter case followed by bytes. The wire package uses a separate module, [`env.std.codec.hex`](https://github.com/lyren-lang/lyren/blob/main/lyren/std/codec/hex.lyr).
 
-A module that has moved has one version. `env.std.compress.deflate` is [one of them](https://github.com/lyren-lang/lyren/blob/main/lyren/std/compress/deflate.lyr), and its [configuration](https://github.com/lyren-lang/lyren/blob/main/lyren/std/compress/.config.lyr) says `dialect := full`.
+The same rule leads from `env.std.compress.deflate` to [compress/deflate.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/std/compress/deflate.lyr).
 
 Keep the files in place for the first run. The [driver](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md) consults the enclosing configuration unless you explicitly select a dialect.
 

@@ -1,6 +1,6 @@
 # Reading and writing XML
 
-[Bytes as texts](encoding.md) · [Source](encoding/xml.lyr) ·
+[Bytes as texts](encoding.md) · [Source](../encoding/xml.lyr) ·
 [RSS example](../examples/feed.lyr)
 
 `env.std.encoding.xml` reads one XML 1.0 document from a UTF-8 `str`.

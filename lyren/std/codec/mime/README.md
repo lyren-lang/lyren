@@ -1,20 +1,20 @@
 # Mail and forms
 
-This package is `//std/encoding/mime`. Its modules read and write the parts that mail,
+This package is `//std/codec/mime`. Its modules read and write the parts that mail,
 forms of a web page and messages of HTTP have in common. They work on texts that are
 complete and open no connection.
 
 | Module | Holds |
 | --- | --- |
-| [encoding.mime.fields](fields.lyr) | [Lines](#fields) such as `Subject: Hello`: `parse`, `encode`, `value_of`, `values_of` |
-| [encoding.mime.media](media.lyr) | [Media types](#media-types) such as `text/html; charset=utf-8`: `parse`, `text_of`, `parameter` |
-| [encoding.mime.quoted](quoted.lyr) | [Quoted-printable](#quoted-printable): `encode`, `decode` |
-| [encoding.mime.multipart](multipart.lyr) | [Several parts](#several-parts) in one text: `parse`, `encode`, `packed`, `content` |
+| [codec.mime.fields](fields.lyr) | [Lines](#fields) such as `Subject: Hello`: `parse`, `encode`, `value_of`, `values_of` |
+| [codec.mime.media](media.lyr) | [Media types](#media-types) such as `text/html; charset=utf-8`: `parse`, `text_of`, `parameter` |
+| [codec.mime.quoted](quoted.lyr) | [Quoted-printable](#quoted-printable): `encode`, `decode` |
+| [codec.mime.multipart](multipart.lyr) | [Several parts](#several-parts) in one text: `parse`, `encode`, `packed`, `content` |
 
 ```lyren
 let env.core.num.(u32)
-let env.std.encoding.mime.media
-let env.std.encoding.mime.multipart
+let env.std.codec.mime.media
+let env.std.codec.mime.multipart
 let env.std.io.print
 
 let note  := [("Content-Type", "text/plain; charset=utf-8")]

@@ -1,7 +1,7 @@
 # Encodings
 
 How words and bytes are written into other bytes. Each source is a module,
-as `env.std.encoding.base64`. [Tables as texts](csv/README.md) and [mail and
+as `env.std.codec.base64`. [Tables as texts](../encoding/csv/README.md) and [mail and
 forms](mime/README.md) have packages of their own.
 
 ## Words
@@ -17,7 +17,7 @@ protocols do. Both have the same functions.
 | `store region word at`, `store_half region half at` | The index after the bytes that were put |
 
 [leb128.lyr](leb128.lyr) has the numbers of WebAssembly and DWARF, which take
-one to five bytes. The [full module](leb/leb.lyr) reads and writes seven bits
+one to five bytes. The [full module](../encoding/leb/leb.lyr) reads and writes seven bits
 per byte, lowest group first. Its readers share a cursor whose group index
 can only advance by one, from zero through four. Each of the first four bytes
 contributes a `u7`. The fifth contributes a `u4` and must end the number.
@@ -35,12 +35,12 @@ The writers borrow a mutable byte slice and use the shortest form. A signed
 word ends once the remaining value fits in seven signed bits (−64 to 63).
 For example, 64 needs a second byte of zero to keep its sign. The S0
 functions `store` and `store_signed` still trap if the number does not fit.
-Run `lyr test //std/encoding:spec --jobs 1` for adjacent writes at an offset,
-short slices and all 256 values of the fifth byte. The [suite](leb/guards.lyr)
+Run `lyr test //std/codec:spec --jobs 1` for adjacent writes at an offset,
+short slices and all 256 values of the fifth byte. The [suite](../encoding/leb/guards.lyr)
 keeps a sixth byte available so a continuation on the fifth must report
 overflow. It also checks that neither writer changes a byte at any cut of
 a five-byte word.
-The [full module](leb/leb.lyr) compares the S0 readers’ results with
+The [full module](../encoding/leb/leb.lyr) compares the S0 readers’ results with
 `same_loaded`. In the signed stream `01 bf 7f 02`, starting at byte 1 gives
 −65 and stops at byte 3, where the next number is 2. The suite follows
 that stop even when the first word has padding. If the next word consists
@@ -61,7 +61,7 @@ a link. [hex.lyr](hex.lyr) spells each byte as two hexadecimal digits.
 | `hex.put_byte region byte at` | The index after the two digits of the byte, which it writes into a region of the caller |
 | `hex.byte_at text at` | `stands byte` for the two digits at an index, or `fails at` with the index of the first character that is no digit |
 
-[The Base64 alphabets](sextets/sextets.lyr) use `u6` for each group of six
+[The Base64 alphabets](../encoding/sextets/sextets.lyr) use `u6` for each group of six
 bits. The Full encoder returns the character count and a little-endian
 word for up to three input bytes. The S0 caller owns the destination,
 so no mutable buffer crosses the module boundary alongside a second
@@ -86,7 +86,7 @@ not fit.
 A text that a program puts into a source file, a page or a link needs another
 form there. [quote.lyr](quote.lyr) has the quotes and escapes of Lyren sources,
 [html.lyr](html.lyr) the entities of HTML and [percent.lyr](percent.lyr) the
-`%20` of RFC 3986. The [Full percent helpers](quoted/percent_bytes.lyr)
+`%20` of RFC 3986. The [Full percent helpers](../encoding/quoted/percent_bytes.lyr)
 count destination bytes, write each escape only if all three bytes fit,
 and use the shared hexadecimal reader for both cases of a digit.
 
@@ -99,18 +99,18 @@ and use the shared hexadecimal reader for both cases of a digit.
 | `html.encode text`, `html.encode_value text` | The text for the content of an element, or for an attribute in double quotes |
 | `html.entity code` | What stands for one character, such as `&lt;` |
 
-The [full-dialect writer](quoted/quoted.lyr) uses the same spelling to count
+The [full-dialect writer](../encoding/quoted/quoted.lyr) uses the same spelling to count
 and write each byte. Of the 256 possible bytes, 93 stand for themselves,
 five take a backslash and a letter or punctuation, and 158 take `\x` and two
 lowercase digits. With both quotes that takes 737 bytes. The [suite](texts_spec.lyr)
-compares the spelling of [all 256 bytes](quoted/octets.lyr) with a fixed line.
+compares the spelling of [all 256 bytes](../encoding/quoted/octets.lyr) with a fixed line.
 The S0 adapter allocates the result or writes at the given offset and stops
-if it runs out of room. Run `lyr test //std/encoding:texts_spec --jobs 1` to
+if it runs out of room. Run `lyr test //std/codec:texts_spec --jobs 1` to
 check the entire destination, including guards. The byte reader follows
 each spelling at its offset in that row and must reach the closing quote
 before any suffix or adjacent text.
 
-The [reader](quoted/quoted.lyr) counts decoded bytes and checks the closing
+The [reader](../encoding/quoted/quoted.lyr) counts decoded bytes and checks the closing
 quote before allocation. It checks both digits of a `\x` escape with the
 [numeral reader](../num/words/hex.lyr), which accepts either case. A bad
 digit keeps its offset in the input. For example, the `g` in `"\x41\x0g"`
@@ -128,7 +128,7 @@ and writes such a tree:
 
 ```lyren
 let env.core.num.(u32)
-let env.std.encoding.xml
+let env.std.codec.xml
 let env.std.io.print
 
 let menu := "<menu><tea price='3'>Assam &amp; milk</tea><tea>Sencha</tea></menu>"
@@ -191,7 +191,7 @@ row of this table, and `json.root` is the whole text.
 ```lyren
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
-let env.std.encoding.json
+let env.std.codec.json
 
 // The line of a position in a request, or 0.
 let line_of : bytes -> u32 :=
@@ -234,7 +234,7 @@ the lines of such a text, and `after` goes from one to the next:
 
 ```lyren full
 let env.core.num.(u32)
-let env.std.(encoding.json, io.print)
+let env.std.(codec.json, io.print)
 
 // Print the name of each line.
 let names : json.document -> u32 -> u32 -> u32 :=
@@ -253,13 +253,13 @@ large enough. A program that reads one text after the other, such as a server,
 can use one table for all of them with `parse_into`.
 
 [strings.lyr](json/strings.lyr) checks a string with the
-[Full escape reader](quoted/json_escapes.lyr). A JSON Lines value ends at
+[Full escape reader](../encoding/quoted/json_escapes.lyr). A JSON Lines value ends at
 its line break even when more bytes follow in the same slice. A bad hex
 digit in the first escape fails at that digit. A missing or invalid second
 half of a surrogate pair fails at the first backslash. Run
-`lyr test //std/encoding:json_spec --jobs 1` for both cases.
+`lyr test //std/codec:json_spec --jobs 1` for both cases.
 
-The [Full writer](quoted/json_output.lyr) chooses one spelling for measuring,
+The [Full writer](../encoding/quoted/json_output.lyr) chooses one spelling for measuring,
 writing into a slice and printing. Its byte writer checks the entire escape
 before changing the slice. The S0 `into` adapter still traps on a short region.
 
