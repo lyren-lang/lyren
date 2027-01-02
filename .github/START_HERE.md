@@ -95,12 +95,14 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
   private edits ([#10563](https://github.com/lyren-lang/lyren/issues/10563)).
   Run `./x cli_tests` on Linux for the split versions of
   [MEM.PLACE.441–443](../lyren/.x/tests/ownership/places/grants.lyr)
-  in [mixed.lyr](../lyren/build/tests/mixed.lyr). On `a7b77e0237` a second
-  destructor in the [client](../lyren/build/tests/grants/app/owned.lyr)
-  gave N31. Cancelling before the move now closes the stream
+  in [mixed.lyr](../lyren/build/tests/mixed.lyr). The [client](../lyren/build/tests/grants/app/owned.lyr)
+  can pass an option, a fresh `payload (u32 1)` or a record holding a
+  box directly to `enter`. Before the move, cancellation closes the stream
   first. After the move the payload drops first on all three exits.
-  Next, try passing `payload (u32 1)` directly to `enter`. Without the
-  `some` constructor the transfer to a generic argument still gives N31.
+  Next, in the direct case try `let p := payload (u32 1); let s := enter p;`.
+  The named input still gives N31. Check the cleanup that
+  [follow_owner](../lyren/elaborate/owned_locals.lyr) plans for `p` before
+  the checker resolves the generic call.
 - [Nested fields in destructors](../lyren/elaborate/owned_paths.md#moving-a-field)
   follow [chapter 26](../lyren/.x/spec/26-destruction.md#the-checked-interface).
   After `./x boot`, [replay](../lyren/.x/tests/reproduce.md)

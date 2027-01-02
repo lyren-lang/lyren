@@ -291,25 +291,41 @@ let end_by_fields : bytes -> bytes -> u32 -> u32 :=
         | _ -> disarm_receiver v (run_binding_value v (found - 1))
     )
 
-// A record owns what its fields own, so it is made without a resource. A name gets one
-// for the calls that the plan puts behind it, see evaluate_named. What a vec or a channel
-// takes has no name. Give a record that the plan follows there a resource as well, so
-// that its end runs the destructor.
+// A record owns what its fields own. When it goes straight to a call
+// there is no local binding to give it a resource. A vec or channel
+// takes a marked construction. For an unplanned argument to a generic
+// call the record declaration tells us whether there is a destructor.
 let taken_item : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v argument value -> (
-    let given := inside_parentheses b argument;
-    match true with
-      | _ when run_halted v -> value
-      | _ when opposite (node_kind b given = tree_apply)     -> value
-      | _ when opposite (node_fact b given = cleanup_value)  -> value
-      | _ when opposite (value_kind v value = value_nominal) -> value
-      | _ when value_third v value = no_resource -> (
-        let resource := make_resource v (node_start b argument);
-        let _        := store_word v (value + 12) resource;
-        value
-      )
-      | _                                        -> value
+    let _ := match run_halted v with
+      | true  -> 0
+      | false -> take_record b v argument value true;
+    value
   )
+
+let take_record : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | b v argument value planned -> match true with
+    | _ when opposite (value_kind v value = value_nominal) -> 0
+    | _ when opposite (value_third v value = no_resource)  -> 0
+    | _ -> (
+      let given := inside_parentheses b argument;
+      let needs := match true with
+        | _ when opposite (node_kind b given = tree_apply) -> false
+        | _ when node_fact b given = cleanup_value         -> planned
+        | _ when planned -> false
+        | _ -> record_has_drop b v (run_declaration_name v (value_first v value));
+      match needs with
+        | true  -> store_word v (value + 12) (make_resource v (node_start b argument))
+        | false -> 0
+    )
+
+// The declaration is shared by all instances. Scan the unit only
+// once even for a plain record passed in a loop.
+let record_has_drop : bytes -> bytes -> u32 -> bool :=
+  | b v name -> match kept_answer v name custom_drop with
+    | 0 -> keep_answer v name custom_drop (0 < nominal_drop b v name 0)
+    | 1 -> false
+    | _ -> true
 
 let end_nominal : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v value resource state at -> (
