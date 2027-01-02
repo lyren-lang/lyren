@@ -148,15 +148,17 @@ columns stay empty. Check the column order and missing checkouts with
 `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_programs.lyr`.
 
 The report prints the minimum and, in parentheses, the median in milliseconds.
-Lyren includes process startup. The other harnesses time only the benchmark.
 Each process runs the benchmark once, leaving little time for a JIT to warm up.
 
 ## Results on 31 December 2026
 
 The table shows medians of 15 runs after one warmup. The report and its children
-ran on logical CPU 6 of a Compute Engine `c4-standard-8` VM (Intel Xeon Platinum
-8581C, Ubuntu 24.04.5, x86-64). To repeat the run, use `taskset -c 6` before
-the final report command above and change the run count from 5 to 15.
+ran on logical CPU 6 of a Compute Engine c4-standard-8 VM (Intel Xeon Platinum
+8581C, Ubuntu 24.04.5, x86-64). Lyren includes process startup. The other
+harnesses time only the benchmark.
+
+To repeat the run, use `taskset -c 6` before the final report command above
+and change the run count from 5 to 15.
 
 The builds used Lyren `b272570bdf`, g++ 11.4 `-O3`, rustc 1.90 `-C opt-level=3`,
 Go 1.27.5, Zig 0.17.1 `-O ReleaseFast`, moon 0.1.20261218 `--release` for

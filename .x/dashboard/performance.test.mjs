@@ -1,7 +1,9 @@
 // Exercise the packaged viewer, including the archived table supplied by ./x dashboard.
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright'
 
 const work = new URL('../../.work/', import.meta.url)
@@ -75,22 +77,68 @@ test('The language ratios use the Lyren median and skip missing compilers', asyn
   assert.match(await native.innerText(), /Rust.*6×/s)
   assert.match(await native.innerText(), /Go.*3×/s)
   assert.doesNotMatch(await native.innerText(), /Zig/)
+  await choose(page,'open',{...current, performanceHistory:[measurement(25,-1)]})
+  await page.getByRole('alert').filter({hasText:'performance'}).waitFor()
+  assert.match(await native.innerText(), /Rust.*6×/s)
+})
+
+test('The AWFY archive shows the published conditions and all six comparisons', async t => {
+  const report = await readFile(new URL('../bench/awfy/README.md', import.meta.url), 'utf8')
+  const section = report.slice(report.indexOf('## Results on ')).split('\n#')[0]
+  const [,date,conditions] = section.match(/^## Results on (.+)\n\n([\s\S]+?)\n\n/)
+  const table = section.match(/^\| Benchmark \| Lyren .*\n(?:\|.*\n)+/m)[0].trim()
+  const [header,,...rows] = table.split('\n').map(line =>
+    line.split('|').slice(1,-1).map(value => value.trim().replaceAll('`','')))
+  assert.equal(rows.length, 12)
+  assert.equal(header.length, 8)
+  const page = await open(t)
   const archive = page.locator('.awfy')
+  assert.ok((await archive.locator('summary').innerText()).endsWith(date.trim()))
   await archive.locator('summary').click()
-  await archive.getByLabel('Compare Lyren with').selectOption('Rust')
-  assert.equal(await archive.locator('tbody tr').count(), 12)
-  assert.match(await archive.innerText(), /27 Dec 2026/)
-  assert.match(await archive.innerText(), /10\.61×/)
-  await archive.getByLabel('Compare Lyren with').selectOption('Go')
-  assert.match(await archive.innerText(), /7\.18×/)
-  assert.match(await archive.locator('tbody tr').first().innerText(), /json.*25\.7.*16\.98×/s)
+  assert.ok((await archive.innerText()).includes(conditions.replaceAll('\n',' ')))
+  const ratio = n => Number(n.toFixed(2)).toLocaleString('en-US') + '×'
+  for (const peer of header.slice(2)) {
+    await archive.getByLabel('Compare Lyren with').selectOption(peer)
+    const col = header.indexOf(peer)
+    const product = rows.reduce((p,row) => p * (row[1] / row[col]),1)
+    assert.equal(await archive.locator('.diff').textContent(), ratio(product ** (1 / rows.length)))
+    assert.deepEqual(await archive.locator('tbody td').allTextContents(),
+      rows.flatMap(row => [row[0], String(+row[1]), String(+row[col]), ratio(row[1] / row[col])]))
+  }
   for (const width of [320, 390, 820, 1360]) {
     await page.setViewportSize({width,height:900})
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),width)
   }
-  await choose(page,'open',{...current, performanceHistory:[measurement(25,-1)]})
-  await page.getByRole('alert').filter({hasText:'performance'}).waitFor()
-  assert.match(await native.innerText(), /Rust.*6×/s)
+})
+
+test('AWFY conditions survive packaging and malformed archives stay hidden', async t => {
+  const dir = await mkdtemp(new URL('archive.', work))
+  t.after(() => rm(dir,{recursive:true,force:true}))
+  await mkdir(dir + '/.x/bench/awfy',{recursive:true})
+  await mkdir(dir + '/.work')
+  for (const name of ['x.sh','site','.x/dashboard','.work/progress.json']) {
+    await symlink(new URL('../' + name, work), dir + '/' + name)
+  }
+  const date = '1 January 2027'
+  const note = 'Resolution < 1 ms & literal &lt; in </pre>.'
+  const header = '| Benchmark | Lyren | C++ | Rust | Go | Zig | MoonBit | Node |'
+  const separator = '|' + ' --- |'.repeat(8)
+  const rows = Array.from({length:12},(_,i) => '| `case' + i + '` |' + ' 1 |'.repeat(7))
+  const source = [`## Results on ${date}`,'',note,'',header,separator,...rows].join('\n')
+  const page = await open(t)
+  async function show(text) {
+    await writeFile(dir + '/.x/bench/awfy/README.md', text)
+    execFileSync('./x.sh', ['dashboard'], {cwd:dir})
+    await page.goto(pathToFileURL(dir + '/.work/dashboard.html').href)
+    return page.locator('.awfy')
+  }
+  const archive = await show(source)
+  await archive.locator('summary').click()
+  assert.ok((await archive.innerText()).includes(note))
+  for (const bad of [source.replace(date,'  '),source.replace(separator,rows[0]),
+    source.replace(rows[1],rows[0]),source.replace(' | 1 |',' | 0 |')]) {
+    assert.equal(await (await show(bad)).count(), 0)
+  }
 })
 
 test('Full and S0 times have separate baselines, source IDs and ratios', async t => {
