@@ -1,0 +1,364 @@
+// Exact integer comparisons lowered from float comparisons (`feq`, `flt`, `fle`).
+// Used by `real_facts` to decide and fold constant outcomes, and by `plain` to emit
+// the replacement integer comparison when `real_facts` marked the instruction.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+let env.package.graph.code
+let env.package.graph.number
+let env.package.graph.stand
+
+let max32    := 4294967295
+
+let sign_bit := 2147483648
+
+let max_s32  := 2147483647
+
+// What a float comparison with a constant reduces to.
+let {pub} plan := (
+  | always  u32
+  | compare (u32, bool, u32, u32)
+)
+
+// Decoded IEEE-754 float constant relative to 64-bit integer bounds.
+let decoded := (
+  | is_nan
+  | below_all
+  | above_all
+  | finite (u32, u32, u32, bool)
+)
+
+// Unwrap `from_u` (1) or `from_s` (2), looking through `widen` (f32 -> f64).
+// Returns (kind, int_carrier, int_width, conv_ftype); kind 0 means none.
+let {pub} source : bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b ftype v -> match stand.is_constant b v with
+    | true  -> (0, 0, 0, 0)
+    | false -> (
+      let c  := stand.carrier    b v;
+      let at := stand.definition b c;
+      match at with
+        | 0 -> (0, 0, 0, 0)
+        | _ -> match code.operation b at with
+          | 58 when ftype = 3 -> source b 2 (cells.load b (at + 2))
+          | 56 ->
+            (1, cells.load b (at + 2) |> stand.carrier b, code.input_type b at, ftype)
+          | 57 ->
+            (2, cells.load b (at + 2) |> stand.carrier b, code.input_type b at, ftype)
+          | _  -> (0, 0, 0, 0)
+    )
+
+// Plan for comparing an exact integer of `width` (0=i32, 1=i64) and `signed`
+// against a float constant `(lo, hi)` of `ftype` (2=f32, 3=f64).
+let {pub} const_plan : u32 -> bool -> u32 -> u32 -> bool -> u32 -> u32 -> plan :=
+  | op const_left ftype width signed lo hi -> match decode ftype lo hi with
+    | is_nan    -> always 0
+    | below_all -> always (extreme op const_left false)
+    | above_all -> always (extreme op const_left true)
+    | finite (sign, ml, mh, has_frac) -> match width with
+      | 0 -> match signed with
+        | false -> plan_u32 op const_left sign ml mh has_frac
+        | true  -> plan_i32 op const_left sign ml mh has_frac
+      | _ -> match signed with
+        | false -> plan_u64 op const_left sign ml mh has_frac
+        | true  -> plan_i64 op const_left sign ml mh has_frac
+
+// Constant comparison outcome when C is strictly below all (above=false) or
+// strictly above all (above=true) values of the integer type.
+let extreme : u32 -> bool -> bool -> u32 :=
+  | op const_left above -> match op with
+    | 51 -> 0
+    | _  -> match const_left with
+      | false -> match above with
+        | true  -> 1
+        | false -> 0
+      | true  -> match above with
+        | true  -> 0
+        | false -> 1
+
+let decode : u32 -> u32 -> u32 -> decoded :=
+  | ftype lo hi -> match ftype with
+    | 2 -> decode_f32 lo
+    | _ -> decode_f64 lo hi
+
+let decode_f32 : u32 -> decoded :=
+  | lo -> (
+    let sign := lo / sign_bit;
+    let mag  := lo % sign_bit;
+    let exp  := mag / 8388608;
+    let frac := mag % 8388608;
+    match exp with
+      | 255 -> match frac with
+        | 0 -> match sign with
+          | 0 -> above_all
+          | _ -> below_all
+        | _ -> is_nan
+      | 0 when frac = 0  -> finite (0,    0, 0, false)
+      | _ when exp < 127 -> finite (sign, 0, 0, true)
+      | _ -> (
+        let e := exp - 127;
+        let m := 8388608 + frac;
+        match e with
+          | _ when 63 < e -> match sign with
+            | 0 -> above_all
+            | _ -> below_all
+          | _ when e < 24 -> (
+            let shift := 23 - e;
+            let (il, _)    := number.right m 0 shift;
+            let (bl, _)    := number.left il 0 shift;
+            finite (sign, il, 0, number.misses (bl = m))
+          )
+          | _ -> (
+            let (il, ih) := number.left m 0 (e - 23);
+            finite (sign, il, ih, false)
+          )
+      )
+  )
+
+let decode_f64 : u32 -> u32 -> decoded :=
+  | lo hi -> (
+    let sign    := hi / sign_bit;
+    let mag_hi  := hi % sign_bit;
+    let exp     := mag_hi / 1048576;
+    let frac_hi := mag_hi % 1048576;
+    match exp with
+      | 2047 -> match frac_hi + lo with
+        | 0 when frac_hi = 0 -> match sign with
+          | 0 -> above_all
+          | _ -> below_all
+        | _                  -> is_nan
+      | 0 when frac_hi = 0 -> match lo with
+        | 0 -> finite (0,    0, 0, false)
+        | _ -> finite (sign, 0, 0, true)
+      | _ when exp < 1023  -> finite (sign, 0, 0, true)
+      | _ -> (
+        let e  := exp - 1023;
+        let mh := 1048576 + frac_hi;
+        match e with
+          | _ when 63 < e -> match sign with
+            | 0 -> above_all
+            | _ -> below_all
+          | _ when e < 53 -> (
+            let shift := 52 - e;
+            let (il, ih)   := number.right lo mh shift;
+            let (bl, bh)   := number.left il ih shift;
+            let same := match bl = lo with
+              | true  -> bh = mh
+              | false -> false;
+            finite (sign, il, ih, number.misses same)
+          )
+          | _ -> (
+            let (il, ih) := number.left lo mh (e - 52);
+            finite (sign, il, ih, false)
+          )
+      )
+  )
+
+let plan_u32 : u32 -> bool -> u32 -> u32 -> u32 -> bool -> plan :=
+  | op const_left sign ml mh has_frac -> match sign with
+    | 1 -> always (extreme op const_left false)
+    | _ -> match 0 < mh with
+      | true  -> always (extreme op const_left true)
+      | false -> plan_u32_in op const_left ml has_frac
+
+let plan_u32_in : u32 -> bool -> u32 -> bool -> plan :=
+  | op const_left ml has_frac -> match op with
+    | 51 -> match has_frac with
+      | true  -> always 0
+      | false -> compare (14, false, ml, 0)
+    | 52 -> plan_u32_lt const_left ml has_frac
+    | _  -> plan_u32_le const_left ml has_frac
+
+let plan_u32_lt : bool -> u32 -> bool -> plan :=
+  | const_left ml has_frac -> match const_left with
+    | false -> match ml with
+      | 0 when number.misses has_frac -> always 0
+      | _ when ml = max32 -> match has_frac with
+        | true  -> always 1
+        | false -> compare (16, false, max32, 0)
+      | _                 -> compare (16, false, ml + bit has_frac, 0)
+    | true  -> match ml = max32 with
+      | true  -> always 0
+      | false -> compare (16, true, ml, 0)
+
+let plan_u32_le : bool -> u32 -> bool -> plan :=
+  | const_left ml has_frac -> match const_left with
+    | false -> match ml = max32 with
+      | true  -> always 1
+      | false -> compare (16, false, ml + 1, 0)
+    | true  -> match ml with
+      | 0 when number.misses has_frac -> always 1
+      | _ when ml = max32 -> match has_frac with
+        | true  -> always 0
+        | false -> compare (16, true, max32 - 1, 0)
+      | _ ->
+        compare (16, true, ml - bit (number.misses has_frac), 0)
+
+let plan_i32 : u32 -> bool -> u32 -> u32 -> u32 -> bool -> plan :=
+  | op const_left sign ml mh has_frac -> match sign with
+    | 0 -> match true with
+      | _ when 0 < mh       -> always (extreme op const_left true)
+      | _ when max_s32 < ml -> always (extreme op const_left true)
+      | _ when ml = max_s32 -> match has_frac with
+        | true  -> always (extreme op const_left true)
+        | false -> plan_s32 op const_left ml ml false
+      | _                   -> plan_s32 op const_left ml (ml + bit has_frac) has_frac
+    | _ -> match true with
+      | _ when 0 < mh        -> always (extreme op const_left false)
+      | _ when sign_bit < ml -> always (extreme op const_left false)
+      | _ when ml = sign_bit -> match has_frac with
+        | true  -> always (extreme op const_left false)
+        | false -> plan_s32 op const_left sign_bit sign_bit false
+      | _ -> (
+        let cl := 0 - ml;
+        let fl := cl - bit has_frac;
+        plan_s32 op const_left fl cl has_frac
+      )
+
+let plan_s32 : u32 -> bool -> u32 -> u32 -> bool -> plan :=
+  | op const_left fl cl has_frac -> match op with
+    | 51 -> match has_frac with
+      | true  -> always 0
+      | false -> compare (14, false, fl, 0)
+    | 52 -> match const_left with
+      | false -> match cl = sign_bit with
+        | true  -> always 0
+        | false -> compare (17, false, cl, 0)
+      | true  -> match fl = max_s32 with
+        | true  -> always 0
+        | false -> compare (17, true, fl, 0)
+    | _  -> match const_left with
+      | false -> match fl = max_s32 with
+        | true  -> always 1
+        | false -> compare (17, false, fl + 1, 0)
+      | true  -> match cl = sign_bit with
+        | true  -> always 1
+        | false -> compare (17, true, cl - 1, 0)
+
+let plan_u64 : u32 -> bool -> u32 -> u32 -> u32 -> bool -> plan :=
+  | op const_left sign ml mh has_frac -> match sign with
+    | 1 -> always (extreme op const_left false)
+    | _ -> match op with
+      | 51 -> match has_frac with
+        | true  -> always 0
+        | false -> compare (14, false, ml, mh)
+      | 52 -> plan_u64_lt const_left ml mh has_frac
+      | _  -> plan_u64_le const_left ml mh has_frac
+
+let plan_u64_lt : bool -> u32 -> u32 -> bool -> plan :=
+  | const_left ml mh has_frac -> (
+    let is_zero := is_pair ml mh 0     0;
+    let is_max  := is_pair ml mh max32 max32;
+    match const_left with
+      | false -> match true with
+        | _ when is_zero -> match has_frac with
+          | false -> always 0
+          | true  -> compare (16, false, 1, 0)
+        | _ when is_max  -> match has_frac with
+          | true  -> always 1
+          | false -> compare (16, false, max32, max32)
+        | _ -> (
+          let (kl, kh) := inc_if ml mh has_frac;
+          compare (16, false, kl, kh)
+        )
+      | true  -> match is_max with
+        | true  -> always 0
+        | false -> compare (16, true, ml, mh)
+  )
+
+let plan_u64_le : bool -> u32 -> u32 -> bool -> plan :=
+  | const_left ml mh has_frac -> (
+    let is_zero := is_pair ml mh 0     0;
+    let is_max  := is_pair ml mh max32 max32;
+    match const_left with
+      | false -> match is_max with
+        | true  -> always 1
+        | false -> (
+          let (kl, kh) := inc_if ml mh true;
+          compare (16, false, kl, kh)
+        )
+      | true  -> match true with
+        | _ when is_zero -> match has_frac with
+          | false -> always 1
+          | true  -> compare (16, true, 0, 0)
+        | _ when is_max  -> match has_frac with
+          | true  -> always 0
+          | false -> compare (16, true, max32 - 1, max32)
+        | _ -> (
+          let (kl, kh) := dec_if ml mh (number.misses has_frac);
+          compare (16, true, kl, kh)
+        )
+  )
+
+let plan_i64 : u32 -> bool -> u32 -> u32 -> u32 -> bool -> plan :=
+  | op const_left sign ml mh has_frac -> match sign with
+    | 0 -> match true with
+      | _ when max_s32 < mh -> always (extreme op const_left true)
+      | _ when is_pair ml mh max32 max_s32 -> match has_frac with
+        | true  -> always (extreme op const_left true)
+        | false -> plan_s64 op const_left ml mh ml mh false
+      | _ -> (
+        let (cl, ch) := inc_if ml mh has_frac;
+        plan_s64 op const_left ml mh cl ch has_frac
+      )
+    | _ -> match true with
+      | _ when sign_bit < mh -> always (extreme op const_left false)
+      | _ when mh = sign_bit -> match true with
+        | _ when 0 < ml   -> always (extreme op const_left false)
+        | _ when has_frac -> always (extreme op const_left false)
+        | _               -> plan_s64 op const_left 0 sign_bit 0 sign_bit false
+      | _ -> (
+        let (cl, ch) := number.opposite ml mh;
+        let (fl, fh) := dec_if cl ch has_frac;
+        plan_s64 op const_left fl fh cl ch has_frac
+      )
+
+let plan_s64 : u32 -> bool -> u32 -> u32 -> u32 -> u32 -> bool -> plan :=
+  | op const_left fl fh cl ch has_frac -> match op with
+    | 51 -> match has_frac with
+      | true  -> always 0
+      | false -> compare (14, false, fl, fh)
+    | 52 -> match const_left with
+      | false -> match is_pair cl ch 0 sign_bit with
+        | true  -> always 0
+        | false -> compare (17, false, cl, ch)
+      | true  -> match is_pair fl fh max32 max_s32 with
+        | true  -> always 0
+        | false -> compare (17, true, fl, fh)
+    | _  -> match const_left with
+      | false -> match is_pair fl fh max32 max_s32 with
+        | true  -> always 1
+        | false -> (
+          let (kl, kh) := inc_if fl fh true;
+          compare (17, false, kl, kh)
+        )
+      | true  -> match is_pair cl ch 0 sign_bit with
+        | true  -> always 1
+        | false -> (
+          let (kl, kh) := dec_if cl ch true;
+          compare (17, true, kl, kh)
+        )
+
+let bit : bool -> u32 :=
+  | flag -> match flag with
+    | true  -> 1
+    | false -> 0
+
+let is_pair : u32 -> u32 -> u32 -> u32 -> bool :=
+  | al ah bl bh -> match al = bl with
+    | true  -> ah = bh
+    | false -> false
+
+let inc_if : u32 -> u32 -> bool -> (u32, u32) :=
+  | lo hi flag -> match flag with
+    | false -> (lo, hi)
+    | true  -> match lo = max32 with
+      | true  -> (0, hi + 1)
+      | false -> (lo + 1, hi)
+
+let dec_if : u32 -> u32 -> bool -> (u32, u32) :=
+  | lo hi flag -> match flag with
+    | false -> (lo, hi)
+    | true  -> match lo with
+      | 0 -> (max32, hi - 1)
+      | _ -> (lo - 1, hi)

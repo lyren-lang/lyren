@@ -137,6 +137,18 @@ This removes the range test of a conversion behind a guard that says as much.
 [float_guards.coda](../../tests/compiler/coda/graph/modules/float_guards.coda) has both
 kinds of guards.
 
+[real_facts.lyr](real_facts.lyr) and [exact_cmp.lyr](exact_cmp.lyr) also lower float
+comparisons (`feq`, `flt`, `fle`) whose operands come from lossless `from_u`/`from_s`
+conversions (or `widen` of an exact `f32` conversion) directly to integer comparisons:
+every `i32`/`u32` is exact in `f64`, an `i32`/`u32` proved within `[-2^24, 2^24]` (such
+as `u16` or sign-extended `i16`) is exact in `f32`, and an `i64`/`u64` proved within
+`[-2^53, 2^53]` is exact in `f64`. Comparisons against float constants decode NaN,
+infinities, out-of-range values and fractional thresholds with exact floor/ceil rounding
+to either a constant `0`/`1` or one integer comparison. Lossy conversions (`u32 -> f32`,
+unbounded `i64 -> f64`, or `widen` of a lossy `f32`) stay in floating point.
+[exact_int_cmp.coda](../../tests/compiler/coda/graph/modules/exact_int_cmp.coda) checks
+these positive and negative controls.
+
 ## Bits of a word
 
 [bit_facts.lyr](bit_facts.lyr) models an `i32` as `(must, may)` where `x & must == must` and `x & may == x` (`(x, x)` = exact, `(0, 4294967295)` = top, `may - must` = free bits):

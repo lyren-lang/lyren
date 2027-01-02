@@ -48,7 +48,7 @@ of `coda/graph` and its programs.
 | [library.lyr](library.lyr), [sections.lyr](sections.lyr), [poll_host.lyr](poll.md), [core_module.lyr](core_module.lyr), [sending.lyr](sending.lyr), [services.lyr](services.lyr), [setting.lyr](setting.lyr) | What an export does around its function if the module has imports, sections on their way out, the module that `compile` or a [component](../component/README.md) writes, `send` and the services of the start in that of a component, and what every function of one module has to know about it |
 | [stand.lyr](stand.lyr) | What a pass knows about the values of a function |
 | [notes.lyr](notes.lyr) | What holds for the numbers of values in one block and those below it |
-| [float_keys.lyr](float_keys.lyr), [real_facts.lyr](real_facts.lyr) | The [order of floats](bounds.md#floats) as one of words, and the comparisons that it decides |
+| [float_keys.lyr](float_keys.lyr), [real_facts.lyr](real_facts.lyr), [exact_cmp.lyr](exact_cmp.lyr) | The [order of floats](bounds.md#floats) as one of words, the comparisons that it decides, and exact integer comparisons lowered from floats |
 | [interface.lyr](interface.lyr) | The inputs of all functions, and which of them go |
 | [packed.lyr](packed.lyr), [paired.lyr](paired.lyr) | [Words of 64 bits](shorter.md#halves-of-a-word) that a program takes apart and puts together, and two inputs of a block that are the halves of one |
 | [spliced.lyr](spliced.lyr) | A word that a program [cuts at any bit](shorter.md#a-word-cut-in-two) and puts together |
