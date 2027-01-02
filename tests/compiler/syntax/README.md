@@ -70,7 +70,10 @@ Mode `h` also verifies 4 holes × 30 additions stay in the step budget (runs in 
 
 [drawn.lyr](drawn.lyr) + [pieces.lyr](pieces.lyr) (ZX81 PRNG) fuzz 1,000 expression sources, 1,000 literal/hole sources, and 300 wrapped units (`let a:=0` ... `let c:=|x->x`):
 - Invariants: no step failure (only depth limits, after which arena parses `x`); repair count = missing + error nodes; recovered expressions never format; complete trees format preserving non-whitespace bytes, re-parse identically, reach a fixed point, and pass `levels.lyr`.
-- Exact pinned tallies: `drawn: 1000 sources, 379 complete and laid out, 591 recovered, 30 at the depth limit`; `drawn: 1000 sources of literals, 134 complete and laid out, 836 recovered`; `drawn: 300 units, 184 laid out around a broken declaration`.
+- Exact pinned tallies: `drawn: 1000 sources, 377 complete and laid out, 593 recovered, 30 at the depth limit`; `drawn: 1000 sources of literals, 133 complete and laid out, 837 recovered`; `drawn: 300 units, 191 laid out around a broken declaration`.
+- The [leading bar rule](../../../lyren/.x/spec/05-bars.md#leading-clause-bars)
+  moves two expressions, one literal case and seven wrapped units into recovery.
+  For example, the value in `let b:=0-> raw` needs a bar before `0`.
 - Caught regressions: `""".0`, `0 .0`, `raw` before `"""`, `__ [0]`, missing-node repair count on `9<(..with(h)( "s")`, dropped comments on `[! _ ]<=x//c`, bad close level on `[ | x -> (`, #1319/`x //c`, #1336/`raw` before `"s" with`, and hole tokens kept in main table on `"a${x}" "a${x}".x == ¬ "a${x}"`.
 
 ## Scenarios of the source profile
