@@ -55,7 +55,7 @@ place of the form, as `unsupported type@40`. The writer never guesses.
 | `overflowing.add`, `overflowing.sub` and `overflowing.mul` through 32 bits | The same overflow test as in the corresponding `checked` function, returning only the flag |
 | `saturating.add`, `saturating.sub` and `saturating.mul` through 32 bits | The exact result if it fits and the nearest endpoint otherwise |
 | `div`, `mod`, `quot` and `rem` of unsigned numbers | `/` and `%` |
-| [Signed division](../.x/spec/16-division.md) through 32 bits | `word_divide_at0` divides magnitudes, adjusts `div` and `mod` for floor and wraps narrow quotients. The checker proves the divisor nonzero. |
+| [Signed division](../.x/spec/16-division.md) through 32 bits | `word_divide_at0` divides magnitudes and wraps narrow quotients. Only a nonzero remainder with unlike operand signs needs the floor adjustment for `div` and `mod`. The checker proves the divisor nonzero. |
 | A name of a type for another one | Nothing, unless it is public |
 | `x |> f a` | `f a x`. If `x` is not a name or a numeral, it gets a name first, so it still runs first. |
 | A private function with [one or two failures](#two-failures) | A result tuple, or a nested result with one flag per failure type |
