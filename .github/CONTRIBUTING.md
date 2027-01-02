@@ -127,8 +127,10 @@ files, `x` or `x.sh`. Other changes to the compiler and the tools meet Nix on ma
 The [distributions workflow](workflows/distributions.yml) boots on Alpine, Ubuntu 22.04
 and Fedora after a change of the boot or the host code of `lyr`, and every Monday.
 
-The jobs `check`, `native`, `processors` and `components` start after `bootstrap` ends.
-In a pull request they are skipped unless it passed. Other events run them either way.
+In a pull request the jobs `check`, `native`, `processors` and `components` start after
+`bootstrap` passes, and are skipped if it fails. On main and on the schedule they start at
+once, beside `bootstrap-beside`, which has the same steps. Two runners share the suites of
+[`native`](../tests/compiler/native/README.md#run-chosen-suites).
 
 In a pull request, the first failure ends the jobs `check`, `native` and `processors`, and
 what is likely to fail [runs first](../.x/ci/README.md). The log names what did not run.
