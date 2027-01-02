@@ -206,8 +206,8 @@ Equality at that type has no decision procedure. An independent guard on
 No argument replaces such a type or relation yet. A call gives `unsupported generic`
 if what stands behind the input names it, as in `id b x` for
 `let id := | (a : type 0) (x : a) : a -> x`. The same holds where such a function
-stands for one that binds another name or none, and where a clause of an overload set
-takes the argument. Without this rule
+stands for one that binds another name or none, and where a clause of an overload set or
+a stage such as `h |> f a` takes the argument. Without this rule
 `[pick a, pick b]` would mix two types, see the
 [attacks](../../tests/soundness/types/explicit_type_mixed.lyr). Replacing the name needs
 a check that no unknown from outside of the function holds it. Only the input itself

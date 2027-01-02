@@ -186,7 +186,11 @@ call or expression in value position. See
 [TYP.INDEX.132–157](../.x/tests/types/indices/constants.lyr).
 
 The clause that an overload set chooses puts its argument into the result in the same way.
-See [PRF.REL.093–096](../.x/tests/evidence/relations/calls.lyr).
+In `h |> f x` the input `h` is checked before `x`, against the type that `f x` takes, so
+`c |> f x` and `c |> f y` cannot give one open `c` two lengths. See
+[PRF.REL.093–098](../.x/tests/evidence/relations/calls.lyr). A declared number has no mark
+before its check, so `h |> f len k` with a local `k` is still refused where `f len k h`
+is accepted.
 
 A clause under a type with `(n : nat)` or `(f : nat -> nat)` gets a copy of that type
 with numbers of its own. When it ends, its type gets those of the other one back, and
