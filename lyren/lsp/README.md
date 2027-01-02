@@ -78,6 +78,10 @@ direct imports attach to their import line (`app/greeting.lyr:3:17  error[N30] E
 string, found u32`), missing modules report `N31`, and uncomputed `comptime` values
 remain `lyr check`-only.
 
+For a repeated import, N30 points to the second local name. The editor compares
+the expanded module paths, so `env.core.num.(u32)` and `env.core.(num.(u32))`
+bind the same name. A rename such as `n := u32` binds only `n`.
+
 A source `textDocument/didSave` rechecks other open S0 and full documents
 that may import that file, including through another module. The check uses
 the saved dependencies and the importer's current buffer and version. A
