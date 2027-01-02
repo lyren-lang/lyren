@@ -19,11 +19,12 @@ Each file is a module that imports what it takes from the others and from the
 [standard library](../std/README.md). They stand here in the order of their
 imports.
 
-1. [snapshot.lyr](snapshot.lyr)
-2. [tokens.lyr](tokens.lyr)
-3. [recovery.lyr](recovery.lyr)
-4. [document.lyr](document.lyr)
-5. [format.lyr](format.lyr)
+1. [scalar.lyr](scalar.lyr) reads validated UTF-8 and counts UTF-16 units.
+2. [snapshot.lyr](snapshot.lyr)
+3. [tokens.lyr](tokens.lyr)
+4. [recovery.lyr](recovery.lyr)
+5. [document.lyr](document.lyr)
+6. [format.lyr](format.lyr)
 
 A program that imports them needs no list: `bash .x/join.sh` with the path of the
 program prints the whole unit.
