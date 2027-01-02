@@ -5,7 +5,8 @@
 // The pages need a place that nobody else uses, so they take a block of the heap that is long
 // enough to start at a multiple of 64 KiB inside of it. No page of a system here is larger.
 // The block begins with the length of the file and the address of its first byte, which the
-// system never touches. Its address stands for the view:
+// system never touches. Its address stands for the view. Where an address has eight bytes, an
+// eighth of it does, since a view is a word of the language:
 //
 //   block   length, address        written, and only this page is real
 //           up to 64 KiB           unused
@@ -58,7 +59,8 @@ let maps_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
       | false -> 0
   )
 
-// rt_map_open(file) -> i32: the block of a view, or 0 minus the number of an error.
+// rt_map_open(file): the word for a view, or 0 minus the number of an error. It is as wide
+// as an address.
 let maps_emit_open : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
     let file  := ir_begin_sig e f "i" 2;
@@ -69,9 +71,10 @@ let maps_emit_open : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _     := ir_enter_block f empty;
     let small := maps_block e f (emit_const32 e f 16 0);
     let _     := maps_note e f small size small;
-    let _     := host_return e f small;
+    let _     := maps_view_of e f small |> host_return e f;
     let _     := ir_enter_block f some;
     let block := maps_block e f (file_plus e f size map_spare);
+    let _     := maps_near e f block size;
     let first := ptr_plus e f block (map_align + 15);
     let high  := emit_const_ptr64 e f (0 - map_align) 4294967295 0;
     let at    := emit_binary e f op_and first high 0;
@@ -90,12 +93,35 @@ let maps_emit_open : bytes -> bytes -> bytes -> bytes -> u32 :=
     let lost  := ir_empty_block e f;
     let _     := host_when e f why lost good;
     let _     := ir_enter_block f good;
-    let _     := host_return e f block;
+    let _     := maps_view_of e f block |> host_return e f;
     let _     := ir_enter_block f lost;
-    let _     := emit_rt_one e f rt_map_drop block 0 0;
+    let view  := emit_u32_from_ptr e f (maps_view_of e f block) 0;
+    let _     := emit_rt_one e f rt_map_drop view 0 0;
     let _     := host_return e f (file_ext_s_ptr e f (file_minus e f why));
     exact_add b e o f rt_map_open
   )
+
+// The word for the view with this block, and the block for such a word.
+let maps_view_of : bytes -> bytes -> u32 -> u32 :=
+  | e f block -> match is_wide_f f with
+    | true  -> emit_bin_pk e f op_shr_u block 3 0
+    | false -> block
+
+// Such a word reaches 32 GiB. Behind that there is no room for a view.
+let maps_near : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f block size -> match is_wide_f f with
+    | false -> 0
+    | true  -> (
+      let view := maps_view_of e f block;
+      let high := emit_bin_pk e f op_shr_u view 32 0;
+      let far  := ir_empty_block e f;
+      let near := ir_empty_block e f;
+      let _    := host_when e f (emit_ptr_nz e f high 0) far near;
+      let _    := ir_enter_block f far;
+      let _    := req_emit_free_dyn e f block (file_plus e f size map_spare) 1 1 0;
+      let _    := host_return e f (ptr_neg_const e f 12);
+      ir_enter_block f near
+    )
 
 // The length of a regular file that the heap has room for. The function ends for any other.
 let maps_size : bytes -> bytes -> u32 -> u32 :=
@@ -191,11 +217,11 @@ let maps_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// rt_map_drop(block): zeros take the place of the file, and the block goes back. A system that
+// rt_map_drop(view): zeros take the place of the file, and the block goes back. A system that
 // does not give them has no memory left for the program.
 let maps_emit_drop : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let block := ir_begin_sig e f "p" 0;
+    let block := maps_block_of e f (ir_begin_sig e f "i" 0) 0;
     let size  := emit_load32 e f block 0;
     let some  := ir_empty_block e f;
     let empty := ir_empty_block e f;
@@ -222,6 +248,14 @@ let maps_emit_drop : bytes -> bytes -> bytes -> bytes -> u32 :=
     exact_add b e o f rt_map_drop
   )
 
+let maps_block_of : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f view at -> match is_wide_f f with
+    | false -> view
+    | true  -> (
+      let eighth := emit_ptr_from_u32 e f view at;
+      emit_binary e f op_shl eighth (emit_const_ptr e f 3 at) at
+    )
+
 let lower_map_open : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f arg at -> (
     let file := lower_scalar b e f arg at;
@@ -229,16 +263,22 @@ let lower_map_open : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | false -> (0, 0)
       | true  -> (
         let held := emit_rt_one e f rt_map_open file 1 at;
-        file_signed_ptr e f held at
+        let (words, _) := file_signed_ptr e f held at;
+        let view := emit_u32_from_ptr e f (ir_vlist_at f (words + 1)) at;
+        let out  := ir_vlist_push e f (ir_vlist_at f words) at;
+        let _    := ir_vlist_push e f view at;
+        let _    := ir_vlist_push e f (ir_vlist_at f (words + 2)) at;
+        (out, 3)
       )
   )
 
 let lower_map_bytes : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f arg at -> (
-    let block := lower_scalar b e f arg at;
+    let view := lower_scalar b e f arg at;
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
+        let block := maps_block_of e f view at;
         let size  := emit_load32 e f block at;
         let first := emit_load_ptr e f (heap_addr_at e f block (ptr_bytes_f f) at) at;
         (command_pair e f first size, 2)
@@ -247,11 +287,11 @@ let lower_map_bytes : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 
 let lower_map_drop : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f arg at -> (
-    let block := lower_scalar b e f arg at;
+    let view := lower_scalar b e f arg at;
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
-        let _ := emit_rt_one e f rt_map_drop block 0 at;
+        let _ := emit_rt_one e f rt_map_drop view 0 at;
         coda_two_i32 e f (emit_const32 e f 1 at) (emit_const32 e f 0 at) at
       )
   )

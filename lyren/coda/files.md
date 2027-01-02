@@ -116,6 +116,10 @@ They can only be read. Up to 64 MiB Linux fills them in at once with `MAP_POPULA
 puts pages without a file in their place, which are zeros, and gives the block back. So the
 heap finds what it expects, and two views, or a view and a vec, never share a page.
 
+A view is a `u32` of the language. It is the address of its block, or an eighth of it where a
+program has [more than 4 GiB](coverage.md#memory-above-4-gib). Its block has to be in the first
+32 GiB then, and `map_open` answers `err 12` behind them.
+
 `with defer (drop_map view)` keeps the view among the [owners](drops.lyr) of the function, as
 `close_file` does for a file. So each way out of the function that reads it ends the view.
 
