@@ -534,26 +534,21 @@ let native_separate :
       | asked_frames _    -> fail "--frame-room requires a single compilation unit.";
     let (mods, mcnt, pkg_hdr) := sep_collect_mods files cut;
     let (ifaces_blob, troom)  := sep_extract_all mods mcnt;
-    let _    := sep_own_library mods mcnt;
-    let root := mcnt - 1;
+    let _     := sep_own_library mods mcnt;
+    let root  := mcnt - 1;
+    let parts := alloc ((mcnt + 1) * sep_part_stride);
+    let count := sep_providers mods 0 mcnt pkg_hdr ifaces_blob parts 0;
     let (tree, marks) := sep_check_one mods mcnt pkg_hdr ifaces_blob root for_program;
-    let rsrc    := load_word mods (root * sep_stride + 4);
-    let workers := match sep_has_objects mods 0 mcnt with
-      | false -> 0
-      | true  -> match tbyte = 69 with
-        | false -> 0
-        | true  -> match sep_has_scope rsrc 0 (length rsrc) with
-          | false -> 0
-          | true  -> sep_query_workers root tbyte troom pages marks tree;
-    let (count, offset) := sep_providers mods 0 mcnt pkg_hdr ifaces_blob
-      tbyte troom pages workers 0 0;
     let built := match count with
       | 0 when stack = 0 -> coda_marked way marks tree log memory stack as_written
       | _ -> (
-        let (_, obj) := sep_compile_one root true tbyte troom pages workers offset
-          marks tree;
-        let _ := store_word mods (count * sep_stride + 12) obj;
-        lowered_coda target (sep_link mods (count + 1)) stack log
+        let _       := sep_part parts count root tree marks;
+        let threads := match way with
+          | 69 -> scopes_share files 0
+          | _  -> false;
+        let room := (tbyte, troom, pages);
+        let _    := sep_agreed mods parts (count + 1) room threads false;
+        lowered_coda target (sep_link mods parts (count + 1)) stack log
       );
     match built with
       | direct_object obj  -> (obj, made_through_coda)
@@ -567,104 +562,124 @@ let native_separate :
       )
   )
 
-let sep_has_objects : bytes -> u32 -> u32 -> bool :=
-  | mods m mcnt -> match m + 1 = mcnt with
-    | true  -> false
-    | false -> match load_word mods (m * sep_stride + 16) % 4 with
-      | 1 -> true
-      | 3 -> true
-      | _ -> sep_has_objects mods (m + 1) mcnt
-
-// Source records start with their byte length. Compare the literal in the
-// record window so probing a large root needs no copy of its text.
-let sep_has_scope : u32 -> u32 -> u32 -> bool :=
-  | src i stop -> (
-    let length_bytes := 4;
-    let word         := "scope";
-    match stop < i + size word with
-      | true  -> false
-      | false -> match equal_literal (src + length_bytes + i) word 0 with
-        | true  -> true
-        | false -> sep_has_scope src (i + 1) stop
-  )
-
-let sep_query_workers : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | root tbyte troom pages marked_end lti -> match end_of marked_end with
-    | stopped _ -> 0
-    | finished marked -> (
-      let req := [
-        sep_u8 tbyte, sep_u32 root, sep_u8 2,
-        sep_u32 0, sep_u32 troom, sep_u32 pages, sep_u32 0,
-        marked, lti
-      ];
-      let run := start_tool_onto "next_coda" "O" req 2;
-      let (_, status, reply, _) := coda_behind "next_coda" run 2 [];
-      match status with
-        | 0 when 3 < length reply -> sep_rec_u32 reply 0
-        | _                       -> 0
-    )
-
 // Check even a provider that contributes only text. Its declarations
 // can be invalid independently of the subset the root asks for.
 // Clear the library bit for object providers before requesting any
 // cut. Both the prefix batch and its reader skip rows with that bit.
-let sep_providers :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
-    (u32, u32) :=
-  | mods m mcnt pkg_hdr ifaces_blob tbyte troom pages workers data_off cnt ->
-    match m + 1 = mcnt with
-      | true  -> (cnt, data_off)
-      | false -> (
-        let flags := load_word mods (m * sep_stride + 16);
-        let (next, n) := match flags % 4 with
-          | 2 -> (data_off, cnt)
-          | 0 -> (
-            let _ := sep_check_one mods mcnt pkg_hdr ifaces_blob m for_value;
-            (data_off, cnt)
-          )
-          | _ -> (
-            let (tree, marks) := sep_check_one mods mcnt pkg_hdr ifaces_blob m
-              for_program;
-            let (off, obj) := sep_compile_one m false tbyte troom pages workers
-              data_off marks tree;
-            let _ := store_word mods (cnt * sep_stride + 12) obj;
-            (off, cnt + 1)
-          );
-        sep_providers mods (m + 1) mcnt pkg_hdr ifaces_blob tbyte troom pages workers
-          next n
-      )
+// Each one that needs an object gets a row in parts. Return their number.
+let sep_providers : bytes -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | mods m mcnt pkg_hdr ifaces_blob parts cnt -> match m + 1 = mcnt with
+    | true  -> cnt
+    | false -> (
+      let flags := load_word mods (m * sep_stride + 16);
+      let n     := match flags % 4 with
+        | 2 -> cnt
+        | 0 -> (
+          let _ := sep_check_one mods mcnt pkg_hdr ifaces_blob m for_value;
+          cnt
+        )
+        | _ -> (
+          let (tree, marks) := sep_check_one mods mcnt pkg_hdr ifaces_blob m
+            for_program;
+          sep_part parts cnt m tree marks
+        );
+      sep_providers mods (m + 1) mcnt pkg_hdr ifaces_blob parts n
+    )
 
-let sep_compile_one :
-  u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | m is_root tbyte troom pages workers data_off marked_end lti -> (
-    let marked := match end_of marked_end with
-      | finished m_img -> m_img
+// The module, its tree and the same with marks.
+let sep_part_stride := 12
+
+let sep_part : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | parts i m tree marks -> (
+    let marked := match end_of marks with
+      | finished image -> image
       | stopped _ ->
         fatal 0 0 (literal "Separate compilation failed in lsp_check.");
-    let root_b := match is_root with
-      | true  -> 1
+    let at := i * sep_part_stride;
+    let _  := store_word parts at m;
+    let _  := store_word parts (at + 4) tree;
+    let _  := store_word parts (at + 8) marked;
+    i + 1
+  )
+
+// What all objects have to agree on and only one of them can tell: whether the program can
+// have other threads, and whether a handler holds boxes. If one asks for the other answer,
+// compile all of them again with that one.
+let sep_agreed :
+  bytes -> bytes -> u32 -> (u32, u32, u32) -> bool -> bool -> u32 :=
+  | mods parts count room threads holds ->
+    match sep_objects mods parts 0 count room 0 (sep_flags threads holds) with
+      | 0 -> 0
+      | 1 -> sep_agreed mods parts count room false   holds
+      | _ -> sep_agreed mods parts count room threads true
+
+let sep_flags : bool -> bool -> u32 :=
+  | threads holds -> (
+    let two := match threads with
+      | true  -> 2
       | false -> 0;
-    let req := [
-      sep_u8 tbyte, sep_u32 m, sep_u8 root_b,
-      sep_u32 data_off, sep_u32 troom, sep_u32 pages, sep_u32 workers,
-      marked, lti
-    ];
+    match holds with
+      | true  -> two + 4
+      | false -> two
+  )
+
+// Compile all of them, the root at the end. Each one starts its texts behind those in front
+// of it. The answer is 0, 1 if an object cannot have threads, or 2 if one holds boxes.
+let sep_objects :
+  bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | mods parts i count (tbyte, troom, pages) data_off flags -> match i = count with
+    | true  -> 0
+    | false -> (
+      let at     := i * sep_part_stride;
+      let root_b := match i + 1 = count with
+        | true  -> 1
+        | false -> 0;
+      let req := [
+        sep_u8 tbyte, sep_u32 (load_word parts at), sep_u8 (root_b + flags),
+        sep_u32 data_off, sep_u32 troom, sep_u32 pages,
+        load_word parts (at + 8), load_word parts (at + 4)
+      ];
+      let (next, obj) := sep_compile_one req troom data_off;
+      match obj with
+        | 0 -> next
+        | _ -> (
+          let _ := store_word mods (i * sep_stride + 12) obj;
+          sep_objects mods parts (i + 1) count (tbyte, troom, pages) next flags
+        )
+    )
+
+// Where the next one starts its texts, and the object. Without one the first number is the
+// answer of sep_objects.
+let sep_compile_one : [u32] -> u32 -> u32 -> (u32, u32) :=
+  | req troom data_off -> (
     let entry := object_entry req;
     let obj   := match entry with
       | fetched ready -> ready
       | _ -> match coda_module "O" req with
         | finished cw -> cw
-        | stopped why -> (
-          let msg := literal "Separate compilation failed in next_coda: ";
-          fatal 0 0 (append msg why)
-        );
-    let data_len := sep_cw_data_len obj;
-    let next_off := (data_off + data_len + 64 + 3) / 4 * 4;
-    let _        := match troom < next_off with
-      | true  -> fatal 0 0 (literal "Separate compilation text room exceeded.")
-      | false -> 0;
-    (next_off, improved_object entry obj data_len)
+        | stopped why -> sep_other_way why;
+    match obj with
+      | 1 -> (1, 0)
+      | 2 -> (2, 0)
+      | _ -> (
+        let data_len := sep_cw_data_len obj;
+        let next_off := (data_off + data_len + 64 + 3) / 4 * 4;
+        let _        := match troom < next_off with
+          | true  -> fatal 0 0 (literal "Separate compilation text room exceeded.")
+          | false -> 0;
+        (next_off, improved_object entry obj data_len)
+      )
   )
+
+// No handle of a text is so small.
+let sep_other_way : u32 -> u32 :=
+  | why -> match true with
+    | _ when starts why "unsupported threads@" -> 1
+    | _ when starts why "unsupported holds@"   -> 2
+    | _ -> (
+      let msg := literal "Separate compilation failed in next_coda: ";
+      fatal 0 0 (append msg why)
+    )
 
 // Read the DATA section (id 8) payload length from a Wire v2 object's trailer.
 let sep_cw_data_len : u32 -> u32 :=

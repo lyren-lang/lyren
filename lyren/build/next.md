@@ -164,11 +164,9 @@ stack budget. Workspace checks and file checks use the same split limits.
 `lyr check` takes the modules of the standard library as they are.
 Only those cuts ask `lsp_check M` for type marks. The others use
 `lsp_check C`, keeping the same scope, type, settlement and staging
-checks. A [native build](../cli/separate.lyr) checks the root first so
-it can pass the worker count to the providers. For an entry point
-returning 42 and two constant providers, the
-[staging test](tests/separate_declarations.lyr) records `M C C` from
-`lsp_check`. With a staged entry point it records `u U U` from `lsp_settle`.
+checks. The [staging test](tests/separate_declarations.lyr) records
+`C C M` for two constant providers and an entry point returning 42. So
+the object with `main` comes last, as its errors do in a joined check.
 Each object has its own offset in the shared data area. Large `nat` and
 `int` literals use that offset for their digit blocks just as strings do
 for their bytes. The splitter counts long numerals when reserving space.

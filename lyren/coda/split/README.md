@@ -45,6 +45,37 @@ Everything else that a caller and its callee agree on is a word at a fixed place
 follows from the type alone. The [provider in place](../providers.md#the-word-of-the-provider-in-place)
 is such a word: an object always reads it, since the scope can be in another one.
 
+## Tasks
+
+Nobody calls a function of the object with `main`. So its functions change with all their
+callers as those of a joined program do (`links_asked` of [links.lyr](../links.lyr)), and it
+can open scopes and wait. The tasks call what other objects have like any other function. A
+function of another module that waits itself is refused.
+
+Linux on x86-64 runs tasks on [other threads](../suspension.md#6-workers) as in a joined
+program. A thread has its number in the room for its frames, its own header of the heap, and
+shares one cursor with the others. Each object reaches these by numbers that stand in its
+code, so all of them have to know of the threads, also one that knows of no task. The driver
+looks for a [`with scope`](../../cli/scopes.lyr) that allows two workers and tells every
+object. Three things differ from a joined program:
+
+- There is room for seven other threads, whatever the scopes say. A scope still starts no
+  more than its own count.
+- Tasks that log stay with the parent, since no object knows what the others ask of the host.
+- If an object cannot have threads, as one with a provider among its constants, the driver
+  compiles all of them again without.
+
+**Held boxes.** A handler whose clauses give turns can [hold a box](../ask_holds.lyr) that must
+not go back to the heap yet, whoever drops it. Only the object with `main` has such a handler.
+If it finds one and the others do not know, the driver compiles all of them once more, and then
+each one gives its blocks back through `rt_req_free`, which asks for that.
+
+**Agreement.** Each object has a function
+`agrees_MODULE_tTHREADS_kHOLDS_bHEADERS_hHEAP_ePAGES` that
+nobody calls. `coda_link` refuses objects that do not say the same there, or say nothing, and
+the driver names the file: `module 3 has another number of threads than module 0`. The linked
+program does not have these functions.
+
 ## Ownership
 
 [The extractor](ownership.lyr) gives a destructor a second lookup key,

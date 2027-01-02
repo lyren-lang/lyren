@@ -19,37 +19,26 @@ let sep_data_offset : bytes -> u32 :=
 let sep_text_room : bytes -> u32 :=
   | f -> load_word f fr_sep_text_room_off
 
-let sep_asked_workers : bytes -> u32 :=
-  | o -> load_word o out_sep_root_off / 4
-
-let sep_is_root : bytes -> bool :=
-  | f -> load_word f fr_sep_off % 2 = 1
-
 let sep_begin_module : bytes -> bytes -> u32 :=
   | o f -> (
-    let root_bit := match 0 < sep_root_mode o with
-      | true  -> 1
-      | false -> 0;
-    let own :=
-      load_word o out_sep_off * ((load_word o out_sep_mod_off + 1) * 2 + root_bit);
-    let _ := store_word f fr_sep_off own;
-    let _ := store_word f fr_sep_data_off (load_word o out_sep_data_off);
+    let num  := load_word o out_sep_off * (load_word o out_sep_mod_off + 1);
+    let bits := load_word o out_sep_root_off + 2 * load_word o out_sep_threads_off;
+    let own  := num + load_word o out_sep_off * bits * sep_root;
+    let _    := store_word f fr_sep_off own;
+    let _    := store_word f fr_sep_data_off (load_word o out_sep_data_off);
     store_word f fr_sep_text_room_off (load_word o out_sep_text_room_off)
   )
-
-let sep_root_mode : bytes -> u32 :=
-  | o -> load_word o out_sep_root_off % 4
 
 // Request 'O' header:
 //   [0]     'O' (already consumed by coda_load_input)
 //   [1]     target byte ('E' Linux x64, 'A' Linux arm64, 'M' macOS arm64, else 0)
 //   [2..5]  u32 LE mod_id
-//   [6]     u8  is_root (0 = provider, 1 = root, 2 = root workers query)
+//   [6]     u8  1 for the object with `main`, 2 more if the program has threads,
+//               and 4 more if a handler holds boxes
 //   [7..10] u32 LE data_off (4-byte aligned offset inside shared text pool)
 //   [11..14] u32 LE text_room (total shared text pool reservation across modules)
 //   [15..18] u32 LE pages (shared memory pages, 0 = default req_prog_default_pages)
-//   [19..22] u32 LE workers (shared fr_workers_off from root, 0 if none)
-//   [23..]  marked image (LCM4) + tree image (LTI7)
+//   [19..]  marked image (LCM4) + tree image (LTI7)
 let sep_load_input : bytes -> bytes -> bytes -> (u32, u32) :=
   | b e o -> (
     let tbyte  := read 0;
@@ -63,11 +52,11 @@ let sep_load_input : bytes -> bytes -> bytes -> (u32, u32) :=
     let data_off  := read_image_word 0;
     let text_room := read_image_word 0;
     let pages     := read_image_word 0;
-    let workers   := read_image_word 0;
     let _         := store_word o out_target_off  target;
     let _         := store_word o out_sep_off     1;
     let _         := store_word o out_sep_mod_off mod_id;
-    let _         := store_word o out_sep_root_off (is_root + workers * 4);
+    let _         := store_word o out_sep_root_off (is_root % 2);
+    let _         := store_word o out_sep_threads_off (is_root / 2);
     let _         := store_word o out_sep_data_off data_off;
     let _         := store_word o out_sep_text_room_off text_room;
     let _         := store_word o out_deep_off 1;
@@ -109,6 +98,19 @@ let sep_text_init : bytes -> u32 -> u32 :=
       | true  -> init
       | false -> 0
   )
+
+let sep_root := 1048576
+
+// The object with `main`. No other one calls its functions, so they can change with all of
+// their callers as in a whole program.
+let sep_is_root : bytes -> bool :=
+  | f -> load_word f fr_sep_off / sep_root % 2 = 1
+
+// Whether the program has other threads. Each object reserves their headers then, moves
+// blocks and counts with atomic operations, and keeps the number of a thread in its frames,
+// also if none of its own functions knows of a task.
+let sep_has_threads : bytes -> bool :=
+  | f -> load_word f fr_sep_off / sep_root / 2 % 2 = 1
 
 let sep_is_object : bytes -> bool :=
   | f -> 0 < load_word f fr_sep_off
@@ -225,8 +227,10 @@ let sep_run_object : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e o f first own_mod -> match elaborate_failed e with
     | true  -> 0
     | false -> (
-      let _       := sep_enqueue_exports b e o f first;
-      let is_root := sep_root_mode o;
+      let is_root := load_word o out_sep_root_off;
+      let _       := match is_root with
+        | 0 -> sep_enqueue_exports b e o f first
+        | _ -> 0;
       let (main_idx, res_ty, eff_w) := match is_root with
         | 0 -> (0, 0, 0)
         | _ -> coda_find_program_entry b e f first own_mod;
@@ -248,18 +252,18 @@ let sep_close_object : bytes -> bytes -> bytes -> bytes -> u32 :=
     | _ when 0 < load_word o out_bump_off ->
       unsupported e missing_memory (load_word o out_bump_off - 1)
     | _ -> (
-      let _ := match sep_root_mode o with
+      let _ := match load_word o out_sep_root_off with
         | 0 -> 0
         | _ -> des_plan_result b e o f;
       let _ := dr_emit_all_drop_fns b e o f;
       let _ := data_keep_room f;
       match true with
-        | _ when elaborate_failed e  -> 0
-        | _ when 0 < sep_root_mode o -> (
+        | _ when elaborate_failed e -> 0
+        | _ when 0 < load_word o out_sep_root_off -> (
           let _ := st_finish b e o f;
           coda_emit_program_tail b e o f (out_entry o 0) (out_entry o 1) (out_entry o 2)
         )
-        | _                          -> sep_emit_nonroot_tail b e o f
+        | _                                       -> sep_emit_nonroot_tail b e o f
     )
 
 let sep_emit_nonroot_tail : bytes -> bytes -> bytes -> bytes -> u32 :=
@@ -450,25 +454,14 @@ let sep_fn_name : bytes -> bytes -> bytes -> u32 -> u32 :=
         let _ := out_say o "gi_";
         out_decimal o (index - inst_fn_base)
       )
-      | _ when st_fn_base - 1 < index -> (
-        let _ := sep_mod_prefix o mod_id;
-        let _ := out_say o "st_";
-        out_decimal o (index - st_fn_base)
-      )
-      | _ when index = link_block_id  -> out_say o "rt_work_block"
-      | _ when index = link_drop_id   -> out_say o "rt_work_drop"
-      | _ when link_settle_id - 1 < index -> (
-        let _ := sep_mod_prefix o mod_id;
-        let _ := out_say o "cl_settle_";
-        out_decimal o (index - link_settle_id)
-      )
-      | _ when link_fn_base - 1 < index   -> (
+      | _ when link_fn_base - 1 < index    -> (
         let _ := sep_mod_prefix o mod_id;
         let _ := out_say o "cl_ask_";
         out_decimal o (index - link_fn_base)
       )
-      | _ when index = fr_prog_main_id    -> out_say o "main"
+      | _ when index = fr_prog_main_id     -> out_say o "main"
       | _ when index = fr_full_id     -> out_say o "rt_calls_full"
+      | _ when index = sep_agrees_id  -> sep_say_agreement o
       | _ when rt_fn_base - 1 < index ->
         out_say o (runtime_name o (index - rt_fn_base))
       | _ when cl_trap_fn_base - 1 < index -> (
@@ -517,6 +510,46 @@ let sep_fn_name : bytes -> bytes -> bytes -> u32 -> u32 :=
             out_source o b (node_start b ext + 1) (node_end b ext - 1)
           )
       )
+  )
+
+// agrees_MODULE_tTHREADS_kHOLDS_bBASE_hHEAP_ePAGES. Every object reaches the headers, the
+// frames and the heap by these numbers, so coda_link refuses two with other ones. Nobody calls
+// this function, and the program does not have it.
+let sep_agree : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match sep_is_object f with
+    | false -> 0
+    | true  -> (
+      let _ := store_word o out_sep_threads_off (workers_of   f);
+      let _ := store_word o out_sep_base_off    (fr_base_addr f);
+      let _ := store_word o out_sep_holds_off (match sep_has_holds f with
+        | true  -> 1
+        | false -> 0);
+      let _ := ir_begin_words e f 0 0;
+      let _ := ir_end_trap f;
+      let _ := ir_add_func b e o f sep_agrees_id;
+      let _ := store_word o out_export_off (load_word o out_export_off + 1);
+      w2_add_export o sep_agrees_id
+    )
+
+// Whether a handler in the object with `main` can hold a box that must not go back yet, see
+// ask_holds.lyr. Then no object gives a block back without rt_req_free, which asks that.
+let sep_has_holds : bytes -> bool :=
+  | f -> load_word f fr_sep_off / sep_root / 4 = 1
+
+let sep_say_agreement : bytes -> u32 :=
+  | o -> (
+    let _ := out_say o "agrees_";
+    let _ := out_decimal o (load_word o out_sep_mod_off);
+    let _ := out_say o "_t";
+    let _ := out_decimal o (load_word o out_sep_threads_off);
+    let _ := out_say o "_k";
+    let _ := out_decimal o (load_word o out_sep_holds_off);
+    let _ := out_say o "_b";
+    let _ := out_decimal o (load_word o out_sep_base_off);
+    let _ := out_say o "_h";
+    let _ := out_decimal o (load_word o out_hstart_off);
+    let _ := out_say o "_e";
+    out_decimal o (load_word o out_pages_off - host_kept_pages o)
   )
 
 let sep_mod_prefix : bytes -> u32 -> u32 :=

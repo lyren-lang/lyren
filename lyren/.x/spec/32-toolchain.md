@@ -184,13 +184,14 @@ object has them all:
 
 | Program | Why |
 | --- | --- |
-| A wait in a program that still needs separate objects or an explicit stack budget | A function that waits is changed for its callers, and one scheduler runs the whole program. If the [root cut](../../coda/split/README.md#ownership) holds all the code, the ordinary compiler can do this with the default stack budget. |
+| A wait in a function of another module than that of `main`, and one for a connection, a line or another program | A function that waits is changed for its callers, and one scheduler runs the whole program. The object with `main` has both, and [runs its tasks on other threads](../../coda/split/README.md#tasks) as a joined program does. If the [root cut](../../coda/split/README.md#ownership) holds all the code, the ordinary compiler can do all of this with the default stack budget. |
 | One that takes the address of an input or of a value | The value gets a place where the function begins |
 | A letter that stands for a function, a local function with letters, and a local handler | Each use makes a function of its own |
 | `fail` without a type for what it fails with | The type comes from all uses |
 | A clause that answers an operation of the host | Another object asks the host itself |
 | A constructor or a word of the language as a value, where it needs a function around it | That function belongs to the program |
 | A function that outlives the block that made it | Its captures move to the block of the caller |
+| An owner with a destructor that only a function of another object makes | The object that drops it does not see that one is made |
 | A constant whose value lies in memory | Its place is that of the program |
 | A constant arena that two modules reach, also through a generic function | Its slots are counted for the whole program |
 | A cycle of functions in several modules without `diverge` | No module sees what ends it |

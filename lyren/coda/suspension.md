@@ -536,6 +536,7 @@ task, gives it all its turns and reports its end.
 | Subject | Rule |
 | --- | --- |
 | Which programs have workers | None with a [replay](#replays), a constant that a loan fills or that is a provider, or a cleanup that can fail beside other tasks |
+| Modules built apart | [As in a joined program](split/README.md#tasks), but tasks that log stay with the parent |
 | Which tasks leave | Those that compute and stop: their effects are at most `fail`, `diverge`, `alloc`, `sync`, `async` and [`log`](#logs). They may wait for a time, but ask no provider around the scope, and the loop around the `spawn` does not wait for them at once |
 | How many threads | n - 1 for each scope and seven for the program. With a stated memory their frames take half of it at most, so 128 MiB have four and 256 MiB all seven. A scope calls one when it offers a task, and starts it if it never ran. If all are in use or the start fails, the parent runs the tasks |
 | Number of a thread | Bits 3 to 5 of `room`. The sizes of all frames are multiples of 64, and a worker takes `128 - 8 * j` bytes first, so no function has a further input |
