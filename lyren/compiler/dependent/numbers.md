@@ -371,8 +371,8 @@ it later. If both constants are positive, first multiply as usual
 so the final addition includes their product. Multiplying an order
 proof still yields a proof, so adding a numeral to it is a mismatch.
 
-For a variable or product x on the left of a sum, find its first match
-by conversion in one pass. If absent, put x in front of the original sum.
+For one product x on the left of a sum, including a call, projection or stuck
+induction, find its first match by conversion. If absent, put x in front.
 Otherwise increase its coefficient, put x first and rebuild just the terms
 before the match from the reversed links. The suffix stays shared.
 This keeps the order of first occurrence, including the factors of x.
