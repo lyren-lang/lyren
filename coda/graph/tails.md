@@ -181,9 +181,9 @@ loses at most 2 * m + 1 steps. The engine confirms these counts in
 
 ### A second try
 
-Where the target is a processor, `jumps` makes a loop of every other tail call of a
-function to itself. One stays: a function that stores something and returns, or does long
-work and starts again with the same inputs. It makes room first and then tries again, as
+Where the target is a processor, `jumps` usually makes a loop of a tail call of a
+function to itself. A function that stores an item and returns may need a second
+try. It makes room first and then tries again, as in
 
 ```lyren
 let add : mut stack -> u32 -> () / alloc, state, diverge :=
@@ -195,10 +195,19 @@ let add : mut stack -> u32 -> () / alloc, state, diverge :=
   )
 ```
 
-A loop would keep `x` across the long work in each run, and the short way would save
-registers for it. As a tail call the short way needs no frame. A call and an inner loop are
-long work, and no way may lead to the second try without one. The store in the block that
-returns tells such a function from a loop over a state in memory, which only ends there.
+A loop would keep `x` across the long work, so even the short way would save
+registers for it. Keeping the tail call lets the short way run without a frame.
+Every way to a second try must cross a call or an inner loop. A way out without
+either must store something in the block that returns or jump straight from the
+store's block to that return. A bounds check may skip the store.
+
+If any input changes, the stored item must be an input that every second try
+passes in its original position. A new buffer and a new capacity can then travel
+with the same item. When the buffer usually needs to grow, setting up the second
+call can cost more than the short way saves.
+See [store_retry.coda](../../tests/compiler/coda/graph/modules/store_retry.coda).
+
+When all inputs stay the same, any store on that short way counts.
 See [second_try.coda](../../tests/compiler/coda/graph/modules/second_try.coda) and its
 [result](../../tests/compiler/coda/graph/modules/second_try_apart.coda).
 

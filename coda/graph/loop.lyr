@@ -15,14 +15,15 @@
 // If there is no tail call, pending.lyr looks for a call that only has an addition or the
 // like left behind it, and makes a loop of that.
 //
-// Only a second try stays a tail call: a function that stores something and returns, or
-// does long work and starts again with the inputs that it has, as one that first makes
-// room. A loop would keep the inputs across that work, so the short way would save
-// registers too. With the tail call ../machine/framing.lyr opens the frame behind it. The
-// store tells it from a loop over a state in memory, whose short way only ends it.
+// A function may store an item and return, or make room and try again. Even when
+// the buffer changes, the item stays. A loop would keep it across the call, so
+// the short way would save registers too. With a tail call framing.lyr can open
+// the frame behind the short way.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
 let env.package.graph.cells
 
 let env.package.graph.code
@@ -34,6 +35,8 @@ let env.package.graph.stand
 let env.package.graph.recurrence
 
 let env.package.graph.pending
+
+let env.package.graph.memory_versions.(store_width)
 
 let env.package.graph.words
 
@@ -54,10 +57,9 @@ let {pub} function : bytes -> u32 -> u32 -> bool -> u32 :=
       // In the usual order a jump would hide the tail call from hoist.
       | _ when pays -> match code.blocks b at |> cells.load b with
         | 3 when recurrence.find b at -> stand.mark_reduction b
-        | _ when changed = 0 -> match tries_again b reached with
-          | true  -> 0
-          | false -> jumped b count
-        | _                  -> jumped b count
+        | _ when changed = 0          -> retry b reached count 0
+        | _ when changed < given      -> retry b reached count given
+        | _                           -> jumped b count
       | _ when looped < turns * (given + 1) -> jumped b count
       | _                                   -> 0
   )
@@ -68,20 +70,25 @@ let jumped : bytes -> u32 -> u32 :=
     count
   )
 
-// One byte for each block, behind the marks of the inputs: 1 if a run can enter it before
-// any long work, and 2 for the first block of a loop.
-let quiet := stand.spare + 16384
+let retry : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count inputs -> match tries_again b reached inputs with
+    | true  -> 0
+    | false -> jumped b count
 
-// Whether each tail call stands behind a call or a loop, but some return with a store in
-// its block does not.
-let tries_again : bytes -> u32 -> bool :=
-  | b reached -> (
+// One byte for each block behind the input marks. A quiet way enters with 1,
+// or with 3 if the block before it stored the item. A loop header keeps 2.
+let quiet := stand.spare + places.value_room
+
+// Every tail call must stand behind a call or a loop. A store on a way
+// straight out distinguishes a retry from a loop over a state in memory.
+let tries_again : bytes -> u32 -> u32 -> bool :=
+  | b reached inputs -> (
     let _ := forget_blocks b reached 0;
     let _ := find_loops b reached 0;
     match get (b, quiet + flow.nth b reached 0) with
       | 0 -> (
         let _ := put (b, quiet + flow.nth b reached 0, 1);
-        go_quietly b reached 0 false
+        go_quietly b reached inputs 0 false
       )
       | _ -> false
   )
@@ -117,56 +124,69 @@ let forget_blocks : bytes -> u32 -> u32 -> u32 :=
       forget_blocks b reached (k + 1)
     )
 
-let go_quietly : bytes -> u32 -> u32 -> bool -> bool :=
-  | b reached k returns -> match k with
+let go_quietly : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b reached inputs k returns -> match k with
     | _ when k = reached -> returns
     | _ -> (
       let n    := flow.nth b reached k;
       let last := flow.ending b n;
       let at   := flow.start b n |> code.after_list b;
       match get (b, quiet + n) with
-        | 0 -> go_quietly b reached (k + 1) returns
-        | 2 -> go_quietly b reached (k + 1) returns
-        | _ when calls_first b at last -> go_quietly b reached (k + 1) returns
-        | _ -> match code.operation b last with
-          | 25 -> false
-          | _  -> (
-            let (way, left) := code.first_edge b last;
-            let _ := lead_on b way left;
-            leaves_quietly b at last returns |> go_quietly b reached (k + 1)
-          )
+        | 0 -> go_quietly b reached inputs (k + 1) returns
+        | 2 -> go_quietly b reached inputs (k + 1) returns
+        | _ when calls_first b at last -> go_quietly b reached inputs (k + 1) returns
+        | entry -> match code.finish b last with
+          | words.tail -> false
+          | _ -> leaves_quietly b inputs at last entry returns
+            |> go_quietly b reached inputs (k + 1)
     )
 
-// Whether a way out that writes something is known behind the block that ends here.
-let leaves_quietly : bytes -> u32 -> u32 -> bool -> bool :=
-  | b at last returns -> match returns with
-    | true  -> true
-    | false -> match code.finish b last with
-      | words.return -> stores_something b at last
-      | _            -> false
+// A bounds check can skip the store and go straight to the same return.
+let leaves_quietly : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b inputs at last entry returns -> match code.finish b last with
+    | words.return -> match true with
+      | _ when returns   -> true
+      | _ when entry = 3 -> true
+      | _                -> stores_item b inputs at last
+    | _ -> (
+      let (way, left) := code.first_edge b last;
+      let how := match code.finish b last with
+        | words.jump -> match stores_item b inputs at last with
+          | true  -> 3
+          | false -> 1
+        | _          -> 1;
+      let _ := lead_on b how way left;
+      returns
+    )
 
-let lead_on : bytes -> u32 -> u32 -> u32 :=
-  | b way left -> match left with
+let lead_on : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b how way left -> match left with
     | 0 -> 0
     | _ -> (
       let place := quiet + cells.load b way;
       let _     := match get (b, place) with
-        | 0 -> put (b, place, 1)
-        | _ -> 0;
+        | 0              -> put (b, place, how)
+        | 1 when how = 3 -> put (b, place, how)
+        | _              -> 0;
       let (following, rest) := code.next_edge b way left;
-      lead_on b following rest
+      lead_on b how following rest
     )
 
-let stores_something : bytes -> u32 -> u32 -> bool :=
-  | b at last -> match at with
+// With all inputs unchanged any store counts. Otherwise the value stored
+// must itself be an input that every retry passes on in its place.
+let stores_item : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b inputs at last -> match at with
     | _ when at = last -> false
-    | _ -> match code.operation b at with
-      | 33 -> true
-      | 34 -> true
-      | 42 -> true
-      | 43 -> true
-      | 99 -> true
-      | _  -> stores_something b (code.after b at) last
+    | _ -> match code.operation b at |> store_width with
+      | 0 -> stores_item b inputs (code.after b at) last
+      | _ when kept_item b inputs (cells.load b (at + 4)) -> true
+      | _ -> stores_item b inputs (code.after b at) last
+
+let kept_item : bytes -> u32 -> u32 -> bool :=
+  | b inputs v -> match inputs with
+    | 0                 -> true
+    | _ when v < inputs -> get (b, mark v) = 0
+    | _                 -> false
 
 let calls_first : bytes -> u32 -> u32 -> bool :=
   | b at last -> match at with
@@ -178,22 +198,22 @@ let calls_first : bytes -> u32 -> u32 -> bool :=
       | words.joining     -> true
       | _                 -> calls_first b (code.after b at) last
 
-// A mark for each input that some turn changes.
+// These marks stay live while we walk the blocks behind them.
 let mark : u32 -> u32 :=
-  | v -> stand.spare + 2 * v
+  | v -> stand.spare + v
 
 let forget : bytes -> u32 -> u32 -> u32 :=
   | b v given -> match v with
     | _ when v = given -> 0
     | _ -> (
-      let _ := cells.store b (mark v) 0;
+      let _ := put (b, mark v, 0);
       forget b (v + 1) given
     )
 
 let changes : bytes -> u32 -> u32 -> u32 :=
   | b left found -> match left with
     | 0 -> found
-    | _ -> changes b (left - 1) (found + cells.load b (mark (left - 1)))
+    | _ -> changes b (left - 1) (found + get (b, mark (left - 1)))
 
 // Count the tail calls of function f to itself and mark what they change.
 let again : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -217,6 +237,6 @@ let compare : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let _ := match v with
         | _ when cells.load b (at + 2 * v) = v -> 0
-        | _                                    -> cells.store b (mark v) 1;
+        | _                                    -> put (b, mark v, 1);
       compare b at (v + 1) given
     )
