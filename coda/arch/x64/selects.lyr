@@ -47,6 +47,108 @@ let {pub} try_choose : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | false -> choose_at b target w yes no to
     )
 
+// Lower `flt x, y` selecting `(x, y)` or `(y, x)` to a branchless scalar
+// `minss`/`minsd`/`maxss`/`maxsd`. Operand order preserves IEEE-754 NaN and
+// signed-zero semantics: x86 min/max returns its second operand on NaN or
+// equal zeros, matching the false branch of `x < y`.
+let {pub} try_float_min_max : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at yes no to -> match code.operation b (at - 6) = 52 with
+    | false -> 0
+    | true  -> (
+      let target := cells.load b yes;
+      match cells.load b no = target with
+        | false -> 0
+        | true  -> match framing.opens_to b target with
+          | true  -> 0
+          | false -> float_min_max_at b at target yes no to
+    )
+
+let float_min_max_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at target yes no to -> (
+    let count := cells.load b (yes + 2);
+    let first := flow.first_value b target;
+    let found := float_scan b first (yes + 4) (no + 4) 0 count 0;
+    match found with
+      | 0 -> 0
+      | _ -> (
+        let i  := found - 1;
+        let v  := first + i;
+        let yv := cells.load b (yes + 4 + 2 * i);
+        let nv := cells.load b (no  + 4 + 2 * i);
+        let x  := cells.load b (at - 4);
+        let y  := cells.load b (at - 2);
+        match float_select_ok b v yv nv with
+          | false -> 0
+          | true  -> float_min_max_emit b at target first yes v yv nv x y to
+      )
+  )
+
+let float_min_max_emit :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
+    -> u32 :=
+  | b at target first yes v yv nv x y to -> (
+    let type := code.input_type b (at - 6) % 2;
+    match true with
+      | _ when yv = x -> match nv = y with
+        | false -> 0
+        | true  ->
+          emit_float_minmax b type 93 v x y to |> settle_target b target first yes
+      | _ when yv = y -> match nv = x with
+        | false -> 0
+        | true  ->
+          emit_float_minmax b type 95 v y x to |> settle_target b target first yes
+      | _             -> 0
+  )
+
+let float_scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first y_at n_at i count found -> match i with
+    | _ when i = count -> found
+    | _ -> (
+      let next := float_input b (first + i) (cells.load b y_at) (cells.load b n_at)
+        i found;
+      match next with
+        | 65535 -> 0
+        | _     -> float_scan b first (y_at + 2) (n_at + 2) (i + 1) count next
+    )
+
+let float_input : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v yv nv i found -> (
+    let dst := tables.spot b v;
+    match dst with
+      | 0 -> found
+      | _ when yv = nv   -> match tables.spot b yv = dst with
+        | true  -> found
+        | false -> 65535
+      | _ when 0 < found -> 65535
+      | _ when marks.kind b v - marks.single < 2 -> i + 1
+      | _                                        -> 65535
+  )
+
+let float_select_ok : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v yv nv -> match marks.has_late b with
+    | false -> true
+    | true  -> match wides.repairs b yv v with
+      | true  -> false
+      | false -> match wides.repairs b nv v with
+        | true  -> false
+        | false -> true
+
+let emit_float_minmax : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type op v a c to -> (
+    let d    := wides.target b v;
+    let done := match wides.register b c = d with
+      | true  ->
+        wides.bring b c wides.second to
+          |> wides.bring b a d
+          |> encoder.compute_float b op type d (encoder.register wides.second)
+      | false -> (
+        let ready := wides.bring b a d to;
+        let (src, next) := wides.operand b c wides.second ready;
+        encoder.compute_float b op type d src next
+      );
+    wides.keep b v d done
+  )
+
 let choose_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b target w yes no to -> (
     let count := cells.load b (yes + 2);
