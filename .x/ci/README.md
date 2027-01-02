@@ -32,6 +32,23 @@ only shows a part of a program with ` ```lyren part `.
 [tables](../../tests/compiler/coda/grad/README.md). No boot has these filters, so they go
 beside a copy of `lyr` that ends with the step.
 
+## Commit credits
+
+Run `git fetch origin main` and `./x commit_credits` to check
+`origin/main..HEAD`. Both `ci` and `ci_checks` run
+[credits.lyr](credits.lyr). In the shallow pull request checkout it fetches
+the history of the checked merge with a commit-only filter. It compares the
+second parent against the first, so a later push to main cannot change the
+range. Missing history fails the check.
+
+The [authorship rule](../../.github/CONTRIBUTING.md#commit-and-merge-policy)
+applies separately to each commit. Git reads its author and the
+`Co-authored-by` trailers. Any matching name, email or GitHub login in a
+`users.noreply.github.com` address counts as a repeated credit. Comparisons
+ignore ASCII case and the numeric prefix before `+` in those addresses.
+The error lists each affected commit. Keep the author and one trailer for
+each other contributor. No GitHub account lookup is needed.
+
 ## Choose checks before pushing
 
 In Bash at the root after `./x boot` on Linux x86-64 or Apple silicon,

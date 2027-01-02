@@ -402,7 +402,9 @@ Only the two boot hosts have native build profiles.
   and [open questions](lyren/.x/spec/39-open.md)
 - **Speed:** [goals](.x/bench/performance.md) and [benchmarks](.x/bench/)
 - **Working on Lyren:** [start here](.github/START_HERE.md),
-  [contributing](.github/CONTRIBUTING.md), [principles](.github/ENGINEERING.md) and
+  [contributing](.github/CONTRIBUTING.md),
+  [authorship and merging](.github/CONTRIBUTING.md#commit-and-merge-policy),
+  [principles](.github/ENGINEERING.md) and
   [workflows for people and agents](AGENTS.md#select-the-work)
 - **People:** [contributors](https://lyren.cc/contributors/)
 - **Security:** [private reports](.github/SECURITY.md)

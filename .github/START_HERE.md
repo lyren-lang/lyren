@@ -2,7 +2,12 @@
 
 Start with one observable behavior. The [language specification](../lyren/.x/spec/) defines the target; the bootstrap, dependent checker and Lyren checker support different fragments, so a passing reference test does not imply compiler support.
 
-Check [roles and review](CONTRIBUTING.md#roles-and-review) before choosing scope, [how to land changes](CONTRIBUTING.md#commit-and-merge-policy) before publishing, and leave [reproducible decisions](CONTRIBUTING.md#keep-decisions-reproducible) in the checkout.
+Check [roles and review](CONTRIBUTING.md#roles-and-review) before choosing scope.
+Before publishing, check
+[authorship and the merge policy](CONTRIBUTING.md#commit-and-merge-policy).
+If an agent uses your Git identity, the commit already credits you.
+Leave [reproducible decisions](CONTRIBUTING.md#keep-decisions-reproducible)
+in the checkout.
 
 For coverage work, follow the [conformance loop](../.agents/skills/lyren-conformance/SKILL.md). For the [progress dashboard](../.x/progress/README.md), run `./x progress` and then `./x tui` or `./x dashboard`. Use `./x dashboard --watch` to follow [`origin/main`](../.x/progress/README.md#follow-main). Add `--github` to the progress or watch command for open issue counts. Coverage counts are recorded claims. Check the replay for what actually ran.
 

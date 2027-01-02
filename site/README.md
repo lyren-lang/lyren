@@ -252,7 +252,9 @@ Describe concrete changes in both languages: query `gh pr list --state merged --
 verify `git merge-base --is-ancestor ID origin/main` after fetching `main`, and inspect
 `git show --format=full ID` with a unique commit prefix (confirming author/co-author on
 the change itself, as PRs can end with unrelated follow-ups and author filters may omit
-co-authored commits).
+co-authored commits). Some older commits list the author again under another email
+address. [Count each person once](../.github/CONTRIBUTING.md#commit-and-merge-policy)
+when crediting a change.
 
 Use public links from `gh api users/LOGIN`, `gh api users/LOGIN/social_accounts`, or
 personal sites; add `sponsor` only for public GitHub Sponsors.

@@ -92,7 +92,10 @@ Check every commit on the branch. A compliant PR title alone is insufficient.
    Co-authored-by: NAME <ID+LOGIN@users.noreply.github.com>
    ```
 
-   `gh api users/LOGIN --jq .id` prints the ID.
+   `gh api users/LOGIN --jq .id` prints the ID. After fetching `origin/main`,
+   run [`./x commit_credits`](../.x/ci/README.md#commit-credits) to check
+   every commit on your branch. Remove repeated trailers and keep the
+   original author and the other contributors when rebasing.
 
 ### Before pushing
 

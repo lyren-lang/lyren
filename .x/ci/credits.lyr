@@ -1,0 +1,155 @@
+// Check one commit at a time. Git supplies the raw author and parses the
+// trailer block, including mixed-case keys and folded values.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  option.(none, option, some),
+  result.(err, ok),
+  task.(async),
+  text.(str, string),
+)
+let env.std.(
+  host.(
+    command, exit, failure, print_error, success, tool, variable, with_argument,
+    with_environment,
+  ),
+  process, text, text.ascii,
+  text.ascii.(class, digit),
+)
+
+let main : () -> exit / async, process, io, alloc, fail oom, diverge :=
+  | () -> match controls () with
+    | false -> refused "The identity checks failed"
+    | true  -> match variable "GITHUB_EVENT_NAME" with
+      | ok (some event) when string.view event = "pull_request" -> pull_request ()
+      | err _ -> refused "Cannot read GITHUB_EVENT_NAME"
+      | _     -> check "origin/main..HEAD"
+
+let refused : ref string -> exit / io, alloc, fail oom :=
+  | why -> (
+    let _ := print_error "commit_credits: ${why}\n";
+    failure 1
+  )
+
+// The checkout of a PR is a synthetic merge. Its first parent is main
+// at the time of the check. Use that exact base even if main has moved.
+let pull_request : () -> exit / async, process, io, alloc, fail oom, diverge :=
+  | () -> match revision "--is-shallow-repository" with
+    | "false" -> check "HEAD^1..HEAD^2"
+    | "true"  -> match revision "HEAD" with
+      | ""  -> refused "Cannot resolve the PR merge"
+      | tip -> match process.run (history tip) with
+        | ok 0 -> check "HEAD^1..HEAD^2"
+        | _    -> refused "Cannot fetch the PR history"
+    | _       -> refused "Cannot determine the depth of the checkout"
+
+let revision : str -> string / async, process, alloc, fail oom :=
+  | what -> match process.output (git "rev-parse" |> with_argument "${what}") with
+    | ok done when done.status = 0 -> "${text.trim (string.view done.text)}"
+    | _                            -> ""
+
+let git : str -> command / alloc, fail oom :=
+  | action ->
+    tool "git"
+      |> with_environment
+      |> with_argument "${action}"
+
+// Ask only for commit objects. A fixed depth could miss the first
+// commit of a long PR. Leave the working tree and local branches alone.
+let history : ref string -> command / alloc, fail oom :=
+  | tip ->
+    git "fetch"
+      |> with_argument "--no-tags"
+      |> with_argument "--no-write-fetch-head"
+      |> with_argument "--filter=tree:0"
+      |> with_argument "--unshallow"
+      |> with_argument "origin"
+      |> with_argument "${tip}"
+
+let check : str -> exit / async, process, io, alloc, fail oom, diverge :=
+  | range -> (
+    let format :=
+      "%H%x00%an <%ae>%n%(trailers:key=Co-authored-by,valueonly,unfold)%x00";
+    let log :=
+      git "log"
+        |> with_argument "--no-show-signature"
+        |> with_argument "--format=${format}"
+        |> with_argument "${range}"
+        |> with_argument "--";
+    match process.output log with
+      | ok done when done.status = 0 -> commits (string.view done.text) success
+      | _                            -> refused "Cannot read ${range}"
+  )
+
+// Git identities cannot contain NUL or a line break. Keep a bad status
+// while reporting every offending commit in the range.
+let commits : str -> exit -> exit / io, alloc, fail oom, diverge :=
+  | "" status   -> status
+  | "\n" status -> status
+  | rest status -> match text.cut "\u{0}" rest with
+    | none -> refused "Missing commit ID"
+    | some (id, rows) -> match text.cut "\u{0}" rows with
+      | none -> refused "Incomplete list of credits"
+      | some (names, more) -> match duplicate names with
+        | false -> commits more status
+        | true  -> (
+          let bad := refused "${text.trim id} repeats a person in Co-authored-by";
+          commits more bad
+        )
+
+// Compare the author with every trailer, then each trailer with all
+// later ones. No identity is carried across a commit boundary.
+let duplicate : str -> bool / diverge :=
+  | rows -> match text.cut "\n" rows with
+    | none -> false
+    | some (first, rest) -> match text.lines (found first) false rest with
+      | true  -> true
+      | false -> duplicate rest
+
+let found : str -> bool -> str -> bool :=
+  | _ true _ -> true
+  | first false other -> match (identity first, identity other) with
+    | (some (a, x), some (b, y)) -> same a b ∨ same x y ∨ same (login x) (login y)
+    | _                          -> false
+
+let identity : str -> option (str, str) :=
+  | row -> match text.drop_end ">" (text.trim row) with
+    | none -> none
+    | some before -> match text.cut_last "<" before with
+      | none               -> none
+      | some (name, email) -> some (text.trim name, text.trim email)
+
+let same : str -> str -> bool :=
+  | "" _ -> false
+  | a b  -> ascii.same a b
+
+let login : str -> str :=
+  | address -> match text.cut "@" address with
+    | some (local, domain) when ascii.same domain "users.noreply.github.com" ->
+      match ascii.span is_digit local with
+        | ("", _)   -> local
+        | (_, tail) -> match text.drop_start "+" tail with
+          | some user -> user
+          | none      -> local
+    | _                                                                      -> ""
+
+let is_digit : class -> bool :=
+  | digit -> true
+  | _     -> false
+
+let controls : () -> bool / diverge :=
+  | () ->
+    duplicate "A <first@example.org>\na <1+a@users.noreply.github.com>\n"
+      ∧ duplicate "A <one@example.org>\nB <ONE@example.org>\n"
+      ∧ duplicate
+        "A <1+me@users.noreply.github.com>\nB <2+ME@users.noreply.github.com>\n"
+      ∧ duplicate "A <7+me@users.noreply.github.com>\nB <Me@users.noreply.github.com>\n"
+      ∧ duplicate "A <x@a>\nB <b@b>\nC <c@c>\nD <b@b>\n"
+      ∧ distinct "A <one@a>\nB <one@b>\nC <1+one@elsewhere>\n"
+
+let distinct : str -> bool / diverge :=
+  | rows -> match duplicate rows with
+    | true  -> false
+    | false -> true
