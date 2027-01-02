@@ -587,6 +587,15 @@ the decimal digits of `(10^k - 1)^2` to check both operations.
 | `split b x` | x without the numeral at its end, and that numeral |
 | `recur b p methods n` | `elim p z s n`, computed as far as that numeral goes |
 
+Terms are kept computed, so each step of an induction costs its whole value. If the method
+drops the earlier result, as `| y b -> f y` does, [drops.lyr](drops.lyr) finds that out and
+only the last step is made. The same holds for the result at a component of a declared sum.
+So the `equal` of [sets.lyr](../../../tests/dependent/theorems/sets.lyr), one induction
+inside another, takes about n steps for `equal n n`. It took about 1.8 to the power of n. An
+argument that the source writes is checked, and so it is computed, even if the function
+drops it. Each of the n steps stands inside the one before it, and somewhat above `equal 80 80`
+that nesting reaches the depth limit (E39).
+
 When checking an order fails, the renderer compares the saved left
 endpoints of the expected and supplied orders, then the right endpoints.
 For numerals that differ only in [hidden digits](paths.md#reading-a-long-equality-error),
