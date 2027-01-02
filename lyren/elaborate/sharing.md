@@ -77,6 +77,11 @@ input is `ref {r} (arc a)`. The result borrows the payload through that
 strong handle. A view leaves both counts unchanged. Upgrade a weak
 handle first and take the view in the `some` arm.
 
+Tasks can fill one table together without a lock: each takes a clone of
+an `arc` whose payload has a `vec (atomic u32)`, and stores into the
+elements through [its own view](../../tests/soundness/ownership/arc_view_by_ref_twin.lyr).
+The `vec` keeps its length, since nobody has an exclusive loan of it.
+
 The [view cases](../.x/tests/ownership/sharing/views.lyr) follow the
 loan through a second handle, a mutex guard and a child task. In
 MEM.SHARE.086 the parent lends an atomic cell to its child. It can
