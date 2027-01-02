@@ -1,8 +1,8 @@
 // Parts that move out of a value one by one, as `pair.left` where it is taken. The value
 // has one entry on the drop stack of drops.lyr. What it owns are its leaves: the parts in
 // it, also of the records and tuples inside, that own heap requests and are no record. A
-// record whose destructor is all that it owns is one leaf. A mask has a bit for each leaf
-// that is still there.
+// type with a destructor of its own is one leaf. A mask has a bit for each leaf that is
+// still there.
 //
 //   state 1   all leaves are there
 //   state 2   a flag in the frame has the mask, and row + 28 those to test
@@ -140,9 +140,13 @@ let part_open_row : bytes -> bytes -> bytes -> u32 -> u32 :=
     | slot -> (
       let row   := dr_entry_row (slot - 1);
       let field := node_kind b (unwrapped b target) = tree_select;
+      let whole := 0 < des_find e f (load_word f (row + 4));
       match load_word f (row + 20) with
         | 0 when field -> row
-        | 2 when field -> row
+        | 2 when field -> match true with
+          | _ when 0 < load_word f (row + 28) -> row
+          | _ when whole -> 0
+          | _            -> row
         | 2 when opposite (load_word f row = dr_kind_place) -> 0
         | 2 when 0 < load_word f (row + 28)                 -> row
         | 3 -> row
@@ -392,13 +396,15 @@ let part_without : u32 -> u32 -> u32 :=
 // Write a row for each leaf: how many words of the value are in front of it, and its type.
 let part_fill : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f ty at -> (
-    let (_, leaves) := part_walk e f ty 0 0 at;
+    let (_, leaves) := part_walk e f ty 0 0 false at;
     leaves
   )
 
-// Return the words and the leaves up to the end of a part.
-let part_walk : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | e f ty words leaves at -> (
+// Return the words and the leaves up to the end of a part. Inside another container
+// (`inner`), a type with a destructor stays one leaf so partial moves keep its drop; at
+// the root a record opens into its fields for planned field cleanup (`cleanup_field`).
+let part_walk : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f ty words leaves inner at -> (
     let t      := resolve e ty;
     let behind := words + own_words e f t at;
     match true with
@@ -406,30 +412,37 @@ let part_walk : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _ when opposite (dr_type_owns e f t at) -> (behind, leaves)
       // An array beside its count is one part, whose drop stops at the count.
       | _ when is_sized e t -> part_leaf e f t words behind leaves at
-      | _ when type_kind e t = type_product -> (
-        let (next, more) := part_walk e f (type_first e t) words leaves at;
-        match type_second e t with
-          | 0    -> (next, more)
-          | rest -> part_walk e f rest next more at
-      )
-      | _ when 0 < coda_fields_of e t -> (
-        let fields := coda_fields_of e t;
-        let (next, more) := part_walk_fields e f fields words leaves at;
-        // No field owns anything here, so the record has a destructor.
-        match more = leaves with
-          | true  -> part_leaf e f t words next leaves at
-          | false -> (next, more)
-      )
-      | _ when des_opens e f t ->
-        part_walk e f (type_second e t) words leaves at
-      | _                      -> part_leaf e f t words behind leaves at
+      | _ when inner -> match 0 < des_find e f t with
+        | true  -> part_leaf e f t words behind leaves at
+        | false -> part_walk_open e f t words behind leaves at
+      | _            -> part_walk_open e f t words behind leaves at
   )
+
+let part_walk_open : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f t words behind leaves at -> match true with
+    | _ when type_kind e t = type_product -> (
+      let (next, more) := part_walk e f (type_first e t) words leaves true at;
+      match type_second e t with
+        | 0    -> (next, more)
+        | rest -> part_walk e f rest next more true at
+    )
+    | _ when 0 < coda_fields_of e t -> (
+      let fields := coda_fields_of e t;
+      let (next, more) := part_walk_fields e f fields words leaves at;
+      // No field owns anything here, so the record has a destructor.
+      match more = leaves with
+        | true  -> part_leaf e f t words next leaves at
+        | false -> (next, more)
+    )
+    | _ when des_opens e f t ->
+      part_walk e f (type_second e t) words leaves true at
+    | _                      -> part_leaf e f t words behind leaves at
 
 let part_walk_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | e f field words leaves at -> match field with
     | 0 -> (words, leaves)
     | _ -> (
-      let (next, more) := part_walk e f (field_type e field) words leaves at;
+      let (next, more) := part_walk e f (field_type e field) words leaves true at;
       part_walk_fields e f (next_field e field) next more at
     )
 

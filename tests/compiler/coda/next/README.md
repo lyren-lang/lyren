@@ -10,7 +10,13 @@ entry and stress checks in a copy of the directory. The latter keeps the
 entry sources beside the frame and allocation tests that read them.
 The suite waits for both processes. [Guarded records](guarded_programs.txt)
 run before and after optimization. A cancellation must call the destructor
-even if a nested field move took the last box.
+even if a nested field move took the last box. That table also checks
+remaining field destructors after partial moves, field overwrites, nested
+wrappers and failure unwinding (`wrapper_partial_move`,
+`wrapper_new_partial_move`, `wrapper_field_overwrite`,
+`wrapper_nested_and_unwind`, `wrapper_generic_partial_move`), as well as empty
+`vec`, `channel` and `option` containers of an unconstructed generic record
+with a destructor (`unmade_generic_destructor`).
 [Suite 93](limits.lyr) runs the
 independent entry, array, number, lane, text, provider, counter, payload and
 place programs in a child so their table buffers can be released before the

@@ -28,3 +28,319 @@ let main :=
     )
     let _ := (race (t, future (u32 9))).await
     log "done"
+
+=== wrapper_partial_move
+// Moving fields out of a wrapper record or labeled tuple must leave each
+// remaining field with its own destructor as one leaf, rather than dropping
+// only inner boxes without running `drop`.
+let file := (at : box u32, n : u32)
+
+let close : u32 -> () / log :=
+  | 1 -> log "close 1"
+  | 2 -> log "close 2"
+  | 3 -> log "close 3"
+  | _ -> log "close other"
+
+let drop : file -> () / log :=
+  | f -> close f.n
+
+let open : u32 -> file / alloc, fail oom :=
+  | n -> file (at := box n, n := n)
+
+let pair := (l : file, r : file)
+
+let trio := (a : file, b : file, c : file)
+
+let eat : file -> () / log :=
+  | _ -> log "eat"
+
+let run_trio : u32 -> () / log, alloc, state, fail oom :=
+  | mode -> (
+    let src : vec file := mut (vec.empty ());
+    let _ := vec.push (open 1) src;
+    let _ := vec.push (open 2) src;
+    let _ := vec.push (open 3) src;
+    match (vec.pop src, vec.pop src, vec.pop src) with
+      | (some c, some b, some a) -> (
+        let t := trio (a := a, b := b, c := c);
+        match mode with
+          | 0 -> eat t.a
+          | 1 -> eat t.b
+          | 2 -> eat t.c
+          | _ -> (eat t.a; eat t.c);
+        log "held"
+      )
+      | _ -> ()
+  )
+
+let run_pair_and_tuple : () -> () / log, alloc, state, fail oom :=
+  | () -> (
+    let src : vec file := mut (vec.empty ());
+    let _ := vec.push (open 1) src;
+    let _ := vec.push (open 2) src;
+    match (vec.pop src, vec.pop src) with
+      | (some b, some a) -> (
+        let p := pair (l := a, r := b);
+        eat p.l;
+        log "pair"
+      )
+      | _ -> ();
+    let _ := vec.push (open 1) src;
+    let _ := vec.push (open 2) src;
+    match (vec.pop src, vec.pop src) with
+      | (some b, some a) -> (
+        let t := (l := a, r := b);
+        eat t.l;
+        log "tuple"
+      )
+      | _ -> ()
+  )
+
+let main : () -> () / log, alloc, state, fail oom :=
+  | () -> (
+    run_pair_and_tuple ();
+    run_trio 0;
+    run_trio 1;
+    run_trio 2;
+    run_trio 3
+  )
+
+=== wrapper_new_partial_move
+// Moving a field out of a wrapper record holding a `new` type with a
+// destructor must still run the remaining field's destructor.
+let handle := new u32
+
+let close : u32 -> () / log :=
+  | 1 -> log "close 1"
+  | 2 -> log "close 2"
+  | _ -> log "close other"
+
+let drop : handle -> () / log :=
+  | (handle n) -> close n
+
+let pair := (l : handle, r : handle)
+
+let eat : handle -> () / log :=
+  | _ -> log "eat"
+
+let main : () -> () / log, alloc, state, fail oom :=
+  | () -> (
+    let hs : vec handle := mut (vec.empty ());
+    let _ := vec.push (handle 1) hs;
+    let _ := vec.push (handle 2) hs;
+    match (vec.pop hs, vec.pop hs) with
+      | (some b, some a) -> (
+        let p := pair (l := a, r := b);
+        eat p.l;
+        log "new"
+      )
+      | _ -> ()
+  )
+
+=== wrapper_field_overwrite
+// Overwriting a field of a mutable wrapper record directly, after an
+// unconditional move, or after a conditional branch move must run the
+// destructor of every live field once in order.
+let file := (at : box u32, n : u32)
+
+let close : u32 -> () / log :=
+  | 1 -> log "close 1"
+  | 2 -> log "close 2"
+  | 3 -> log "close 3"
+  | _ -> log "close other"
+
+let drop : file -> () / log :=
+  | f -> close f.n
+
+let open : u32 -> file / alloc, fail oom :=
+  | n -> file (at := box n, n := n)
+
+let pair := (l : file, r : file)
+
+let eat : file -> () / log :=
+  | _ -> log "eat"
+
+let run_direct : () -> () / log, alloc, state, fail oom :=
+  | () -> (
+    let src : vec file := mut (vec.empty ());
+    let _ := vec.push (open 1) src;
+    let _ := vec.push (open 2) src;
+    let _ := vec.push (open 3) src;
+    match (vec.pop src, vec.pop src, vec.pop src) with
+      | (some c, some b, some a) -> (
+        let p := mut (pair (l := a, r := b));
+        p.l := c;
+        log "direct"
+      )
+      | _ -> ()
+  )
+
+let run_after_move : () -> () / log, alloc, state, fail oom :=
+  | () -> (
+    let src : vec file := mut (vec.empty ());
+    let _ := vec.push (open 1) src;
+    let _ := vec.push (open 2) src;
+    let _ := vec.push (open 3) src;
+    match (vec.pop src, vec.pop src, vec.pop src) with
+      | (some c, some b, some a) -> (
+        let p := mut (pair (l := a, r := b));
+        eat p.l;
+        p.l := c;
+        log "refilled"
+      )
+      | _ -> ()
+  )
+
+let run_branch : bool -> () / log, alloc, state, fail oom :=
+  | flag -> (
+    let src : vec file := mut (vec.empty ());
+    let _ := vec.push (open 1) src;
+    let _ := vec.push (open 2) src;
+    let _ := vec.push (open 3) src;
+    match (vec.pop src, vec.pop src, vec.pop src) with
+      | (some c, some b, some a) -> (
+        let p := mut (pair (l := a, r := b));
+        match flag with
+          | true  -> eat p.l
+          | false -> ();
+        p.l := c;
+        log "branch"
+      )
+      | _ -> ()
+  )
+
+let main : () -> () / log, alloc, state, fail oom :=
+  | () -> (
+    run_direct ();
+    run_after_move ();
+    run_branch false;
+    run_branch true
+  )
+
+=== wrapper_nested_and_unwind
+// Moving a field out of a nested wrapper record and unwinding on failure
+// after a partial move must each drop remaining fields in reverse order.
+let file := (at : box u32, n : u32)
+
+let close : u32 -> () / log :=
+  | 1 -> log "close 1"
+  | 2 -> log "close 2"
+  | 3 -> log "close 3"
+  | _ -> log "close other"
+
+let drop : file -> () / log :=
+  | f -> close f.n
+
+let open : u32 -> file / alloc, fail oom :=
+  | n -> file (at := box n, n := n)
+
+let pair := (l : file, r : file)
+
+let outer := (inner : pair, extra : file)
+
+let eat : file -> () / log :=
+  | _ -> log "eat"
+
+let run_nested : () -> () / log, alloc, state, fail oom :=
+  | () -> (
+    let src : vec file := mut (vec.empty ());
+    let _ := vec.push (open 1) src;
+    let _ := vec.push (open 2) src;
+    let _ := vec.push (open 3) src;
+    match (vec.pop src, vec.pop src, vec.pop src) with
+      | (some c, some b, some a) -> (
+        let o := outer (inner := pair (l := a, r := b), extra := c);
+        eat o.inner.l;
+        log "nested"
+      )
+      | _ -> ()
+  )
+
+let run_unwind : () -> u32 / log, alloc, state, fail oom, fail u32 :=
+  | () -> (
+    let src : vec file := mut (vec.empty ());
+    let _ := vec.push (open 1) src;
+    let _ := vec.push (open 2) src;
+    match (vec.pop src, vec.pop src) with
+      | (some b, some a) -> (
+        let p := pair (l := a, r := b);
+        eat p.l;
+        log "failing";
+        fail (u32 9)
+      )
+      | _ -> 0
+  )
+
+let main : () -> u32 / log, alloc, state, fail oom :=
+  | () -> (
+    run_nested ();
+    match with (attempt u32) (run_unwind ()) with
+      | ok n  -> n
+      | err n -> (log "caught"; n)
+  )
+
+=== wrapper_generic_partial_move
+// Moving a generic record with a destructor out of a generic wrapper must
+// run the remaining field's instantiated destructor.
+let stream :=
+  | a -> (at : box a, n : u32)
+
+let close : u32 -> () / log :=
+  | 1 -> log "close 1"
+  | 2 -> log "close 2"
+  | _ -> log "close other"
+
+let drop : stream a -> () / log :=
+  | s -> close s.n
+
+let wrap :=
+  | a -> (l : a, r : a)
+
+let eat : stream u32 -> () / log :=
+  | _ -> log "eat"
+
+let main : () -> () / log, alloc, state, fail oom :=
+  | () -> (
+    let src : vec (stream u32) := mut (vec.empty ());
+    let _ := vec.push (stream (at := box 1, n := 1)) src;
+    let _ := vec.push (stream (at := box 2, n := 2)) src;
+    match (vec.pop src, vec.pop src) with
+      | (some b, some a) -> (
+        let w := wrap (l := a, r := b);
+        eat w.l;
+        log "generic"
+      )
+      | _ -> ()
+  )
+
+=== unmade_generic_destructor
+// Empty containers of a generic record with a destructor whose instance is
+// never constructed (vec, channel, option) must verify and run cleanly,
+// including alongside another instantiation that is constructed.
+let stream :=
+  | a -> (at : box a, n : u32)
+
+let close : u32 -> () / log :=
+  | 1 -> log "close 1"
+  | _ -> log "close other"
+
+let drop : stream a -> () / log :=
+  | s -> close s.n
+
+let main : () -> u32 / log, alloc, state, async, fail oom :=
+  | () -> (
+    let empty_xs : vec (stream u32) := mut (vec.empty ());
+    let (tx, rx) : (sender (stream u32), receiver (stream u32)) := channel.new 2;
+    let opt : option (stream u32) := none;
+    let full_ys : vec (stream u64) := mut (vec.empty ());
+    let _ := vec.push (stream (at := box (u64 9), n := 1)) full_ys;
+    let _ := tx;
+    let _ := rx;
+    let a := vec.len empty_xs;
+    let b := vec.len full_ys;
+    let c := match opt with
+      | some _ -> 10
+      | none   -> 0;
+    log "done";
+    a + b + c
+  )
