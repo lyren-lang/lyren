@@ -125,6 +125,16 @@ EFF.TASK.043, also when an option holds the slice (EFF.TASK.044). Numbers can cr
 one (EFF.TASK.045). A `mut (slice t)` lends its elements to one task alone, like a
 `mut` of the array (EFF.TASK.046).
 
+For a file view, put the scope inside the callback of `fs.map_read`.
+Two tasks can read the same `bytes` there. In
+[EFF.HOST.129](../.x/tests/effects/host/mapped.lyr) each
+`spawn (future (read data i))` lends the view until the task finishes.
+The scope joins both tasks before the callback returns and the mapping
+ends. Passing `read data i` directly to `spawn` supplies a number where
+a future is required (EFF.HOST.130). A task in an enclosing scope could
+outlive the mapping, as in
+[EFF.HOST.100](../.x/tests/effects/host/mapped_escapes.lyr).
+
 Each kind of type has a row in `passage_of` or in `sent_parts_of`. One without a row
 crosses nowhere and is reported as `unsupported sync`. The walk used to let such a type
 pass, and so did a slice of cells, a raw pointer and a packed record that lends a cell
