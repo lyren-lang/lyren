@@ -154,7 +154,7 @@ induction, where the kernel checks them. They need no separate call
 record (`32`). When a function returns such an induction, finish its
 ordinary call first and keep the method marks on the returned lambdas.
 Otherwise a discarded argument can disappear along with the prefix.
-[Suite 20](../../../tests/compiler/evidence/mutations.md) changes each
+[Suite 92](../../../tests/compiler/evidence/mutations.md) changes each
 such argument after elaboration and requires replay to reject it.
 
 A prefix heads only a call record (`32`). [Replay](kernel_calls.lyr) checks
@@ -199,7 +199,7 @@ then the first components, then the second. Only when both sides repeat
 their respective first component can it skip the last comparison.
 [Cases 253–255](../../../tests/compiler/evidence/mutations.md) change
 which side repeats. A pair against a neutral still uses projection.
-[Suite 20](../../../tests/compiler/evidence/mutations.md) changes an input
+[Suite 92](../../../tests/compiler/evidence/mutations.md) changes an input
 that determines the order a discarded proof must establish.
 [Suite 92](../../../tests/compiler/evidence/path_theorems.lyr) repeats the state
 monad construction and rejects a different state set for the last adjunction.

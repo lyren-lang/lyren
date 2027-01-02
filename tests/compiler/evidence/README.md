@@ -104,7 +104,8 @@ compiles those lists on Linux, so a new file goes into both places. A theorem ta
 [false claims](theorems.md). They also check the export and axiom ledger
 through the final declaration of [carry.lyr](../../../lyren/compiler/examples/dependent/carry.lyr).
 A type line binds a single dimension. A path clause that follows other inputs
-must still reject a dimension that repeats one of their names.
+must still reject a dimension that repeats one of their names. It starts
+with the changes to evidence of [damaged.lyr](damaged.lyr), see [mutations.md](mutations.md).
 
 The mixed recursion case adds the result of an induction into `nat` and
 the result of applying an induction into `nat -> nat`. Commutativity
