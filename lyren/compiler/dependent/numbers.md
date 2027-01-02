@@ -371,10 +371,10 @@ it later. If both constants are positive, first multiply as usual
 so the final addition includes their product. Multiplying an order
 proof still yields a proof, so adding a numeral to it is a mismatch.
 
-For one product x on the left of a sum, including a call, projection or stuck
-induction, find its first match by conversion. If absent, put x in front.
-Otherwise increase its coefficient, put x first and rebuild just the terms
-before the match from the reversed links. The suffix stays shared.
+For one product x on the left of a sum, [add_first](products.lyr) counts
+the cells before the first match by conversion, without saving links.
+If absent, put x in front of the original sum. Otherwise copy that prefix
+onto the suffix after the match and put x first with the increased count.
 This keeps the order of first occurrence, including the factors of x.
 
 Adding a term on the right keeps a matching product in place. Short walks
