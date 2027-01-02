@@ -170,7 +170,8 @@ In the same row, put 48 distinct calls before that fourth power in
 ascending and descending order. Each call is absent from the sum it
 precedes. Adding one to the right side must still reach `E38` at `refl`.
 For a match at the very end, `x + (a + 3*b + x)` must keep all three
-copies of b after combining the two copies of x.
+copies of b after combining the two copies of x. A middle match must
+keep both a multi-limb coefficient before it and the remaining suffix.
 
 The library rows check
 [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)

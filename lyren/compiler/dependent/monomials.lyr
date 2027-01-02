@@ -253,25 +253,25 @@ let differing : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _                                      -> differing b more p q v
     )
 
-// Count the cells to copy before computing the new tail. A long sum
-// need not fit on the call stack, even when removing its constant.
+let address_bytes := 4
+
+// Count the cells before computing the new tail without using the call stack.
 let {super} sum_end : bytes -> u32 -> u32 -> (u32, u32) :=
   | b x n -> match tag_of b x with
-    | 68 when arena.blocks b < 20 * (n + 1) -> (arena.reject b 39 (arena.here b), 0)
+    | 68 when arena.blocks b < arena.record_bytes * (n + 1) ->
+      (arena.reject b arena.capacity_error (arena.here b), 0)
     | 68 -> sum_end b (third b x) (n + 1)
     | _  -> (x, n)
 
-// The caller has counted n sum cells, possibly before a matching term.
-// Copy these n cells onto tail. Reserve one output record per cell but
-// stack only its address. Each pop frees the address before shared
-// can allocate the corresponding record. No scratch address escapes.
+// Each pop frees its address before shared allocates the corresponding record.
 let {super} copy_sum : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b x tail n -> (
     let end := arena.blocks b;
-    match true with
+    match n with
       | _ when arena.failed b -> 0
-      | _ when n = 0          -> tail
-      | _ when end < arena.load32 b 20 + 20 * n -> arena.reject b 39 (arena.here b)
+      | 0 -> tail
+      | _ when end < arena.load32 b arena.arena_cursor + arena.record_bytes * n ->
+        arena.reject b arena.capacity_error (arena.here b)
       | _ -> (
         let at := stack_sum b x end n;
         // Only the last product can stand alone, as in counted.
@@ -279,7 +279,7 @@ let {super} copy_sum : bytes -> u32 -> u32 -> u32 -> u32 :=
           | 2 when first b tail = 0 -> first b (second b (arena.load32 b at)) = 1
           | _                       -> false;
         match alone with
-          | true  -> restore_sum b (at + 4) end (first b (arena.load32 b at))
+          | true -> restore_sum b (at + address_bytes) end (first b (arena.load32 b at))
           | false -> restore_sum b at end tail
       )
   )
@@ -288,16 +288,17 @@ let stack_sum : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b x at left -> match left with
     | 0 -> at
     | _ -> (
-      let _ := arena.store32 b (at - 4) x;
-      stack_sum b (third b x) (at - 4) (left - 1)
+      let _ := arena.store32 b (at - address_bytes) x;
+      stack_sum b (third b x) (at - address_bytes) (left - 1)
     )
 
 let restore_sum : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at end tail -> match at = end with
     | true  -> tail
     | false -> (
-      let x := arena.load32 b at;
-      restore_sum b (at + 4) end (arena.shared b 68 (first b x) (second b x) tail)
+      let x   := arena.load32 b at;
+      let sum := arena.shared b 68 (first b x) (second b x) tail;
+      restore_sum b (at + address_bytes) end sum
     )
 
 // Index the right terms first using reversed private links (53).
