@@ -67,13 +67,15 @@ A `ptr` or `ptr_mut` input to a number or such a record gives C the address of t
 and lets it touch the value there. A pointer that C returns is refused.
 
 On Apple silicon a [slice adapter](c_slices.lyr) handles imports returning an
-integer of 32 or 64 bits that take at least one `slice u8` or `slice f32` (plain,
-`ref` or `mut`). Other inputs can be such integers or strict `f32`. Each slice takes
-two of the 128 input slots. The adapter widens its length to `size_t`. The native call
-checks one byte per `u8` and four per `f32`. Only `mut` grants write access.
-The [mixed call](../../tests/compiler/coda/linked/slices.lyr) and the
-[words with signs](../../tests/compiler/coda/linked/words.lyr) run in the
-Mac Coda tools suite with [a C callee](../../tests/compiler/coda/linked/callee.c).
+integer of 32 or 64 bits or `()` that take at least one `slice u8` or `slice f32`
+(plain, `ref` or `mut`). Other inputs can be such integers or strict `f32`. Each slice
+takes two of the 128 input slots. The adapter widens its length to `size_t`. The native
+call checks one byte per `u8` and four per `f32`. Only `mut` grants write access.
+The [mixed call](../../tests/compiler/coda/linked/slices.lyr), the
+[words with signs](../../tests/compiler/coda/linked/words.lyr) and the
+[calls without a result](../../tests/compiler/coda/linked/clears.lyr) run in the Mac
+Coda tools suite with functions of macOS and
+[a C callee](../../tests/compiler/coda/linked/callee.c).
 The [declaration](../.x/spec/35-abi.md#names-of-targets) promises no callbacks,
 no retained addresses and at most 1 MiB of C stack including callees.
 A function in a framework of macOS says so with the
