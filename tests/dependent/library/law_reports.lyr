@@ -3,9 +3,11 @@ let env.core.(
   proof.(elim, refl),
   universe.(type),
 )
+
 let env.std.(
   proof.numbers.(at_least, at_most, same, compare, compared),
   proof.path.(cong, trans, symm),
+  proof.truth.(either, left, right, by_case),
 )
 
 // Chapter 55, one law in a valid unit. Classify proof bodies first.
@@ -224,8 +226,8 @@ let {pub} qualify : ∀ (n : nat) (r : reference) -> decision (link n r) := opaq
       | f -> no_link (| e -> f (follows n r e))
     ) (matches n (resolve r))
 
-// The ledger of the proof body is an input. A declaration without
-// a body cannot count even if its written type matches exactly.
+// A declaration without a body cannot count even if its written type
+// matches exactly. The audit below classifies definitions by their dependencies.
 let {pub} body : type 0 := (
   | assumption
   | dependent
@@ -442,3 +444,123 @@ let reversed_blocked : link 0 reversed_law -> 1 ≤ 0 :=
 
 let reversed_proof : report (include_proof 0 reversed_law closed empty) = missing :=
   cong report (ignored 0 reversed_law closed empty reversed_blocked)
+
+// A finite unfolding of the checked dependencies of a claim or proof.
+// A leaf is local evidence or the resolved identity of an admitted axiom.
+// Branches include the types and bodies of imported and opaque declarations
+// and inserted arguments. Sharing a subtree does not change reachability.
+let {pub} dependencies : type 0 := (
+  | local_evidence
+  | admitted nat
+  | combine  (dependencies, dependencies)
+)
+
+let {pub} uses : dependencies -> nat -> type 0 := elim (
+  | (d : dependencies) -> nat -> type 0
+) (| n -> 1 ≤ 0) (| m n -> m = n) (| pair a b n -> either (a n) (b n))
+
+let {pub} witness : dependencies -> type 0 :=
+  | d -> (n : nat, uses d n)
+
+let neither :
+  ∀ (a b : dependencies) ->
+    (witness a -> 1 ≤ 0) -> (witness b -> 1 ≤ 0) -> witness (combine (a, b)) -> 1 ≤ 0 :=
+  | a b f g h ->
+    by_case {a := uses a h.0} {b := uses b h.0} {c := 1 ≤ 0} h.1 (| x -> f (h.0, x)) (
+      | y -> g (h.0, y)
+    )
+
+let inspection : dependencies -> type 0 :=
+  | d -> decision (witness d)
+
+let inspect_right :
+  ∀ (a b : dependencies) ->
+    (witness a -> 1 ≤ 0) -> inspection b -> inspection (combine (a, b)) :=
+  | a b f ->
+    elim (
+      | (y : decision (witness b)) -> inspection (combine (a, b))
+    ) (| q -> found_link (q.0, right q.1)) (| g -> no_link (neither a b f g))
+
+let combine_checks :
+  ∀ (a b : dependencies) ->
+    inspection a -> inspection b -> inspection (combine (a, b)) :=
+  | a b x y ->
+    elim (
+      | (x : decision (witness a)) -> inspection (combine (a, b))
+    ) (| p -> found_link (p.0, left p.1)) (| f -> inspect_right a b f y) x
+
+let {pub} audit : ∀ (d : dependencies) -> decision (witness d) := opaque
+  | d ->
+    elim (
+      | (d : dependencies) -> decision (witness d)
+    ) (no_link (| h -> h.1)) (| m -> found_link (m, refl)) (
+      | pair x y -> combine_checks pair.0 pair.1 x y
+    ) d
+
+// A declaration without a body still contributes nothing. Classify only
+// definitions here, combining the claim with the proof before reporting.
+let classify : ∀ {p : type 0} -> decision p -> body := elim (
+  | (d : decision p) -> body
+) (| h -> dependent) (| f -> closed)
+
+let {pub} checked_body : dependencies -> dependencies -> body :=
+  | a b -> classify (audit (combine (a, b)))
+
+let depends_on : ∀ (d : dependencies) -> witness d -> classify (audit d) = dependent :=
+  opaque
+    | d h ->
+      elim (| (x : decision (witness d)) -> classify x = dependent) (| p -> refl) (
+        | f -> elim (| (q : 1 ≤ 0) -> closed = dependent) (f h)
+      ) (audit d)
+
+let independent_of :
+  ∀ (d : dependencies) -> (witness d -> 1 ≤ 0) -> classify (audit d) = closed := opaque
+    | d h ->
+      elim (| (x : decision (witness d)) -> classify x = closed) (
+        | p -> elim (| (q : 1 ≤ 0) -> dependent = closed) (h p)
+      ) (| f -> refl) (audit d)
+
+let {pub} needs_neither :
+  ∀ (a b : dependencies) ->
+    (witness a -> 1 ≤ 0) -> (witness b -> 1 ≤ 0) -> checked_body a b = closed :=
+  | a b f g -> independent_of (combine (a, b)) (neither a b f g)
+
+let {pub} claim_depends :
+  ∀ (a b : dependencies) -> witness a -> checked_body a b = dependent :=
+  | a b h -> depends_on (combine (a, b)) (h.0, left h.1)
+
+let {pub} proof_depends :
+  ∀ (a b : dependencies) -> witness b -> checked_body a b = dependent :=
+  | a b h -> depends_on (combine (a, b)) (h.0, right h.1)
+
+let contribution : body -> status :=
+  | b -> report (include_proof 0 covered b empty)
+
+let {pub} inserted : dependencies := combine (
+  local_evidence,
+  combine (admitted 0, local_evidence),
+)
+
+let {pub} inserted_uses : witness inserted := (0, right (left refl))
+
+let uses_grant : status := contribution (checked_body local_evidence inserted)
+
+let required : uses_grant = conditional := trans (
+  cong contribution (proof_depends local_evidence inserted inserted_uses)
+) conditional_body
+
+let required_by_claim :
+  contribution (checked_body inserted local_evidence) = conditional := trans (
+    cong contribution (claim_depends inserted local_evidence inserted_uses)
+  ) conditional_body
+
+let no_grant : witness local_evidence -> 1 ≤ 0 :=
+  | h -> h.1
+
+let local_body : checked_body local_evidence local_evidence = closed :=
+  needs_neither local_evidence local_evidence no_grant no_grant
+
+let locally_proved :
+  contribution (checked_body local_evidence local_evidence) = proved := trans (
+    cong contribution local_body
+  ) counted_body

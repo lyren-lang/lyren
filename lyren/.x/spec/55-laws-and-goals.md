@@ -184,8 +184,18 @@ contributes to the row. The proof `assumption_ignored` excludes axioms
 even when the written type names the law. For any list of contributions,
 `exact` relates the status to independent counts. A grant needed by the
 claim makes every qualifying proof conditional. A missing proof stays
-missing. The model takes transitive dependencies as input. It does not
-implement the package gate.
+missing.
+
+The model takes a finite tree of resolved dependencies for each claim
+and definition. An admitted axiom has a resolved identity. Local evidence
+adds no assumption. The decision `audit` returns either an identity with
+a path to that axiom or a proof that no such path exists. The proofs
+`claim_depends` and `proof_depends` show that a path on either side makes
+a qualifying definition conditional. The proof `needs_neither` covers
+the case where both trees are free of assumptions. Recovering these
+trees from checked terms and verifying imports remain obligations of
+the [trust ledger](48-mathematical-foundations.md#tracking-and-checking-trust).
+The model does not implement the package gate.
 
 ### What the gate does not say
 
