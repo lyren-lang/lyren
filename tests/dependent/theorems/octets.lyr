@@ -58,19 +58,11 @@ let keeps : term -> term -> type 0 :=
 let {pub} preservation : ∀ (t r : term) -> step t r -> keeps t r := opaque
   | t r k ->
     elim (| (t r : term) (k : step t r) -> keeps t r) (
-      | {m n q z : nat} (e : (modulus * q + z = m + n, z < modulus)) (s : sort)
-        (d : typed (plus (number m, number n)) s) -> (d.0, e.1)
-    ) (
-      | {x r y : term} (k : step x r) (h : keeps x r) (s : sort)
-        (d : typed (plus (x, y)) s) -> (d.0, h octet d.1.0, d.1.1)
-    ) (
-      | {m : nat} {y r : term} (k : step y r) (h : keeps y r) (s : sort)
-        (d : typed (plus (number m, y)) s) -> (d.0, d.1.0, h octet d.1.1)
-    ) (| {x y : term} (s : sort) (d : typed (choose (bit true, x, y)) s) -> d.1.0) (
-      | {x y : term} (s : sort) (d : typed (choose (bit false, x, y)) s) -> d.1.1
-    ) (
-      | {c r x y : term} (k : step c r) (h : keeps c r) (s : sort)
-        (d : typed (choose (c, x, y)) s) -> (h truth d.0, d.1.0, d.1.1)
+      | {m n q z : nat} -> (| e s d -> (d.0, e.1))
+    ) (| {x r y : term} -> (| k h s d -> (d.0, h octet d.1.0, d.1.1))) (
+      | {m : nat} {y r : term} -> (| k h s d -> (d.0, d.1.0, h octet d.1.1))
+    ) (| {x y : term} -> (| s d -> d.1.0)) (| {x y : term} -> (| s d -> d.1.1)) (
+      | {c r x y : term} -> (| k h s d -> (h truth d.0, d.1.0, d.1.1))
     ) k
 
 // A value has the canonical form of its sort.
@@ -95,24 +87,22 @@ let calculate : ∀ (m n : nat) -> moves (plus (number m, number n)) := opaque
     } (parts (m + n) modulus refl, remainder_below (m + n) modulus refl),
   )
 
+let move_at :
+  ∀ (f : term -> term) {x y : term} -> x = y -> moves (f x) -> moves (f y) := opaque
+    | f e p -> elim (| (z : term) (q : x = z) -> moves (f z)) p e
+
 let with_left : ∀ (m : nat) (y : term) -> ready y octet -> moves (plus (number m, y)) :=
   opaque
     | m y q ->
       by_cases (moves (plus (number m, y))) q (
-        | v ->
-          elim (
-            | (z : term) (e : number v.0 = z) -> moves (plus (number m, z))
-          ) (calculate m v.0) v.1
+        | v -> move_at (| z -> plus (number m, z)) v.1 (calculate m v.0)
       ) (| k -> (plus (number m, k.0), second k.1))
 
 let adding : ∀ (x y : term) -> ready x octet -> ready y octet -> moves (plus (x, y)) :=
   opaque
     | x y p q ->
       by_cases (moves (plus (x, y))) p (
-        | v ->
-          elim (
-            | (z : term) (e : number v.0 = z) -> moves (plus (z, y))
-          ) (with_left v.0 y q) v.1
+        | v -> move_at (| z -> plus (z, y)) v.1 (with_left v.0 y q)
       ) (| k -> (plus (k.0, y), first k.1))
 
 let select : ∀ (x y : term) (b : bool) -> moves (choose (bit b, x, y)) :=
@@ -121,10 +111,7 @@ let select : ∀ (x y : term) (b : bool) -> moves (choose (bit b, x, y)) :=
 let choosing : ∀ (c x y : term) -> ready c truth -> moves (choose (c, x, y)) := opaque
   | c x y p ->
     by_cases (moves (choose (c, x, y))) p (
-      | v ->
-        elim (
-          | (z : term) (e : bit v.0 = z) -> moves (choose (z, x, y))
-        ) (select x y v.0) v.1
+      | v -> move_at (| z -> choose (z, x, y)) v.1 (select x y v.0)
     ) (| k -> (choose (k.0, x, y), guard k.1))
 
 let advances : term -> type 0 :=
@@ -213,6 +200,13 @@ let prepend : ∀ (t r : term) (s : sort) -> step t r -> result r s -> result t 
 let within : sort -> nat -> type 0 :=
   | s n -> ∀ (t : term) -> cost t ≤ n -> typed t s -> result t s
 
+let continue_run :
+  ∀ (s : sort) (n : nat) ->
+    within s n ->
+    ∀ (t : term) -> cost t ≤ n + 1 -> typed t s -> moves t -> result t s :=
+  | s n h t b d k ->
+    prepend t k.0 s k.1 (h k.0 (decreases t k.0 k.1 + b) (preservation t k.0 k.1 s d))
+
 let bounded_run : ∀ (s : sort) (n : nat) -> within s n := opaque
   | s n ->
     elim (| (n : nat) -> within s n) (
@@ -223,10 +217,7 @@ let bounded_run : ∀ (s : sort) (n : nat) -> within s n := opaque
     ) (
       | i h t b d ->
         by_cases (result t s) (progress t s d) (| v -> (t, stop, d, v)) (
-          | k ->
-            prepend t k.0 s k.1 (
-              h k.0 (decreases t k.0 k.1 + b) (preservation t k.0 k.1 s d)
-            )
+          continue_run s i h t b d
         )
     ) n
 
@@ -242,10 +233,16 @@ let action : type 0 := (
   | advance term
 )
 
+let sum_step : nat -> action :=
+  | n -> advance (number n)
+
+let choose_arm : term -> term -> bool -> term :=
+  | x y -> elim (| (b : bool) -> term) y x
+
 let after_number : nat -> action -> action :=
   | m ->
     elim (| (a : action) -> action) (
-      | (n : nat) -> advance (number (remainder (m + n) modulus))
+      | (n : nat) -> sum_step (remainder (m + n) modulus)
     ) (| (b : bool) -> stuck) stuck (| (r : term) -> advance (plus (number m, r)))
 
 let sum_action : term -> action -> action -> action :=
@@ -257,7 +254,7 @@ let sum_action : term -> action -> action -> action :=
 let branch_action : term -> term -> action -> action :=
   | x y ->
     elim (| (a : action) -> action) (| (n : nat) -> stuck) (
-      | (b : bool) -> advance (elim (| (b : bool) -> term) y x b)
+      | (b : bool) -> advance (choose_arm x y b)
     ) stuck (| (r : term) -> advance (choose (r, x, y)))
 
 let inspect : term -> action := elim (| (t : term) -> action) (
@@ -266,20 +263,22 @@ let inspect : term -> action := elim (| (t : term) -> action) (
   | (p : (term, term, term)) (c x y : action) -> branch_action p.1.0 p.1.1 c
 )
 
+let sum_agrees :
+  ∀ (m n q z : nat) ->
+    (modulus * q + z = m + n, z < modulus) ->
+    sum_step (remainder (m + n) modulus) = sum_step z := opaque
+      | m n q z e i -> sum_step (only_remainder (m + n) modulus q z e.0 e.1 i)
+
 let follows : ∀ (t r : term) -> step t r -> inspect t = advance r := opaque
   | t r k ->
-    elim (| (t r : term) (k : step t r) -> inspect t = advance r) (
-      | {m n q z : nat} (e : (modulus * q + z = m + n, z < modulus)) -> | i ->
-        advance (number (only_remainder (m + n) modulus q z e.0 e.1 i))
+    elim (
+      | (t r : term) (k : step t r) -> inspect t = advance r
+    ) (| {m n q z : nat} -> sum_agrees m n q z) (
+      | {x r y : term} -> (| k h i -> sum_action y (h i) (inspect y))
     ) (
-      | {x r y : term} (k : step x r) (h : inspect x = advance r) -> | i ->
-        sum_action y (h i) (inspect y)
-    ) (
-      | {m : nat} {y r : term} (k : step y r) (h : inspect y = advance r) -> | i ->
-        after_number m (h i)
+      | {m : nat} {y r : term} -> (| k h i -> after_number m (h i))
     ) (| {x y : term} -> refl) (| {x y : term} -> refl) (
-      | {c r x y : term} (k : step c r) (h : inspect c = advance r) -> | i ->
-        branch_action x y (h i)
+      | {c r x y : term} -> (| k h i -> branch_action x y (h i))
     ) k
 
 // Projecting the successor cancels the advance constructor.
@@ -294,6 +293,47 @@ let {pub} deterministic : ∀ (t r u : term) -> step t r -> step t u -> r = u :=
     elim (
       | (a : action) (e : inspect t = a) -> target t a = u
     ) (| i -> target t (follows t u q i)) (follows t r p)
+
+// At a value the empty run is the only possibility.
+let stationary : ∀ (s : sort) (t v : term) -> runs t v -> value s t -> t = v := opaque
+  | s t v k ->
+    elim (
+      | (t v : term) (k : runs t v) -> value s t -> t = v
+    ) (| {t : term} (w : value s t) -> refl) (
+      | {t r v : term} (p : (step t r, runs r v)) (h : value s r -> r = v)
+        (w : value s t) -> absurd (t = v) (done s t r w p.0)
+    ) k
+
+// Any chosen first step leaves a run to the same final value. A run
+// that stops early at a nonvalue has no such guarantee.
+let suffix : sort -> term -> term -> type 0 :=
+  | s t v -> value s v -> ∀ (r : term) -> step t r -> runs r v
+
+let after_step : ∀ (s : sort) (t v : term) -> runs t v -> suffix s t v := opaque
+  | s t v k ->
+    elim (| (t v : term) (k : runs t v) -> suffix s t v) (
+      | {t : term} (w : value s t) (r : term) (e : step t r) ->
+        absurd (runs r t) (done s t r w e)
+    ) (
+      | {t x v : term} (p : (step t x, runs x v)) (h : suffix s x v) (w : value s v)
+        (r : term) (e : step t r) ->
+          elim (| (a : term) (q : x = a) -> runs a v) p.1 (deterministic t x r p.0 e)
+    ) k
+
+let agrees : sort -> sort -> term -> term -> type 0 :=
+  | a b t u -> value a u -> ∀ (v : term) -> runs t v -> value b v -> u = v
+
+let {pub} unique_value : ∀ (a b : sort) (t u : term) -> runs t u -> agrees a b t u :=
+  opaque
+    | a b t u k ->
+      elim (| (t u : term) (k : runs t u) -> agrees a b t u) (
+        | {t : term} (w : value a t) (v : term) (l : runs t v) (z : value b v) ->
+          stationary a t v l w
+      ) (
+        | {t r u : term} (p : (step t r, runs r u)) (h : agrees a b r u) (w : value a u)
+          (v : term) (l : runs t v) (z : value b v) ->
+            h w v (after_step b t v l z r p.0) z
+      ) k
 
 // The last octet wraps on the next increment.
 let last : nat := 255
@@ -529,3 +569,12 @@ let mixed_sort : infer mixed = none := refused mixed (
     at_most {x := 1} {y := tag s} (| i -> tag (d.1.0 i))
       + at_least {x := 0} {y := tag s} (| i -> tag (d.1.1.0 i))
 )
+
+// No prefix of the run changes what the model infers.
+let {pub} inferred_prefix :
+  ∀ (t u : term) (s : sort) -> infer t = some s -> runs t u -> infer u = some s :=
+  opaque
+    | t u s e k -> accepted u s (safety t u s (from_tree t s (reconstructed t s e)) k).0
+
+let only_zero : ∀ (v : term) -> runs boundary v -> value octet v -> number 0 = v :=
+  unique_value octet octet boundary (number 0) (more (wraps, stop)) (0, refl)

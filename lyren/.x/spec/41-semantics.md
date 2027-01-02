@@ -84,6 +84,11 @@ The function `inspect` computes one action on the raw syntax. By
 induction on steps, `follows` shows that a step to r forces that action
 to be `advance r`. Addition uses uniqueness of the remainder. Projecting
 the successor gives `deterministic` for any two steps from the same term.
+Suppose t steps to r and a run from t reaches a value v. This run cannot
+be empty, since a value cannot step. Its first step must reach r, so
+`after_step` gives a run from r to v. Induction on one run now gives
+`unique_value` for any two runs to values from the same input.
+In particular, every run of 255 + 1 that ends at an octet value ends at 0.
 
 The indexed family `tree s` records the literal bound and the common
 sort of both arms. The proof `erased` types its erasure at s. In the other
@@ -97,7 +102,9 @@ the guard and the other arm. A failed check at the candidate sort rules
 out every sort. The proof `round_trip` shows that inferring after erasure
 returns the original sort. Conversely, `reconstructed` recovers a tree
 from any successful inference, and `inferred_run` gives a finite run to
-a value of the inferred sort. Neither proof requires unique proof terms.
+a value of the inferred sort. At every finite prefix, `inferred_prefix`
+shows that inference still returns the same sort. These results do not
+require unique proof terms.
 
 Replay with `lyr check --dependent tests/dependent/theorems/octets.lyr`.
 [Suite 92](../../../tests/compiler/evidence/theorems.md) also checks the
