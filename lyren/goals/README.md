@@ -163,20 +163,23 @@ go through the editor's JSON quoting. Each program is one main file, and
 
 | File | Size | Budget |
 | --- | --- | --- |
-| `goals.wasm` | about 226 KB | 1 MiB |
+| `goals.wasm` | about 276 KB | 1 MiB |
 | `extension.js` | about 13.5 KB | 16 KiB |
 | `worker.js`, `package.json` | under 1 KB each | 2 KiB each |
 
 ## Package a VSIX
 
 The last two commands pack the directory as `lyren-goals-0.1.0.vsix`,
-about 243 KB, which VS Code, VSCodium, Cursor and Open VSX accept as an
+about 293 KB, which VS Code, VSCodium, Cursor and Open VSX accept as an
 extension package. The packager reads `package.json`, `extension.js`,
-`worker.js` and `goals.wasm` as frames: a decimal byte count, LF and
-exactly that many bytes. It checks every frame against the budgets above
-and requires the wasm1 header before it writes a byte. A count over a
-budget, a missing count, another module version, a short module or a
-trailing byte stops it with no output.
+`worker.js` and `goals.wasm` in that order. Each frame starts with one to
+seven decimal digits and LF, followed by exactly that many bytes. Leading
+zeros count toward the seven digits.
+
+The packager checks every frame against the budgets above and requires the
+wasm1 header before it writes a byte. A count over a budget, an empty or
+malformed count, another module version, a short module or a trailing byte
+stops it with no output.
 
 The archive is a ZIP of stored entries with one fixed time, 1980-01-01,
 so the same files always give the same package. It holds

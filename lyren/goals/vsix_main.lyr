@@ -8,7 +8,6 @@
 // more than the fuel of one MiB.
 let env.memory := 2
 
-let env.core.bool.(true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
@@ -16,14 +15,35 @@ let env.package.crc
 let env.package.vsix.(content_types, package_manifest)
 let env.package.zip.(archive, entry, no_entries, write_archive)
 
+let package_limit    := 2048
+
+let host_limit       := 16384
+
+let worker_limit     := 2048
+
+let module_limit     := 1048576
+
+let max_count_digits := 7
+
+let decimal_base     := 10
+
+let zero_byte        := 48
+
+let line_feed        := 10
+
+let end_of_input     := 4294967295
+
+// Writing outside the byte range traps without starting the archive.
+let invalid_byte := 256
+
 // Installers read extension/package.json. The content types and the
 // manifest come first, as packagers write them.
 let main : u32 -> u32 :=
   | _ -> (
-    let package        := frame 2048;
-    let host           := frame 16384;
-    let worker         := frame 2048;
-    let module         := frame 1048576;
+    let package        := frame package_limit;
+    let host           := frame host_limit;
+    let worker         := frame worker_limit;
+    let module         := frame module_limit;
     let _              := wasm_header module 0;
     let _              := input_end 0;
     let t              := crc.prepare 0;
@@ -39,7 +59,7 @@ let main : u32 -> u32 :=
 
 let frame : u32 -> bytes :=
   | limit -> (
-    let n := frame_count limit (first_digit (read 0)) 1;
+    let n := frame_count limit 0 0;
     frame_fill (alloc n) 0
   )
 
@@ -47,19 +67,17 @@ let frame : u32 -> bytes :=
 let frame_count : u32 -> u32 -> u32 -> u32 :=
   | limit n digits -> (
     let octet := read 0;
-    let digit := octet - 48;
-    match true with
-      | _ when limit < n  -> write 256
-      | _ when octet = 10 -> n
-      | _ when digits = 7 -> write 256
-      | _ when digit < 10 -> frame_count limit (n * 10 + digit) (digits + 1)
-      | _                 -> write 256
+    let digit := octet - zero_byte;
+    match octet with
+      | _ when limit < n -> write invalid_byte
+      | _ when octet = line_feed -> match digits with
+        | 0 -> write invalid_byte
+        | _ -> n
+      | _ when digits = max_count_digits -> write invalid_byte
+      | _ when digit < decimal_base ->
+        frame_count limit (n * decimal_base + digit) (digits + 1)
+      | _                           -> write invalid_byte
   )
-
-let first_digit : u32 -> u32 :=
-  | octet -> match octet with
-    | _ when octet - 48 < 10 -> octet - 48
-    | _                      -> write 256
 
 let frame_fill : bytes -> u32 -> bytes :=
   | buffer i -> match size buffer - i with
@@ -67,8 +85,8 @@ let frame_fill : bytes -> u32 -> bytes :=
     | _ -> (
       let octet := read 0;
       let _     := match octet with
-        | 4294967295 -> write 256
-        | _          -> put (buffer, i, octet);
+        | _ when octet = end_of_input -> write invalid_byte
+        | _                           -> put (buffer, i, octet);
       frame_fill buffer (i + 1)
     )
 
@@ -78,13 +96,13 @@ let wasm_header : bytes -> u32 -> u32 :=
     match i with
       | _ when i = size header -> 0
       | _ when get (module, i) = get (header, i) -> wasm_header module (i + 1)
-      | _                                        -> write 256
+      | _                                        -> write invalid_byte
   )
 
 let input_end : u32 -> u32 :=
   | _ -> match read 0 with
-    | 4294967295 -> 0
-    | _          -> write 256
+    | octet when octet = end_of_input -> 0
+    | _                               -> write invalid_byte
 
 let packed : (bytes, bytes) -> bytes -> bytes -> archive -> archive :=
   | tables name data rest -> entry (name, data, crc.of tables data, rest)

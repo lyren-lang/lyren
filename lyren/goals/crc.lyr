@@ -1,13 +1,35 @@
 // CRC-32 as ZIP stores it: reflected, polynomial 0xEDB88320, starting
 // from all bits set and inverted at the end. S0 has no bitwise operators,
-// so exclusive or walks the bits up to a limit. A sum of two quotients
+// so exclusive or walks each bit of a word. A sum of two quotients
 // can wrap, but wrapping removes 2^32, so each bit's parity survives.
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.deps.editor.common.(save)
 
+let reflected_polynomial := 3988292384
+
+let bits_per_byte        := 8
+
+let binary_radix         := 2
+
+let byte_radix           := 256
+
+let byte_mask            := 255
+
+let half_radix           := 65536
+
+let word_bytes           := 4
+
+let third_byte           := 2
+
+let high_byte            := 3
+
 let {pub} prepare : u32 -> (bytes, bytes) :=
-  | _ -> (byte_xors (alloc 65536) 0, entries (alloc 1024) 0)
+  | _ -> (
+    let pairs := byte_xors (alloc (byte_radix * byte_radix)) 0;
+    let table := entries (alloc (byte_radix * word_bytes)) 0;
+    (pairs, table)
+  )
 
 // Walking bits for every input byte exhausts B0's fuel on a module, so
 // the exclusive or of two bytes comes from a 64 KiB table, row a, column
@@ -17,46 +39,46 @@ let byte_xors : bytes -> u32 -> bytes :=
   | xors i -> match size xors - i with
     | 0 -> xors
     | _ -> (
-      let a     := i / 256;
-      let b     := i % 256;
-      let upper := get (xors, a / 2 * 256 + b / 2);
-      let _     := put (xors, i, upper * 2 + (a + b) % 2);
+      let a     := i / byte_radix;
+      let b     := i % byte_radix;
+      let upper := byte_xor xors (a / binary_radix) (b / binary_radix);
+      let _     := put (xors, i, upper * binary_radix + (a + b) % binary_radix);
       byte_xors xors (i + 1)
     )
 
 // One little-endian word per byte value.
 let entries : bytes -> u32 -> bytes :=
   | table n -> match n with
-    | 256 -> table
-    | _   -> (
-      let _ := save table (n * 4) (entry n 0);
+    | _ when n = byte_radix -> table
+    | _ -> (
+      let _ := save table (n * word_bytes) (entry n 0);
       entries table (n + 1)
     )
 
 // Eight reflected shifts of one byte value through the polynomial.
 let entry : u32 -> u32 -> u32 :=
   | c round -> match round with
-    | 8 -> c
-    | _ -> match c % 2 with
-      | 1 -> entry (xor32 3988292384 (c / 2)) (round + 1)
-      | _ -> entry (c / 2) (round + 1)
+    | _ when round = bits_per_byte -> c
+    | _ -> match c % binary_radix with
+      | 1 -> entry (xor32 reflected_polynomial (c / binary_radix)) (round + 1)
+      | _ -> entry (c / binary_radix) (round + 1)
 
 // The place doubles past bit 31 to zero, which ends a full word.
 let xor32 : u32 -> u32 -> u32 :=
-  | a b -> exclusive a b 1 0 0
+  | a b -> exclusive a b 1 0
 
-let exclusive : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | a b place limit result -> match limit - place with
+let exclusive : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b place result -> match place with
     | 0 -> result
     | _ -> (
-      let bit := (a / place + b / place) % 2;
-      exclusive a b (place * 2) limit (result + bit * place)
+      let bit := (a / place + b / place) % binary_radix;
+      exclusive a b (place * binary_radix) (result + bit * place)
     )
 
 // Inverting each byte is 255 minus it, which never borrows. Only the
 // first n bytes of data count, so a reader need not copy its input.
 let {pub} prefix : (bytes, bytes) -> bytes -> u32 -> u32 :=
-  | tables data n -> extend tables data 0 n 255 255 255 255
+  | tables data n -> extend tables data 0 n byte_mask byte_mask byte_mask byte_mask
 
 // The running value is four bytes, low first. Shifting it right by eight
 // moves each byte down one place, then the table word for the low byte
@@ -64,21 +86,21 @@ let {pub} prefix : (bytes, bytes) -> bytes -> u32 -> u32 :=
 let extend : (bytes, bytes) -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | tables data i end c0 c1 c2 c3 -> match end - i with
       | 0 -> (
-        let low  := 255 - c0 + (255 - c1) * 256;
-        let high := 255 - c2 + (255 - c3) * 256;
-        low + high * 65536
+        let low  := byte_mask - c0 + (byte_mask - c1) * byte_radix;
+        let high := byte_mask - c2 + (byte_mask - c3) * byte_radix;
+        low + high * half_radix
       )
       | _ -> (
         let (xors, table) := tables;
-        let at := byte_xor xors c0 (get (data, i)) * 4;
+        let at := byte_xor xors c0 (get (data, i)) * word_bytes;
         let n0 := byte_xor xors (get (table, at)) c1;
         let n1 := byte_xor xors (get (table, at + 1)) c2;
-        let n2 := byte_xor xors (get (table, at + 2)) c3;
-        extend tables data (i + 1) end n0 n1 n2 (get (table, at + 3))
+        let n2 := byte_xor xors (get (table, at + third_byte)) c3;
+        extend tables data (i + 1) end n0 n1 n2 (get (table, at + high_byte))
       )
 
 let byte_xor : bytes -> u32 -> u32 -> u32 :=
-  | xors a b -> get (xors, a * 256 + b)
+  | xors a b -> get (xors, a * byte_radix + b)
 
 let {package} of : (bytes, bytes) -> bytes -> u32 :=
   | tables data -> prefix tables data (size data)
