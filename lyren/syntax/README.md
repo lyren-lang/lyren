@@ -185,7 +185,11 @@ limits in one program and measures [small-file cost](../../.x/bench/syntax_limit
 
 ## Not yet
 
-- Missing: declared precedence graphs, range operator `..` (`s[i..j]` errors on `..`), full Unicode identifier properties ([names.md](../elaborate/names.md)), width/alignment in `syntax` itself (handled by [`lyr fmt`](../fmt/README.md#lyren) via [width.md](../fmt/width.md) and [alignment](../fmt/README.md#alignment)).
+- Missing: declared precedence graphs, range operator `..` outside an index (`1..3`
+  errors, while `xs[i..j]` parses), full Unicode identifier properties
+  ([names.md](../elaborate/names.md)), width/alignment in `syntax` itself (handled by
+  [`lyr fmt`](../fmt/README.md#lyren) via [width.md](../fmt/width.md) and
+  [alignment](../fmt/README.md#alignment)).
 - Downstream support: hover uses literal/numeral decoders (evaluator [rounds numerals
   itself](../interpret/floats.md)); checker types holes, escapes,
   [`char`](../elaborate/characters.md), [arrays](../elaborate/arrays.md), comparison
