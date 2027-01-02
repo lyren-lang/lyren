@@ -12,6 +12,10 @@
 //      (or `i` comes from load8/load16/small mask).
 //   5. Dynamic array ends: if `base < size`, `base + zext(len) * stride <= size`, and
 //      `idx <u len`, then `base + zext(idx) * stride (+ small_d)` is in-bounds/guard-safe.
+//      `idx + c <u len` says the same of idx if `idx + c` cannot wrap.
+//
+// A fact holds behind the one edge into a block. Edges back to the first block of a loop do not
+// count, since they come from blocks that it dominates. Both sides of an `and` hold if it does.
 //
 // Scratch layout inside tables.lists (49,152 B):
 //   [0..16384) dom/cur, [16384..24576) in_deg, [24576..40960) off_dom/min,
@@ -28,6 +32,8 @@ let env.package.graph.code
 let env.package.graph.flow
 
 let env.package.machine.constants
+
+let env.package.machine.wide_terms.(scaled_u32, sum_parts)
 
 let env.package.machine.tables
 
@@ -94,7 +100,7 @@ let scan : bytes -> u32 -> u32 -> u32 :=
       let v    := flow.first_value b n + cells.load b list;
       let _    := defs b (code.after_list b list) last v;
       let (way, left) := code.first_edge b last;
-      let _ := edges b way left;
+      let _ := edges b n way left;
       scan b reached (k + 1)
     )
 
@@ -109,17 +115,21 @@ let defs : bytes -> u32 -> u32 -> u32 -> u32 :=
       defs b next stop w
     )
 
-let edges : bytes -> u32 -> u32 -> u32 :=
-  | b way left -> match left with
+// An edge back to the first block of a loop does not count. What the one edge into the loop
+// says is about values from in front of it, which stay the same in each turn.
+let edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n way left -> match left with
     | 0 -> 0
     | _ -> (
       let target := cells.load b way;
       let prev   := cells.load b (in_deg target);
-      let _      := match prev < 2 with
-        | true  -> cells.store b (in_deg target) (prev + 1)
-        | false -> 0;
+      let _      := match flow.dominates b target n with
+        | true  -> 0
+        | false -> match prev < 2 with
+          | true  -> cells.store b (in_deg target) (prev + 1)
+          | false -> 0;
       let (following, rest) := code.next_edge b way left;
-      edges b following rest
+      edges b n following rest
     )
 
 let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -192,6 +202,11 @@ let learn_cond : bytes -> u32 -> u32 -> u32 :=
           | 1 -> learn_i64_lt b n lhs rhs
           | _ -> 0
       )
+      // Both hold, since a comparison is 0 or 1. Nothing is learned from other words.
+      | 8  -> (
+        let _ := cells.load b (def + 2) |> learn_cond b n;
+        cells.load b (def + 4) |> learn_cond b n
+      )
       | _  -> 0
 
 let learn_i64_lt : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -259,62 +274,6 @@ let try_record_end : bytes -> u32 -> u32 -> u32 -> bool :=
       )
   )
 
-// Recognize `zext(i)` (stride 1), `zext(i) * k` (1 <= k <= 65536), or
-// `zext(i) << s` (1 <= s <= 16). Returns `(i, stride)` or `(0, 0)`.
-let scaled_u32 : bytes -> u32 -> (u32, u32) :=
-  | b v -> match constants.definition b v with
-    | 0   -> (0, 0)
-    | def -> match code.operation b def + 256 * code.type b def with
-      | 275 -> (cells.load b (def + 2), 1)
-      | 259 -> scaled_mul b (cells.load b (def + 2)) (cells.load b (def + 4))
-      | 267 -> scaled_shl b (cells.load b (def + 2)) (cells.load b (def + 4))
-      | _   -> (0, 0)
-
-let scaled_mul : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b x y -> match small_stride b y with
-    | 0 -> match small_stride b x with
-      | 0 -> (0, 0)
-      | k -> match zext_src b y with
-        | 65535 -> (0, 0)
-        | src   -> (src, k)
-    | k -> match zext_src b x with
-      | 65535 -> (0, 0)
-      | src   -> (src, k)
-
-let scaled_shl : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b x y -> match constants.is_known b y with
-    | false -> (0, 0)
-    | true  -> (
-      let s := constants.low b y % 64;
-      match s with
-        | 0             -> (0, 0)
-        | _ when 16 < s -> (0, 0)
-        | _ -> match zext_src b x with
-          | 65535 -> (0, 0)
-          | src   -> (src, pow2 s)
-    )
-
-let pow2 : u32 -> u32 :=
-  | s -> match s with
-    | 0 -> 1
-    | _ -> 2 * pow2 (s - 1)
-
-let small_stride : bytes -> u32 -> u32 :=
-  | b v -> match constants.is_known b v with
-    | false -> 0
-    | true  -> match constants.high b v with
-      | 0 -> match constants.low b v with
-        | lo when 65536 < lo -> 0
-        | lo                 -> lo
-      | _ -> 0
-
-let zext_src : bytes -> u32 -> u32 :=
-  | b v -> match constants.definition b v with
-    | 0   -> 65535
-    | def -> match code.operation b def with
-      | 19 -> cells.load b (def + 2)
-      | _  -> 65535
-
 let branch : bytes -> u32 -> u32 -> u32 :=
   | b n last -> match code.operation b last with
     | 24 -> (
@@ -322,19 +281,17 @@ let branch : bytes -> u32 -> u32 -> u32 :=
       match constants.definition b c with
         | 0   -> 0
         | def -> match code.operation b def with
-          | 16 -> (
-            let count := cells.load b (last + 4);
-            switch_arms b n c (last + 6) count 0
-          )
+          | 16 -> switch_arms b n c (last + 6) (cells.load b (last + 4)) 0
+          | 8  -> switch_arms b n c (last + 6) (cells.load b (last + 4)) 0
           | _  -> 0
     )
     | _  -> 0
 
 let switch_arm_learn : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n c target -> match cells.load b (in_deg target) with
-    | 1 when target = n -> 0
-    | 1                 -> learn_cond b target c
-    | _                 -> 0
+    | 1 when flow.dominates b target n -> 0
+    | 1 -> learn_cond b target c
+    | _ -> 0
 
 let switch_arms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n c at left saw_zero -> match left with
@@ -659,8 +616,22 @@ let has_lt_var : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       | false -> has_lt_var b n idx len (left - 1)
 
 let lt_var_row : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b n idx len row -> match cells.load b (row + 2) = idx with
+  | b n idx len row -> match cells.load b (row + 4) = len with
     | false -> false
-    | true  -> match cells.load b (row + 4) = len with
-      | true  -> dom_reaches b (cells.load b row) n
+    | true  -> match dom_reaches b (cells.load b row) n with
       | false -> false
+      | true  -> match cells.load b (row + 2) with
+        | x when x = idx -> true
+        | x              -> is_later b n idx x
+
+// Whether idx is at most x because both add a literal to one value, as i and i + 2 do. That
+// holds if the larger sum does not wrap.
+let is_later : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n idx x -> (
+    let (root, far)  := sum_parts b x;
+    let (from, more) := sum_parts b idx;
+    match true with
+      | _ when far < more + 1 -> false
+      | _ when root = from    -> src_at_most b n root (4294967295 - far)
+      | _                     -> false
+  )

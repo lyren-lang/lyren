@@ -1,0 +1,318 @@
+// Find the accesses of a loop that need no guard of their own in a wide memory.
+//
+// Such a memory has addresses of 64 bits, so a lowerer compares each one with the end of the
+// memory. An element of a vec has the address `base + index * k`, where the base and the
+// length stay the same in the loop, and the index is below the length. Two questions in front
+// of the loop answer for all of them, a *fence*:
+//
+//   base < size        base + length * k < size + 1
+//
+// The copy of the loop behind them has no guards, see wide_guard.lyr of the machine, which
+// proves each access on its own and trusts nothing from here. The loop as it was stays for a
+// run where one of them does not hold. So a trap comes where it came before, and if the loop
+// never gets to the access, none comes. partings.lyr chooses the loops.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.stand
+
+let env.package.graph.stand.(constant_low, is_constant)
+
+let env.package.graph.limits
+
+let env.package.graph.assured
+
+let env.package.graph.overlaps
+
+let env.package.graph.memory_versions
+
+// How many fences the loop has, and eight bytes for each: the base, one more than the value
+// that the index is below or 0 for an index of 16 bits, and the factor in four bytes. They
+// stand behind the tables of nearest.lyr.
+let {pub} count := overlaps.tables_end + 12
+
+let {pub} row : u32 -> u32 :=
+  | k -> count + 4 + 8 * k
+
+let most := 4
+
+// How many sums lead from an address to its base, and how many blocks above an access can
+// have the comparison of its index.
+let most_steps  := 3
+
+let most_above  := 8
+
+let most_factor := 65536
+
+// The region behind the memory takes what a literal adds.
+let {pub} finds : bytes -> u32 -> bool :=
+  | b h -> (
+    let _     := cells.store b count 0;
+    let first := assured.first_of b h;
+    let _     := each_block b h first (first + flow.weight b h);
+    0 < cells.load b count
+  )
+
+let each_block : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h k stop -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let n := flow.nth b (flow.order b 0) k;
+      let _ := match limits.is_inside b h n with
+        | false -> 0
+        | true  ->
+          accesses b h n (flow.start b n |> code.after_list b) (flow.ending b n);
+      each_block b h (k + 1) stop
+    )
+
+let accesses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h n at last -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let op    := code.operation b at;
+      let width := code.width_of_load b at + memory_versions.store_width op;
+      let _     := match width with
+        | 0 -> false
+        | _ -> element b h n (cells.load b (at + 2)) most_steps;
+      accesses b h n (code.after b at) last
+    )
+
+// Note the fence of an address if it is an element of something that stays the same.
+let element : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h n p left -> (
+    let d := stand.definition b p;
+    match stand.is_operation b d 257 with
+      | false -> false
+      | true  -> (
+        let x := cells.load b (d + 2);
+        let y := cells.load b (d + 4);
+        match from_base b h n x y left with
+          | true  -> true
+          | false -> from_base b h n y x left
+      )
+  )
+
+let from_base : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h n base away left -> match true with
+    | _ when is_constant b away    -> match left with
+      | 0 -> false
+      | _ -> element b h n base (left - 1)
+    | _ when is_fenceable b h base -> index_of b away |> in_row b h n base
+    | _                            -> false
+
+let in_row : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> bool :=
+  | b h n base (i, factor) -> match factor with
+    | 0 -> false
+    | _ when is_short b i -> note b base 0 factor
+    | _ -> match below b h n i most_above with
+      | 0 -> false
+      | y -> note b base y factor
+
+// A base below 2^32 is inside anyway.
+let is_fenceable : bytes -> u32 -> u32 -> bool :=
+  | b h v -> match homes.block b v |> limits.is_inside b h with
+    | true  -> false
+    | false -> match is_constant b v with
+      | true  -> false
+      | false -> misses (stand.is_operation b (stand.definition b v) 19)
+
+// The word of 32 bits in `zext i`, `zext i * k` or `zext i << s`, and the factor or 0.
+let index_of : bytes -> u32 -> (u32, u32) :=
+  | b v -> (
+    let d := stand.definition b v;
+    match d with
+      | 0 -> (0, 0)
+      | _ -> (
+        let x := cells.load b (d + 2);
+        let y := cells.load b (d + 4);
+        match cells.load b d with
+          | 19  -> (x, 1)
+          | 259 -> match is_constant b y with
+            | true  -> times b x (constant_low b y)
+            | false -> (0, 0)
+          | 267 -> match is_constant b y with
+            | true  -> times b x (power (constant_low b y))
+            | false -> (0, 0)
+          | _   -> (0, 0)
+      )
+  )
+
+// Two to this power, or 0 if no factor is as large.
+let power : u32 -> u32 :=
+  | s -> match s with
+    | 0             -> 1
+    | _ when 16 < s -> 0
+    | _             -> 2 * power (s - 1)
+
+let times : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v factor -> (
+    let d := stand.definition b v;
+    match stand.is_operation b d 19 with
+      | false -> (0, 0)
+      | true  -> match factor - 1 < most_factor with
+        | true  -> (cells.load b (d + 2), factor)
+        | false -> (0, 0)
+  )
+
+// Whether the index has 16 bits at most.
+let is_short : bytes -> u32 -> bool :=
+  | b i -> (
+    let d := stand.definition b i;
+    match d with
+      | 0 -> false
+      | _ -> match cells.load b d with
+        | 8  -> match is_constant b (cells.load b (d + 4)) with
+          | true  -> constant_low b (cells.load b (d + 4)) < 65536
+          | false -> false
+        | 27 -> true
+        | 40 -> true
+        | _  -> false
+  )
+
+// A switch above the access says that the index is below a value that stays the same. It may
+// also say so of a later index, as `i + 2 < n` does for i.
+let below : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h p i left -> match left with
+    | 0            -> 0
+    | _ when p = h -> 0
+    | _ -> match limits.told b p |> covers b h i with
+      | 0 -> below b h (flow.parent b p) i (left - 1)
+      | y -> y
+
+let covers : bytes -> u32 -> u32 -> limits.answer -> u32 :=
+  | b h i it -> match it with
+    | limits.silent -> 0
+    | limits.apart (x, y, gap) -> (
+      let (from, more) := parts b i;
+      let (root, far)  := parts b x;
+      match true with
+        | _ when gap = 0              -> 0
+        | _ when misses (root = from) -> 0
+        | _ when far < more           -> 0
+        | _ when is_constant b y      -> 0
+        | _ when homes.block b y |> limits.is_inside b h -> 0
+        | _                                              -> y + 1
+    )
+
+// A value as a sum of another one and a short literal.
+let parts : bytes -> u32 -> (u32, u32) :=
+  | b v -> (
+    let d := stand.definition b v;
+    match stand.is_operation b d 1 with
+      | false -> (v, 0)
+      | true  -> match is_constant b (cells.load b (d + 4)) with
+        | false -> (v, 0)
+        | true  -> match constant_low b (cells.load b (d + 4)) with
+          | c when c < 65536 -> (cells.load b (d + 2), c)
+          | _                -> (v, 0)
+  )
+
+// A loop with more fences than the table has keeps the guards of the others.
+let note : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b base y factor -> (
+    let some := cells.load b count;
+    match is_there b base y factor some with
+      | true  -> true
+      | false -> match some with
+        | _ when some = most -> false
+        | _ -> (
+          let _ := cells.store b (row some) base;
+          let _ := cells.store  b (row some + 2) y;
+          let _ := cells.store4 b (row some + 4) factor;
+          let _ := cells.store b count (some + 1);
+          true
+        )
+  )
+
+let is_there : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b base y factor left -> match left with
+    | 0 -> false
+    | _ -> (
+      let at   := row (left - 1);
+      let same := match cells.load b at = base with
+        | false -> false
+        | true  -> match cells.load b (at + 2) = y with
+          | false -> false
+          | true  -> cells.load4 b (at + 4) = factor;
+      match same with
+        | true  -> true
+        | false -> is_there b base y factor (left - 1)
+    )
+
+// If a block behind the loop reads a value from it, the copy leaves through the first block of
+// the old loop, which asks the same once more. So no step of that turn may have done anything
+// yet. Here these are the blocks from the first one on with one way each that stays inside.
+let {pub} can_return : bytes -> u32 -> bool -> bool :=
+  | b h is_read -> match is_read with
+    | false -> true
+    | true  -> quiet_from b h h
+
+let quiet_from : bytes -> u32 -> u32 -> bool :=
+  | b h n -> (
+    let last := flow.ending b n;
+    let (way, left) := code.first_edge b last;
+    match is_quiet b (flow.start b n |> code.after_list b) last with
+      | false -> stays_in b h (assured.first_of b n) (flow.weight b n)
+      | true  -> match only_way b h way left 0 with
+        | 0    -> stays_in b h (assured.first_of b n + 1) (flow.weight b n - 1)
+        | next -> quiet_from b h (next - 1)
+  )
+
+let is_quiet : bytes -> u32 -> u32 -> bool :=
+  | b at last -> match at with
+    | _ when at = last -> true
+    | _ -> match assured.is_silent b at with
+      | false -> false
+      | true  -> is_quiet b (code.after b at) last
+
+// One more than the only block of the loop that these edges lead to, or 0 if there are
+// several or if it is the first one.
+let only_way : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h way left found -> match left with
+    | 0 -> found
+    | _ -> (
+      let n := cells.load b way;
+      let (following, rest) := code.next_edge b way left;
+      match true with
+        | _ when misses (limits.is_inside b h n) -> only_way b h following rest found
+        | _ when n = h         -> 0
+        | _ when found = 0     -> only_way b h following rest (n + 1)
+        | _ when found = n + 1 -> only_way b h following rest found
+        | _                    -> 0
+    )
+
+// Whether none of so many blocks in the order of flow.lyr leaves the loop.
+let stays_in : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h k left -> match left with
+    | 0 -> true
+    | _ -> (
+      let n := flow.nth b (flow.order b 0) k;
+      match limits.is_inside b h n with
+        | false -> stays_in b h (k + 1) (left - 1)
+        | true  -> (
+          let (way, some) := flow.ending b n |> code.first_edge b;
+          match all_inside b h way some with
+            | true  -> stays_in b h (k + 1) (left - 1)
+            | false -> false
+        )
+    )
+
+let all_inside : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h way left -> match left with
+    | 0 -> true
+    | _ -> match cells.load b way |> limits.is_inside b h with
+      | false -> false
+      | true  -> (
+        let (following, rest) := code.next_edge b way left;
+        all_inside b h following rest
+      )

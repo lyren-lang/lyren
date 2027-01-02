@@ -1,0 +1,75 @@
+// What an address of a wide memory is made of, for the proofs of wide_guard.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.machine.constants
+
+// Recognize `zext(i)` (stride 1), `zext(i) * k` (1 <= k <= 65536), or
+// `zext(i) << s` (1 <= s <= 16). Returns `(i, stride)` or `(0, 0)`.
+let {pub} scaled_u32 : bytes -> u32 -> (u32, u32) :=
+  | b v -> match constants.definition b v with
+    | 0   -> (0, 0)
+    | def -> match code.operation b def + 256 * code.type b def with
+      | 275 -> (cells.load b (def + 2), 1)
+      | 259 -> scaled_mul b (cells.load b (def + 2)) (cells.load b (def + 4))
+      | 267 -> scaled_shl b (cells.load b (def + 2)) (cells.load b (def + 4))
+      | _   -> (0, 0)
+
+let scaled_mul : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b x y -> match small_stride b y with
+    | 0 -> match small_stride b x with
+      | 0 -> (0, 0)
+      | k -> match zext_src b y with
+        | 65535 -> (0, 0)
+        | src   -> (src, k)
+    | k -> match zext_src b x with
+      | 65535 -> (0, 0)
+      | src   -> (src, k)
+
+let scaled_shl : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b x y -> match constants.is_known b y with
+    | false -> (0, 0)
+    | true  -> (
+      let s := constants.low b y % 64;
+      match s with
+        | 0             -> (0, 0)
+        | _ when 16 < s -> (0, 0)
+        | _ -> match zext_src b x with
+          | 65535 -> (0, 0)
+          | src   -> (src, pow2 s)
+    )
+
+let pow2 : u32 -> u32 :=
+  | s -> match s with
+    | 0 -> 1
+    | _ -> 2 * pow2 (s - 1)
+
+let small_stride : bytes -> u32 -> u32 :=
+  | b v -> match constants.is_known b v with
+    | false -> 0
+    | true  -> match constants.high b v with
+      | 0 -> match constants.low b v with
+        | lo when 65536 < lo -> 0
+        | lo                 -> lo
+      | _ -> 0
+
+let zext_src : bytes -> u32 -> u32 :=
+  | b v -> match constants.definition b v with
+    | 0   -> 65535
+    | def -> match code.operation b def with
+      | 19 -> cells.load b (def + 2)
+      | _  -> 65535
+
+// A word of 32 bits as the sum of another one and a literal, which can wrap.
+let {pub} sum_parts : bytes -> u32 -> (u32, u32) :=
+  | b v -> match constants.definition b v with
+    | 0   -> (v, 0)
+    | def -> match cells.load b def with
+      | 1 -> match constants.is_known b (cells.load b (def + 4)) with
+        | true  -> (cells.load b (def + 2), constants.low b (cells.load b (def + 4)))
+        | false -> (v, 0)
+      | _ -> (v, 0)

@@ -233,9 +233,12 @@ footprint was unchanged in this run. The object grew from 9,094 to
 
 [hoist.lyr](hoist.lyr) can move an ordinary scalar load from a loop
 body to an unconditional preheader, even when the loop can run zero
-times. The address must be an i32 literal. Add the width minus one,
+times. The address must be a literal. Add the width minus one,
 reject unsigned wrap and compare the last byte's page to the declared
-page count. This also works at the [4 GiB limit](../.x/spec/semantics.md).
+page count. This also works at the [4 GiB limit](../.x/spec/semantics.md). A memory with more
+than 65,536 pages has addresses of 64 bits. Every literal below 2^32 is inside there, and a
+greater one stays in the loop, as in
+[wide_headers](../../tests/compiler/coda/graph/modules/wide_headers.coda).
 
 [steady.lyr](steady.lyr) checks the loop members for calls and memory
 changes in one walk. A call blocks ordinary hoisting, unless it is a

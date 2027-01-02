@@ -24,6 +24,8 @@ let env.package.graph.overlaps
 
 let env.package.graph.nearest
 
+let env.package.graph.fences
+
 // A loop has at most so many blocks, and its code so many bytes.
 let most_blocks := 16
 
@@ -32,12 +34,9 @@ let most_bytes  := 1024
 // Choose the loops that get a copy. Return how many.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values -> match true with
-    | _ when 0 < get (b, places.has_owned)       -> 0
-    | _ when 0 < get (b, places.wide_memory)     -> 0
-    | _ when 0 < get (b, places.threads)         -> 0
-    // A distance needs the first bit.
-    | _ when 32768 < cells.load4 b places.memory -> 0
-    | _ when assured.survey b reached count = 0  -> 0
+    | _ when 0 < get (b, places.has_owned) -> 0
+    | _ when must_stay b -> 0
+    | _ when assured.survey b reached count = 0 -> 0
     | _ -> (
       let found := each_loop b reached 0 0 count values;
       let _     := cells.store b assured.loop_count found;
@@ -48,6 +47,26 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
           found
         )
     )
+
+// Once the headers of the vecs stand in front of a loop, a wide memory has one question for
+// all accesses of it, see fences.lyr. So `hoist` asks for that first, and what the question
+// takes can still move out of a loop around it later.
+let {pub} fence_off : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match is_wide b with
+    | true  -> function b reached count values
+    | false -> 0
+
+// A fence asks about values only. But a distance needs the first bit of 32, and another
+// thread could change what the loads give.
+let must_stay : bytes -> bool :=
+  | b -> match is_wide b with
+    | true  -> false
+    | false -> match get (b, places.threads) with
+      | 0 -> 32768 < cells.load4 b places.memory
+      | _ -> true
+
+let is_wide : bytes -> bool :=
+  | b -> 0 < get (b, places.wide_memory)
 
 let each_loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reached k found blocks values -> match k with
@@ -122,7 +141,8 @@ let new_values : bytes -> u32 -> u32 :=
     let spans  := cells.load b overlaps.span_count;
     let most   := 4 * cells.load b nearest.count + 1;
     let tests  := most + 6 * groups + 10 * spans + 9 * groups * spans;
-    cells.load b (flow.start b h) + 3 * cells.load b overlaps.read_count + tests
+    let walls  := 9 * cells.load b fences.count;
+    cells.load b (flow.start b h) + 3 * cells.load b overlaps.read_count + tests + walls
       + cells.load4 b assured.values_there
   )
 
@@ -131,15 +151,27 @@ let {pub} looks : bytes -> u32 -> bool :=
   | b h -> (
     let _ := assured.looks b h;
     let _ := cells.store b assured.gone_count 0;
+    let _ := cells.store b fences.count 0;
     match true with
       | _ when most_blocks < cells.load b assured.blocks_there -> false
       | _ when most_bytes < cells.load4 b assured.bytes_there  -> false
-      | _ when 0 < cells.load b assured.calls_there            -> false
-      | _ when misses (assured.leaves b h) -> false
+      | _ when is_wide b -> fenced b h
+      | _ when misses (assured.leaves b h)          -> false
+      | _ when 0 < cells.load b assured.calls_there -> false
       | _ -> (
         let found := overlaps.finds b h;
         match nearest.find b h with
           | 0 -> found
           | _ -> true
       )
+  )
+
+// The tables of the other rules are empty then. A call changes nothing that a fence says.
+let fenced : bytes -> u32 -> bool :=
+  | b h -> (
+    let _ := overlaps.forget b;
+    let _ := cells.store b nearest.count 0;
+    match assured.ends_in_old b h |> fences.can_return b h with
+      | true  -> fences.finds b h
+      | false -> false
   )

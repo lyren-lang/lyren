@@ -58,6 +58,42 @@ the [bounds of the index](bounds.md#scalar-evolution) come from there.
 
 A loop of two blocks is left, which [abreast](vectors.md#loops-in-lanes) can put in lanes.
 
+## A fence for a wide memory
+
+A memory with more than 65,536 pages has addresses of 64 bits, so a lowerer compares each
+one with the end of the memory. An element of a vec is at `base + index × k`. If the base and
+the length stay the same in the loop and the index is below the length, two questions in
+front of it answer for every turn. [fences.lyr](fences.lyr) finds them:
+
+```text
+base <u size        base + zext length × k <u size + 1
+```
+
+An index of 16 bits, as in `i & 15`, only needs the first one: 65,536 elements of at most
+64 KiB end within the 4 GiB that no program can touch behind the memory. The test of the
+index may also be about a later one, as `i + 2 <u length` is. A loop can have four fences.
+
+The copy has the same accesses. That a guard is not needed there is for
+[wide_guard.lyr](../machine/wide_guard.lyr) to prove, which trusts nothing from here. If a
+question says no, the loop as it was runs, so a trap comes at the same access, behind the
+same effects, or not at all if the loop never gets there. That also allows calls and stores
+in the loop.
+
+If a block behind the loop reads one of its values, the copy ends in the old loop, whose
+first block asks the same again. An exit from a later block can do so too if nothing of that
+turn could be told from outside: each block up to it has one way that stays in the loop, and
+only computes.
+
+`hoist` asks for fences first and then moves what they take, so the questions of an inner
+loop can leave the outer one. The distances and limits above need addresses of 32 bits, so a
+wide memory has only fences. [fences.coda](../../tests/compiler/coda/graph/modules/fences.coda)
+has a loop for each rule. Three of them get no copy: `unread_length` reads before it asks,
+`told_late` writes before it leaves, and `split_late` has two ways to its exit.
+
+The program of [#10850](https://github.com/lyren-lang/lyren/issues/10850) with
+`--memory 8192` takes 638 million instructions on x86-64 instead of 1,168 million, counted
+in QEMU. No time was measured there.
+
 ## Which loops
 
 [partings.lyr](partings.lyr) takes loops without others inside, with up to 16 blocks and
