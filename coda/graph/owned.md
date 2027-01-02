@@ -125,7 +125,7 @@ A look at a grant, a fact, a freed object or an instruction is one more unit of 
 [work](README.md#refusals) for a module. A question about a bound looks at all facts that
 hold there, at least twice. A function has at most 32,768 sums, 65,536 facts and 8,192
 objects, and a state 256 ranges. More than that is `unsupported size`. The tables stand
-behind those of all other tools, so `verify` takes 13 MiB.
+behind those of all other tools, so `verify` takes 32 MiB.
 
 An export can take and give the types of F2. Each module that
 [suite 82](../../tests/compiler/coda/ownership/README.md) draws and `verify` accepts has to
