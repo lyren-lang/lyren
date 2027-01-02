@@ -19,11 +19,23 @@ let sep_data_offset : bytes -> u32 :=
 let sep_text_room : bytes -> u32 :=
   | f -> load_word f fr_sep_text_room_off
 
+let sep_root_mode : bytes -> u32 :=
+  | o -> load_word o out_sep_root_off % 4
+
+let sep_asked_workers : bytes -> u32 :=
+  | o -> load_word o out_sep_root_off / 4
+
+let sep_is_root : bytes -> bool :=
+  | f -> load_word f fr_sep_off % 2 = 1
+
 let sep_begin_module : bytes -> bytes -> u32 :=
   | o f -> (
-    let own := load_word o out_sep_off * (load_word o out_sep_mod_off + 1);
-    let _   := store_word f fr_sep_off own;
-    let _   := store_word f fr_sep_data_off (load_word o out_sep_data_off);
+    let root_bit := match 0 < sep_root_mode o with
+      | true  -> 1
+      | false -> 0;
+    let own := load_word o out_sep_off * ((load_word o out_sep_mod_off + 1) * 2 + root_bit);
+    let _ := store_word f fr_sep_off own;
+    let _ := store_word f fr_sep_data_off (load_word o out_sep_data_off);
     store_word f fr_sep_text_room_off (load_word o out_sep_text_room_off)
   )
 
@@ -31,11 +43,12 @@ let sep_begin_module : bytes -> bytes -> u32 :=
 //   [0]     'O' (already consumed by coda_load_input)
 //   [1]     target byte ('E' Linux x64, 'A' Linux arm64, 'M' macOS arm64, else 0)
 //   [2..5]  u32 LE mod_id
-//   [6]     u8  is_root (0 or 1)
+//   [6]     u8  is_root (0 = provider, 1 = root, 2 = root workers query)
 //   [7..10] u32 LE data_off (4-byte aligned offset inside shared text pool)
 //   [11..14] u32 LE text_room (total shared text pool reservation across modules)
 //   [15..18] u32 LE pages (shared memory pages, 0 = default req_prog_default_pages)
-//   [19..]  marked image (LCM4) + tree image (LTI7)
+//   [19..22] u32 LE workers (shared fr_workers_off from root, 0 if none)
+//   [23..]  marked image (LCM4) + tree image (LTI7)
 let sep_load_input : bytes -> bytes -> bytes -> (u32, u32) :=
   | b e o -> (
     let tbyte  := read 0;
@@ -49,10 +62,11 @@ let sep_load_input : bytes -> bytes -> bytes -> (u32, u32) :=
     let data_off  := read_image_word 0;
     let text_room := read_image_word 0;
     let pages     := read_image_word 0;
-    let _         := store_word o out_target_off   target;
-    let _         := store_word o out_sep_off      1;
-    let _         := store_word o out_sep_mod_off  mod_id;
-    let _         := store_word o out_sep_root_off is_root;
+    let workers   := read_image_word 0;
+    let _         := store_word o out_target_off  target;
+    let _         := store_word o out_sep_off     1;
+    let _         := store_word o out_sep_mod_off mod_id;
+    let _         := store_word o out_sep_root_off (is_root + workers * 4);
     let _         := store_word o out_sep_data_off data_off;
     let _         := store_word o out_sep_text_room_off text_room;
     let _         := store_word o out_deep_off 1;
@@ -211,7 +225,7 @@ let sep_run_object : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     | true  -> 0
     | false -> (
       let _       := sep_enqueue_exports b e o f first;
-      let is_root := load_word o out_sep_root_off;
+      let is_root := sep_root_mode o;
       let (main_idx, res_ty, eff_w) := match is_root with
         | 0 -> (0, 0, 0)
         | _ -> coda_find_program_entry b e f first own_mod;
@@ -233,16 +247,18 @@ let sep_close_object : bytes -> bytes -> bytes -> bytes -> u32 :=
     | _ when 0 < load_word o out_bump_off ->
       unsupported e missing_memory (load_word o out_bump_off - 1)
     | _ -> (
-      let _ := match load_word o out_sep_root_off with
+      let _ := match sep_root_mode o with
         | 0 -> 0
         | _ -> des_plan_result b e o f;
       let _ := dr_emit_all_drop_fns b e o f;
       let _ := data_keep_room f;
       match true with
-        | _ when elaborate_failed e -> 0
-        | _ when 0 < load_word o out_sep_root_off ->
+        | _ when elaborate_failed e  -> 0
+        | _ when 0 < sep_root_mode o -> (
+          let _ := st_finish b e o f;
           coda_emit_program_tail b e o f (out_entry o 0) (out_entry o 1) (out_entry o 2)
-        | _                                       -> sep_emit_nonroot_tail b e o f
+        )
+        | _                          -> sep_emit_nonroot_tail b e o f
     )
 
 let sep_emit_nonroot_tail : bytes -> bytes -> bytes -> bytes -> u32 :=
@@ -433,12 +449,24 @@ let sep_fn_name : bytes -> bytes -> bytes -> u32 -> u32 :=
         let _ := out_say o "gi_";
         out_decimal o (index - inst_fn_base)
       )
-      | _ when link_fn_base - 1 < index    -> (
+      | _ when st_fn_base - 1 < index -> (
+        let _ := sep_mod_prefix o mod_id;
+        let _ := out_say o "st_";
+        out_decimal o (index - st_fn_base)
+      )
+      | _ when index = link_block_id  -> out_say o "rt_work_block"
+      | _ when index = link_drop_id   -> out_say o "rt_work_drop"
+      | _ when link_settle_id - 1 < index -> (
+        let _ := sep_mod_prefix o mod_id;
+        let _ := out_say o "cl_settle_";
+        out_decimal o (index - link_settle_id)
+      )
+      | _ when link_fn_base - 1 < index   -> (
         let _ := sep_mod_prefix o mod_id;
         let _ := out_say o "cl_ask_";
         out_decimal o (index - link_fn_base)
       )
-      | _ when index = fr_prog_main_id     -> out_say o "main"
+      | _ when index = fr_prog_main_id    -> out_say o "main"
       | _ when index = fr_full_id     -> out_say o "rt_calls_full"
       | _ when rt_fn_base - 1 < index ->
         out_say o (runtime_name o (index - rt_fn_base))

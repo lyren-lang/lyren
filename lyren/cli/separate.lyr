@@ -546,15 +546,24 @@ let native_separate :
       | asked_frames _    -> fail "--frame-room requires a single compilation unit.";
     let (mods, mcnt, pkg_hdr) := sep_collect_mods files cut;
     let (ifaces_blob, troom)  := sep_extract_all mods mcnt;
-    let _ := sep_own_library mods mcnt;
-    let (count, offset) := sep_providers mods 0 mcnt pkg_hdr ifaces_blob
-      tbyte troom pages 0 0;
+    let _    := sep_own_library mods mcnt;
     let root := mcnt - 1;
     let (tree, marks) := sep_check_one mods mcnt pkg_hdr ifaces_blob root for_program;
+    let rsrc := load_word mods (root * sep_stride + 4);
+    let workers := match sep_has_objects mods 0 mcnt with
+      | false -> 0
+      | true  -> match tbyte = 69 with
+        | false -> 0
+        | true  -> match sep_has_scope rsrc 0 (length rsrc) with
+          | false -> 0
+          | true  -> sep_query_workers root tbyte troom pages marks tree;
+    let (count, offset) := sep_providers mods 0 mcnt pkg_hdr ifaces_blob
+      tbyte troom pages workers 0 0;
     let built := match count with
       | 0 when stack = 0 -> coda_marked way marks tree log memory stack as_written
       | _ -> (
-        let (_, obj) := sep_compile_one root true tbyte troom pages offset marks tree;
+        let (_, obj) := sep_compile_one root true tbyte troom pages workers offset
+          marks tree;
         let _ := store_word mods (count * sep_stride + 12) obj;
         lowered_coda target (sep_link mods (count + 1)) stack log
       );
@@ -570,14 +579,56 @@ let native_separate :
       )
   )
 
+let sep_has_objects : bytes -> u32 -> u32 -> bool :=
+  | mods m mcnt -> match m + 1 = mcnt with
+    | true  -> false
+    | false -> match load_word mods (m * sep_stride + 16) % 4 with
+      | 1 -> true
+      | 3 -> true
+      | _ -> sep_has_objects mods (m + 1) mcnt
+
+let sep_has_scope : u32 -> u32 -> u32 -> bool :=
+  | src i stop -> match i + 4 < stop with
+    | false -> false
+    | true  -> match sep_at_scope src i with
+      | true  -> true
+      | false -> sep_has_scope src (i + 1) stop
+
+let sep_at_scope : u32 -> u32 -> bool :=
+  | src i -> match record_byte src i = 115 with
+    | false -> false
+    | true  -> match record_byte src (i + 1) = 99 with
+      | false -> false
+      | true  -> match record_byte src (i + 2) = 111 with
+        | false -> false
+        | true  -> match record_byte src (i + 3) = 112 with
+          | false -> false
+          | true  -> record_byte src (i + 4) = 101
+
+let sep_query_workers : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | root tbyte troom pages marked_end lti -> match end_of marked_end with
+    | stopped _ -> 0
+    | finished marked -> (
+      let req := [
+        sep_u8 tbyte, sep_u32 root, sep_u8 2,
+        sep_u32 0, sep_u32 troom, sep_u32 pages, sep_u32 0,
+        marked, lti
+      ];
+      let run := start_tool_onto "next_coda" "O" req 2;
+      let (_, status, reply, _) := coda_behind "next_coda" run 2 [];
+      match status with
+        | 0 when 3 < length reply -> sep_rec_u32 reply 0
+        | _                       -> 0
+    )
+
 // Check even a provider that contributes only text. Its declarations
 // can be invalid independently of the subset the root asks for.
 // Clear the library bit for object providers before requesting any
 // cut. Both the prefix batch and its reader skip rows with that bit.
 let sep_providers :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     (u32, u32) :=
-  | mods m mcnt pkg_hdr ifaces_blob tbyte troom pages data_off cnt ->
+  | mods m mcnt pkg_hdr ifaces_blob tbyte troom pages workers data_off cnt ->
     match m + 1 = mcnt with
       | true  -> (cnt, data_off)
       | false -> (
@@ -591,17 +642,18 @@ let sep_providers :
           | _ -> (
             let (tree, marks) := sep_check_one mods mcnt pkg_hdr ifaces_blob m
               for_program;
-            let (off, obj) := sep_compile_one m false tbyte troom pages data_off
-              marks tree;
+            let (off, obj) := sep_compile_one m false tbyte troom pages workers
+              data_off marks tree;
             let _ := store_word mods (cnt * sep_stride + 12) obj;
             (off, cnt + 1)
           );
-        sep_providers mods (m + 1) mcnt pkg_hdr ifaces_blob tbyte troom pages next n
+        sep_providers mods (m + 1) mcnt pkg_hdr ifaces_blob tbyte troom pages workers
+          next n
       )
 
 let sep_compile_one :
-  u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | m is_root tbyte troom pages data_off marked_end lti -> (
+  u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m is_root tbyte troom pages workers data_off marked_end lti -> (
     let marked := match end_of marked_end with
       | finished m_img -> m_img
       | stopped _ ->
@@ -611,7 +663,7 @@ let sep_compile_one :
       | false -> 0;
     let req := [
       sep_u8 tbyte, sep_u32 m, sep_u8 root_b,
-      sep_u32 data_off, sep_u32 troom, sep_u32 pages,
+      sep_u32 data_off, sep_u32 troom, sep_u32 pages, sep_u32 workers,
       marked, lti
     ];
     let entry := object_entry req;
