@@ -5,6 +5,11 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
+// Offsets of the mode and the link in a binding row.
+let view_mark := 9
+
+let view_link := 12
+
 // What byte 9 of the row says of let best := mut (ref a), where a is an owner. A unit that
 // follows pointers has no such mark.
 let view_changes := 3
@@ -14,6 +19,10 @@ let view_changes := 3
 // index is zero once a pause has moved the bindings.
 let view_lent := 4
 
+// A changing local with a partial application lending it. Its link names
+// the first supplied argument, which identifies this particular binding.
+let view_saved := 5
+
 let name_view : bytes -> u32 -> u32 -> u32 -> u32 :=
   | v name value at -> (
     let index := run_binding_count v;
@@ -22,7 +31,7 @@ let name_view : bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> false
       | false -> opposite (run_marked v mark_pointers);
     let _ := match marks with
-      | true  -> put (v, run_binding_row index + 9, view_changes)
+      | true  -> put (v, run_binding_row index + view_mark, view_changes)
       | false -> 0;
     shared_value shared_unit
   )
@@ -49,23 +58,24 @@ let name_again : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // Whether the local itself changes its view, or an input leads to it.
 let reaches_name : bytes -> u32 -> bool :=
-  | v index -> match get (v, run_binding_row index + 9) with
-    | 3 -> true
-    | 4 -> match viewed_name v index with
+  | v index -> match get (v, run_binding_row index + view_mark) with
+    | mark when mark = view_changes -> true
+    | mark when mark = view_saved   -> true
+    | mark when mark = view_lent    -> match viewed_name v index with
       | 0    -> false
       | next -> reaches_name v (next - 1)
-    | _ -> false
+    | _                             -> false
 
 let view_again : bytes -> u32 -> u32 -> u32 :=
   | v index value -> (
     let _ := store_word v (run_binding_row index + 4) value;
-    match get (v, run_binding_row index + 9) = view_lent with
+    match get (v, run_binding_row index + view_mark) = view_lent with
       | true  -> view_again v (viewed_name v index - 1) value
       | false -> 0
   )
 
 let viewed_name : bytes -> u32 -> u32 :=
-  | v index -> load_word v (run_binding_row index + 12)
+  | v index -> load_word v (run_binding_row index + view_link)
 
 // The newest binding is the input that got this argument. Give zero.
 let lend_view : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -79,16 +89,103 @@ let lend_view : bytes -> bytes -> u32 -> u32 -> u32 :=
         | false -> 0;
     let mark := match found with
       | 0 -> 0
-      | _ -> get (v, run_binding_row (found - 1) + 9);
-    match mark - view_changes < 2 with
+      | _ -> get (v, run_binding_row (found - 1) + view_mark);
+    match mark - view_changes < view_saved - view_changes + 1 with
+      | true  -> link_view v found
       | false -> 0
-      | true  -> (
-        let row := run_binding_row (run_binding_count v - 1);
-        let _   := put (v, row + 9, view_lent);
-        let _   := store_word v (row + 12) found;
-        0
-      )
   )
+
+let link_view : bytes -> u32 -> u32 :=
+  | v found -> match run_halted v with
+    | true  -> 0
+    | false -> (
+      let row := run_binding_row (run_binding_count v - 1);
+      let _   := put (v, row + view_mark, view_lent);
+      let _   := store_word v (row + view_link) found;
+      0
+    )
+
+// The low byte of a supplied argument is its kind. The other three bytes
+// are free. Every value offset fits there (run_arena_size), and all lie
+// above run_binding_limit. The first partial to borrow a local stores its
+// binding number. Later partials point to that first supplied argument.
+// Plain arguments carry zero.
+let supplied_scale := 256
+
+let remember_view : bytes -> u32 -> u32 -> u32 :=
+  | v index supplied -> match get (v, run_binding_row index + view_mark) with
+    | mark when mark = view_lent -> match run_marked v mark_pointers with
+      | true  -> 0
+      | false -> save_local_view v (viewed_name v index) supplied
+    | _                          -> 0
+
+let save_local_view : bytes -> u32 -> u32 -> u32 :=
+  | v found supplied -> match found with
+    | 0 -> 0
+    | _ when supplied = 0                -> 0
+    | _ when run_binding_count v < found -> 0
+    | _ -> (
+      let row := run_binding_row (found - 1);
+      match get (v, row + view_mark) with
+        | mark when mark = view_saved   ->
+          save_view_number v supplied (viewed_name v (found - 1))
+        | mark when mark = view_changes -> match held_arenas v (found - 1) with
+          | 0 -> (
+            let _ := put (v, row + view_mark, view_saved);
+            let _ := store_word v (row + view_link) supplied;
+            save_view_number v supplied found
+          )
+          | _ -> 0
+        | _                             -> 0
+    )
+
+let save_view_number : bytes -> u32 -> u32 -> u32 :=
+  | v supplied number ->
+    store_word v supplied (value_supplied + number * supplied_scale)
+
+// Resolve a saved view at each use. A previous call may have changed its
+// contents. Even at the same stack depth a new local has a different key.
+let bind_supplied_view : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v supplied value at -> match load_word v supplied / supplied_scale with
+    | 0 -> bind_value v 0 value held_view at
+    | key when run_binding_limit < key ->
+      bind_saved_view v key (load_word v key / supplied_scale) at
+    | found -> bind_saved_view v supplied found at
+
+let bind_saved_view : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v key found at -> match found with
+    | 0 -> lacking v lacking_loan at
+    | _ when run_binding_count v < found -> lacking v lacking_loan at
+    | _ -> (
+      let index := found - 1;
+      let mark  := get (v, run_binding_row index + view_mark);
+      match mark with
+        | _ when opposite (mark = view_saved)         -> lacking v lacking_loan at
+        | _ when opposite (viewed_name v index = key) -> lacking v lacking_loan at
+        | _ when opposite (run_binding_state v index = held_view) ->
+          lacking v lacking_loan at
+        | _ -> (
+          let _ := bind_value v 0 (run_binding_value v index) held_view at;
+          link_view v found
+        )
+    )
+
+// A partial keeps a local by identity across a pause. Carry its key in
+// the same optional row as an arena and refresh its index on restoration.
+let saved_extra : bytes -> u32 -> u32 :=
+  | v index -> match get (v, run_binding_row index + view_mark) with
+    | mark when mark = view_lent -> 0
+    | _                          -> viewed_name v index
+
+let restore_extra : bytes -> u32 -> u32 -> u32 :=
+  | v index extra -> match run_halted v with
+    | true  -> 0
+    | false -> (
+      let _ := store_word v (run_binding_row index + view_link) extra;
+      match get (v, run_binding_row index + view_mark) with
+        | mark when mark = view_saved -> save_view_number v extra (index + 1)
+        | _                           -> 0
+    )
 
 // The names from base up to from end with a tail call, and the rows from there on move to
 // base. An input that led to such a name leads to where that led.
@@ -101,9 +198,9 @@ let settle_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | v index count from base -> match index = count with
     | true  -> 0
     | false -> (
-      let _ := match get (v, run_binding_row index + 9) = view_lent with
+      let _ := match get (v, run_binding_row index + view_mark) = view_lent with
         | false -> 0
-        | true  -> store_word v (run_binding_row index + 12)
+        | true  -> store_word v (run_binding_row index + view_link)
           (settled_link v (viewed_name v index) from base);
       settle_rows v (index + 1) count from base
     )
@@ -112,7 +209,7 @@ let settled_link : bytes -> u32 -> u32 -> u32 -> u32 :=
   | v link from base -> match true with
     | _ when link < base + 1 -> link
     | _ when from < link     -> link - from + base
-    | _ -> match get (v, run_binding_row (link - 1) + 9) = view_lent with
+    | _ -> match get (v, run_binding_row (link - 1) + view_mark) = view_lent with
       | true  -> settled_link v (viewed_name v (link - 1)) from base
       | false -> 0
 
@@ -120,5 +217,5 @@ let settled_link : bytes -> u32 -> u32 -> u32 -> u32 :=
 // them from the name alone.
 let claims_owner : bytes -> u32 -> u32 -> bool :=
   | v permission index -> match permission = reads_writes with
-    | true  -> opposite (get (v, run_binding_row index + 9) = view_lent)
+    | true  -> opposite (get (v, run_binding_row index + view_mark) = view_lent)
     | false -> false
