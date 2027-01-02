@@ -53,7 +53,7 @@ Target profile uses pulls and exact counts ([exact search](../../.x/spec/49-unic
 | `split`, `split_ascii`, `lines`, `words` | `[delim,] (b -> str -> b / e), b, str -> b / e` (`u8` for `split_ascii`) |
 | `parts` / `join` / `repeat` / `replace` | `str, str -> list string` / `str, ref (list string) -> string` / `u32, str -> string` / `str, str, str -> string` |
 
-`lines` visits each LF-ended body and any nonempty tail, stripping one CR before LF or EOF (see [full rule](../../.x/spec/49-unicode.md#lines-and-their-endings)). Laws (tested in [text_laws.lyr](../../../tests/full/text/text_laws.lyr) on 9 gaps x 14 texts, and [join.lyr](../../../tests/full/text/join.lyr)):
+`lines` visits each LF-ended body and any nonempty tail, stripping one CR before LF and keeping one at EOF (see [full rule](../../.x/spec/49-unicode.md#lines-and-their-endings)). Laws (tested in [text_laws.lyr](../../../tests/full/text/text_laws.lyr) on 9 gaps x 14 texts, and [join.lyr](../../../tests/full/text/join.lyr)):
 
 ```text
 byte_len (x + t) = byte_len x + byte_len t

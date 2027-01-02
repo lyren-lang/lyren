@@ -64,9 +64,9 @@ A `scanner` holds what has come and nobody has taken yet. Each function takes an
 | `until mark more s` | The bytes in front of the next byte `mark`, as `bytes` and not looked at any further |
 | `lines step made more s` | Gives each line to `step` with what it has made of those before, as [`text.lines`](text.md) does with a text |
 
-This stage removes one CR immediately before LF or at end of input.
-The [full rule](../../.x/spec/49-unicode.md#a-reader-that-reuses-storage)
-keeps a final lone CR. `until 10` retains CR in either case. A zero-byte
+`line` removes one CR immediately before LF and
+[keeps a final lone CR](../../.x/spec/49-unicode.md#a-reader-that-reuses-storage).
+`until 10` retains CR in either case. A zero-byte
 read finishes the current suffix. If more bytes arrive on a later call
 they begin a new record.
 
