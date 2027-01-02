@@ -5,6 +5,7 @@ it in its own payloads. It can take parameters, and its alternatives can
 choose indices. `elim` proves and computes by induction over it.
 [Chapter 12](../../.x/spec/12-kernel.md#declared-sums) gives the contract
 that [sums.lyr](sums.lyr) and the [kernel](kernel_sums.lyr) implement.
+[Clauses with patterns](matches.md) are a shorter way to write most inductions.
 
 ```lyren
 let env.core.proof.(elim, refl)

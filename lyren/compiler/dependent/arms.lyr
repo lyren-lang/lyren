@@ -1,0 +1,267 @@
+// The parser of clause lists and of match. A clause binds typed groups as (x : a), and two
+// of them split by type (27). Any other clause is a row of patterns. A single row of names
+// reads as a clause without types, and every other list is a node for splits.lyr (108).
+//
+// Such a node holds the value behind match, or zero for a function, and its rows. A row
+// (14) starts at its bar and holds its patterns, its body and the next row. Patterns are
+// expressions: a name, _, a literal, a constructor in front of its patterns, a pair or
+// n + 1. Only the checker knows which names are constructors.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.dependent.arena
+let env.package.dependent.arena.(
+  at_pos, here, node, second, source, store32, tag_of, token
+)
+let env.package.dependent.pairs
+let env.package.dependent.paths
+let env.package.dependent.sums
+let env.package.dependent.syntax
+let env.package.dependent.syntax.(advance, atom, expect, expect_body, expression, name)
+let env.package.steps
+
+let {super} clauses : bytes -> u32 :=
+  | b -> (
+    let start := here b;
+    let list  := open_list b;
+    let left  := clause b;
+    let term  := match tag_of b left with
+      | 12 -> typed_clauses b list start left
+      | 14 -> (
+        let _ := more_rows b list left;
+        row_clauses b start left
+      )
+      | _  -> left;
+    close_list b list term
+  )
+
+// match e with and its rows. Each row has one pattern. Without a bar there is no row, for
+// a value of a type that has none.
+let {super} matched : bytes -> u32 :=
+  | b -> (
+    let start := here b;
+    let _     := advance b;
+    let value := expression b false;
+    let _     := expect b syntax.with_word;
+    let list  := open_list b;
+    let first := match token b with
+      | 124 -> row b
+      | _   -> 0;
+    let _ := match first with
+      | 0 -> 0
+      | _ -> more_rows b list first;
+    close_list b list (node b 108 start value first 0)
+  )
+
+// With two primitive heads, a third typed clause always overlaps.
+let typed_clauses : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b list start left -> match continues b list with
+    | false -> node b 27 start left 0 0
+    | true  -> (
+      let next  := here b;
+      let _     := advance b;
+      let right := typed b next;
+      match continues b list with
+        | true  -> arena.reject b 40 (here b)
+        | false -> node b 27 start left right 0
+    )
+
+// A single row of names is a clause whose inputs take their types from outside.
+let row_clauses : bytes -> u32 -> u32 -> u32 :=
+  | b start left -> match only_names b left with
+    | false -> node b 108 start 0 left 0
+    | true  -> (
+      let names  := arena.first b left;
+      let clause := syntax.bind_group b 12 41 names 0 (second b left);
+      node b 27 start (syntax.restart b clause start) 0 0
+    )
+
+let only_names : bytes -> u32 -> bool :=
+  | b left -> match arena.third b left with
+    | 0 -> all_names b (arena.first b left)
+    | _ -> false
+
+let all_names : bytes -> u32 -> bool :=
+  | b patterns -> match patterns with
+    | 0 -> true
+    | _ when tag_of b (arena.first b patterns) = 1 -> all_names b (second b patterns)
+    | _                                            -> false
+
+// The next clause from its bar on: one with typed groups (12), a row (14) or the
+// alternatives of a declared sum (52).
+let clause : bytes -> u32 :=
+  | b -> (
+    let start := here b;
+    let _     := expect b 124;
+    match true with
+      | _ when names_input b               -> row_at b start
+      | _ when pairs.starts_input b        -> typed b start
+      | _ when reaches_arrow b (here b) 0  -> row_at b start
+      | _ when token b = 24                -> row_at b start
+      | _ when token b = 1                 -> sums.declared b (names b 0)
+      | _ when syntax.is_keyword (token b) -> name b
+      | _                                  -> typed b start
+  )
+
+// Whether a clause starts with a pattern for a named input, as in {n := k}.
+let names_input : bytes -> bool :=
+  | b -> match token b with
+    | 123 -> is_labelled b (here b + 1)
+    | _   -> false
+
+let is_labelled : bytes -> u32 -> bool :=
+  | b i -> match source b i with
+    | 32 -> is_labelled b (i + 1)
+    | 58 -> source b (i + 1) = 61
+    | c  -> match syntax.letter c with
+      | 37 -> false
+      | _  -> is_labelled b (i + 1)
+
+let typed : bytes -> u32 -> u32 :=
+  | b start -> syntax.restart b (syntax.group b 12 (syntax.opening b) true) start
+
+let names : bytes -> u32 -> u32 :=
+  | b before -> (
+    let id    := name b;
+    let chain := node b 14 (at_pos b id) id before 0;
+    match token b with
+      | 1 -> names b chain
+      | _ -> chain
+  )
+
+// Whether an arrow follows what stands behind a bar. The type of an alternative stands in
+// parentheses or behind a colon, so an arrow of its own counts for nothing here.
+let reaches_arrow : bytes -> u32 -> u32 -> bool :=
+  | b i depth -> match source b i with
+    | 0                 -> false
+    | 40                -> reaches_arrow b (i + 1) (depth + 1)
+    | 123               -> reaches_arrow b (i + 1) (depth + 1)
+    | 41 when depth = 0 -> false
+    | 125 when depth = 0 -> false
+    | 41                 -> reaches_arrow b (i + 1) (depth - 1)
+    | 125                -> reaches_arrow b (i + 1) (depth - 1)
+    | 47 when source b (i + 1) = 47 ->
+      reaches_arrow b (syntax.comment b (i + 2)) depth
+    | _ when 0 < depth -> reaches_arrow b (i + 1) depth
+    | 44               -> false
+    | 58               -> false
+    | 124              -> false
+    | 45 when source b (i + 1) = 62 -> true
+    | 226 when source b (i + 1) * 256 + source b (i + 2) = 34450 -> true
+    | _ -> reaches_arrow b (i + 1) depth
+
+let row : bytes -> u32 :=
+  | b -> (
+    let start := here b;
+    let _     := expect b 124;
+    row_at b start
+  )
+
+let row_at : bytes -> u32 -> u32 :=
+  | b start -> (
+    let patterns := row_patterns b 0;
+    let _        := expect_body b 23;
+    let body     := expression b true;
+    node b 14 start patterns body 0
+  )
+
+// The patterns up to the arrow as links (14), the last one first.
+let row_patterns : bytes -> u32 -> u32 :=
+  | b before -> match token b with
+    | _ when arena.failed b -> 0
+    | 23 when 0 < before    -> before
+    | 43 when 0 < before    -> (
+      let left  := arena.first b before;
+      let _     := advance b;
+      let right := pattern b;
+      let sum   := node b 9 (arena.start_of b left) left right 0;
+      let _     := store32 b (before + 8) sum;
+      row_patterns b before
+    )
+    | _ -> (
+      let item  := pattern b;
+      let chain := node b 14 (at_pos b item) item before 0;
+      row_patterns b chain
+    )
+
+let pattern : bytes -> u32 :=
+  | b -> match token b with
+    | 1   -> name b
+    | 2   -> atom b
+    | 7   -> atom b
+    | 8   -> atom b
+    | 24  -> atom b
+    | 40  -> atom b
+    | 123 -> syntax.argument_atom b
+    | _   -> name b
+
+// Link the rows behind the first one. There can be more of them than calls can nest.
+let more_rows : bytes -> u32 -> u32 -> u32 :=
+  | b list last -> match continues b list with
+    | false -> 0
+    | true  -> (
+      let next := row b;
+      let _    := store32 b (last + 16) next;
+      more_rows b list next
+    )
+
+// The lists that are open in this group of parentheses, the innermost one first. A link
+// (14) holds the column of its bars, one more than the spaces before them. That is zero
+// until a bar starts a line.
+let open_list : bytes -> u32 :=
+  | b -> (
+    let list := node b 14 0 (bar_column b) (arena.load32 b (arena.lists b)) 0;
+    let _    := store32 b (arena.lists b) list;
+    list
+  )
+
+let close_list : bytes -> u32 -> u32 -> u32 :=
+  | b list term -> (
+    let _ := store32 b (arena.lists b) (second b list);
+    term
+  )
+
+// A bar in parentheses never belongs to a list around them.
+let {super} hide_lists : bytes -> u32 :=
+  | b -> (
+    let lists := arena.load32 b (arena.lists b);
+    let _     := store32 b (arena.lists b) 0;
+    lists
+  )
+
+let {super} show_lists : bytes -> u32 -> u32 :=
+  | b lists -> store32 b (arena.lists b) lists
+
+let bar_column : bytes -> u32 :=
+  | b -> steps.column b (64 + here b) 1
+
+// Whether a bar at the cursor goes on with this list (spec 05). One that starts a line
+// belongs to the innermost list with its column. If there is none, this list takes it,
+// but not further left than its other bars (E65).
+let continues : bytes -> u32 -> bool :=
+  | b list -> match token b with
+    | _ when arena.failed b -> false
+    | 124 -> (
+      let column := bar_column b;
+      let own    := arena.first b list;
+      match true with
+        | _ when column = 0   -> true
+        | _ when column = own -> true
+        | _ when has_column b (second b list) column -> false
+        | _ when own = 0 -> (
+          let _ := store32 b (list + 8) column;
+          true
+        )
+        | _ when own < column -> true
+        | _ -> (
+          let _ := arena.reject b 65 (here b);
+          false
+        )
+    )
+    | _   -> false
+
+let has_column : bytes -> u32 -> u32 -> bool :=
+  | b list column -> match list with
+    | 0 -> false
+    | _ when arena.first b list = column -> true
+    | _                                  -> has_column b (second b list) column

@@ -129,9 +129,42 @@ elim p : ∀ (d : m) ... {n : i} (x : t a n) -> p n x    (p : ∀ (n : i) -> t a
 m      : ∀ {y : c} (w : (z : t a j, e)) -> p j w.0 -> p k (d {y := y} w)
 ```
 
-Parameters (which may be levels) are uniform across all `t` occurrences and implicit in constructors (indices `j, k` cannot mention `t`; indexed alternatives must state explicit results; declared payloads decide recursive positions). Empty sums, `match`, and general recursive functions over sums are outside this stage.
+Parameters (which may be levels) are uniform across all `t` occurrences and implicit in constructors (indices `j, k` cannot mention `t`; indexed alternatives must state explicit results; declared payloads decide recursive positions). Empty sums are outside this stage. A family can still be empty at some indices.
 
 Mutually dependent sums form one group (same parameters, families declared before constructors without self-references, strictly positive occurrences across the group). `elim (p, q)` takes a tuple of motives (`<= 1` per sum; sums without motives add no hypotheses) and returns the matching tuple of functions (single motive -> single function). Kernel checks groups in older-before-newer dependency order.
+
+## Clauses with patterns
+
+```lyren
+let env.core.(
+  num.(nat),
+  proof.(refl),
+  universe.(type),
+)
+
+let vec : (a : type 0) -> nat -> type 0 :=
+  | a -> (
+    | nil : vec a 0
+    | cons {n : nat} (a, vec a n) : vec a (n + 1)
+  )
+
+let first : ∀ {a : type 0} {n : nat} -> vec a (n + 1) -> a :=
+  | cons (x, _) -> x
+
+let append : ∀ {a : type 0} {m n : nat} -> vec a m -> vec a n -> vec a (m + n) :=
+  | nil ys            -> ys
+  | (cons (x, xs)) ys -> cons (x, append xs ys)
+
+let append_nil : ∀ {a : type 0} (xs : vec a 0) -> append xs nil = xs :=
+  | nil -> refl
+```
+
+Stage contract of the [dependent checker](../../compiler/dependent/matches.md). Clauses with patterns, `match` and a function that calls itself are **written as inductions** (`elim`), and the kernel checks that term as it stands. It has no rule for patterns, coverage or recursion. In conversion such a function is its induction, so `append (cons (x, xs)) ys ≡ cons (x, append xs ys)`, while `append xs ys` sticks.
+
+- **Patterns** are names, `_`, constructors with a payload, pairs, `true`/`false`, `nat` numerals and `n + k`. A name that is a constructor in scope is that constructor, also in a single clause. The first clause that fits applies. [Coverage](53-coverage.md) is exact: a gap is `missing_case` (`E73`) and a clause that takes nothing `unreached_clause` (`E74`). There are no guards at this stage.
+- **Indices.** In the clause for a constructor the indices of its type are those of the matched value, in the goal and in each local that depends on them. A constructor whose indices cannot be equal to these needs no clause, and a pattern for it is an error (`E76`). An index of the matched type has to be a variable of its own, a number or a constructor of such (`E77`). In particular no pattern proves `p = refl` for `p : x = x` (axiom K).
+- **Recursion.** One input gets smaller in each call, or stays while another one does, in a fixed order of the inputs. Smaller is a direct component of the matched value, also inside a pair or applied to an argument, and `n` for `n + 1`. Any other call is an error (`E75`), even if the [full rule](08-recursion.md#inductive-computation) takes it. There is no general recursion here.
+- **Usage.** An induction can run a clause many times and needs the value it is about. So inputs with `@ 1` or `@ 0` cannot serve there (`E49`), unless a single clause takes every value.
 
 ## Sums with paths
 

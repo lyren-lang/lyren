@@ -216,3 +216,8 @@ The [floating cases](../tests/types/matches/boundaries.lyr) run
 each row of the table above beside an equivalent guard.
 Diagnostics that list joint predecessors still require implementation
 work. A stage limitation cannot serve as evidence for a rejection.
+
+The dependent checker applies these rules to [clauses without
+guards](12-kernel.md#clauses-with-patterns). The kernel sees a method for
+each constructor, so it finds a gap that the checker overlooked. A clause
+for an empty case that its types exclude is an error there at the pattern.

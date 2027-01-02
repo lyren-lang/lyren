@@ -73,9 +73,13 @@ uses and leave no work in the program when its use is erased.
   **Later:** report the rule, direction and instantiated premises of each step,
   and rewrite under [chapter 13](spec/13-solver.md) in a full program, where the
   word has no meaning yet (`N30`).
-- **B2 · Later.** Translate clauses to [eliminators](../compiler/dependent/sums.md)
-  after checking coverage and the motive at each constructor. Compare with a
-  handwritten term, including a missing arm and a wrong result index.
+- **B2 · Done** in the dependent dialect, by [clauses with patterns, `match` and
+  recursion](../compiler/dependent/matches.md). They become inductions, and the
+  kernel checks these. The cases compare [a match](tests/evidence/clauses/patterns.lyr)
+  and [a recursion](tests/evidence/clauses/recursion.lyr) with a handwritten term,
+  and have a missing arm and [a wrong result index](tests/evidence/clauses/indices.lyr).
+  **Later:** recursion on a part of a part, as in `fib`, mutual recursion,
+  guards, local definitions, and patterns for nested types.
 - **B3 · Done** for linear facts about `nat` in the dependent dialect, by
   [`omega`](../compiler/dependent/search.md#numbers) (#11002). It writes a term
   over `nat` that the kernel checks. **Later:** extend the search to words and
