@@ -33,6 +33,11 @@ not have, and has to end with exit 1. The calls with the last value of each type
 before it, and a run with these alone has to end well. The checker has to accept every
 source, also those that the writer refuses.
 
+The border case checks that a borrowed slice with no fixed length goes
+straight to `ref_count`. The driver also checks the length required by
+`fixed_count`. Input `s` gives `tagged_count` a valid slice and an invalid
+byte, so the later argument still has to pass its own check.
+
 The [public record update cases](cases/imports.txt) write three modules in
 separate runs. `shared_updates` exports a read-only function and two updates,
 one on full words and one on a record with a byte. `shared_relay` imports

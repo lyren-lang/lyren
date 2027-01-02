@@ -225,7 +225,10 @@ have fewer values than their S0 types becomes two: one with its name checks what
 and ends the program with exit 1 if the type has no such value, and a private one with the
 body, which every call inside the module takes. The checks look into tuples, records, new
 types, options and sums, and ask an array or a fixed-length slice for its length.
-For a character they exclude the surrogates U+D800 through U+DFFF and values above
+An unsized read-only byte slice already has the S0 representation. If no input
+requires a check, the writer emits the body directly under its public name.
+Mutable buffers and record updates still go through the border.
+For a character the checks exclude the surrogates U+D800 through U+DFFF and values above
 U+10FFFF. An absent `option char` has no scalar to check.
 
 [border.lyr](border.lyr) refuses a public function that S0 could call in a way that the
