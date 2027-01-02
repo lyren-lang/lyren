@@ -122,6 +122,12 @@ for small cross-module and loop helpers:
 - Small leaf functions (no calls, up to 8 blocks and weight 28) count at a third of their
   weight so bounds-guarded `vec` and table accessors still inline everywhere when their fanout
   fits within a third of the pass budget, and take priority in tight budgets.
+  This limit applies to all light helpers above the counting weight, including
+  those that call another function. It charges each extra copy at the full
+  cost of the body. A private function used only by direct calls can lose its
+  original body, saving one copy. In [the fanout cases](../../tests/compiler/coda/graph/crowded.lyr)
+  the leaf fits at 28 sites and misses at 29. The smaller wrapper fits at 30
+  and misses at 31. The pass still enforces the total growth limit.
 - A function that only counts the bits of a word weighs 3, in `embed` too.
   [tally.lyr](tally.lyr) knows it by its last operations, the product and the shift that add
   up the bytes. A lowerer makes one or two instructions of it, so no copy is dear, and a
