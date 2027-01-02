@@ -46,6 +46,10 @@ Rejections must cite `type` (recovered trees, missing features, and limits never
 ## Walks
 
 Checker walks stamp types with an 8-bit counter that wraps after 255 ([kinds.lyr](../../../lyren/elaborate/kinds.lyr)). [numbered.lyr](numbered.lyr) builds the checker with [walked.lyr](walked.lyr), running 1,200 walks while allocating/reclaiming types, checking literal arena offset/size equations (kept literal so C0's one-function-per-computed-value stays within the Coda lifter's function table), and testing both [kind guards](../../../lyren/elaborate/kind_guards.lyr) against mismatched detail codes. [places.lyr](places.lyr) compares the literal places of the [tables behind them](../../../lyren/coda/state.lyr) with their sums.
+When the [output arena](../../../lyren/coda/output.lyr) grows, the export table
+moves with it. Move the constant table, the store and the end of the
+[Wire arena](../../../lyren/coda/wire2.lyr) together. Otherwise the last
+exports can occupy the first constant even when the later checks still agree.
 
 ## Numeral matrix
 
