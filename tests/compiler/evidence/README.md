@@ -179,6 +179,10 @@ increase the final coefficient. Claiming 49 copies must give `E38` at
 `refl`. A middle match for `call (1+m)` after `999999999 * call (m+1)`
 keeps the position and suffix when the count grows to a second limb.
 
+The [last order](places.lyr) needs only `call 1` after the 17,550 products.
+Replacing it with `call 2` must reach `refl` and give `E38`. In the scaled
+case, a surplus coefficient cannot cover a missing constant or vice versa.
+
 The library rows check
 [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
 for hidden constants and coefficients, swaps, rotations and neutral applications.

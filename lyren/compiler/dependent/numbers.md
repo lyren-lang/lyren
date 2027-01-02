@@ -431,24 +431,24 @@ searches through a long prefix can still take quadratic work. Neither
 comparison allocates a shorter product, which could overwrite the
 live table.
 
-At the first mismatch, index the remaining right terms. For calls and
-projections with at least twelve nonconstant terms across both sides,
+For an order with just a bare product or one scaled factor and a
+constant on the left, [scan the right sum](products.lyr) in tail calls.
+Find a sufficient coefficient, then check any positive constant. No
+later product needs the other slots, so the prefix need not be rebuilt.
+
+Otherwise, at the first mismatch, index the remaining right terms. For
+calls and projections with at least twelve nonconstant terms in total,
 [name convertible factors](factor_keys.lyr) with shared fresh variables.
-Cache each spelling under its key, so `f (a+b)` and `f (b+a)` share one
-key. Check the remaining room before each product. Reuse the source
-coefficients in the original order. Only the verdict survives.
+Cache each spelling so `f (a+b)` and `f (b+a)` share a key. Check room
+before each product and keep the counts in order. Only the verdict survives.
 
-Without an index, [search](arithmetic.lyr) removes the first right term
-with a matching product and a suitable coefficient. For equality the
-coefficient must match exactly. When the left runs out of products, the
-right must contain only the same constant. This avoids a second search
-in reverse and agrees with the index even for the [damaged sums](tests/arithmetic.lyr)
-`y + 2*x + x` and `x + 2*x + y`. Testing two orders instead can pair
-the first `x` with `2*x`, leaving too few copies for the next term.
+The fallback [search](arithmetic.lyr) removes the first suitable right
+term for each left product. Each match consumes a distinct slot.
+`same_number` requires exact counts and only the same constant left over.
+`at_most` accepts larger counts and spare slots. Testing two orders for
+equality can pair the first `x` with `2*x` in the [damaged sums](tests/arithmetic.lyr)
+`y + 2*x + x` and `x + 2*x + y`, leaving too few copies for the next term.
 
-Each match consumes a distinct slot, even for a duplicated product.
-`same_number` requires equal lengths, coefficients and constants.
-`at_most` accepts a larger right coefficient and unused right slots.
 To derive `x ≤ y` from `p ≤ q`, compare `x+q` with `y+p`. Cancel a
 shared record first when `p = q`, `x = p` or `y = q`.
 
