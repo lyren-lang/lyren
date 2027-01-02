@@ -52,6 +52,7 @@ let take_part : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       match load_word f row with
         | _ when load_word f (row + 20) = 0 -> 0
         | kind when kind = dr_kind_guard    -> take_guarded_part b e f node row at
+        | _ when part_inside b e f node     -> 0
         | kind -> take_leaves b e f node vs count row kind at
     )
 
@@ -134,6 +135,8 @@ let part_words : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
 // needs the enclosing mask even if every owner moved out of the local.
 // A whole move in an arm can clear the flag without naming any one leaf. The entry of an
 // array has a handle and one leaf, so each write of the array is one of the whole.
+// A field inside a nested value with its own destructor never moves on its own, so a
+// write there overwrites only that field without dropping the enclosing leaf.
 let part_open_row : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e f target -> match part_entry b e f target with
     | 0    -> 0
@@ -142,6 +145,7 @@ let part_open_row : bytes -> bytes -> bytes -> u32 -> u32 :=
       let field := node_kind b (unwrapped b target) = tree_select;
       let whole := 0 < des_find e f (load_word f (row + 4));
       match load_word f (row + 20) with
+        | _ when part_inside b e f target -> 0
         | 0 when field -> row
         | 2 when field -> match true with
           | _ when 0 < load_word f (row + 28) -> row
@@ -153,6 +157,26 @@ let part_open_row : bytes -> bytes -> bytes -> u32 -> u32 :=
         | 4 -> row
         | _ -> 0
     )
+
+// Whether `node` selects inside a nested value with its own destructor.
+// `part_walk` keeps those as one atomic leaf, while opening the root local.
+let part_inside : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f node -> (
+    let place := unwrapped b node;
+    match node_kind b place = tree_select with
+      | false -> false
+      | true  -> (
+        let base := unwrapped b (first_child b place);
+        match node_kind b base = tree_select with
+          | false -> false
+          | true  -> (
+            let ty := coda_unloan e (coda_node_type b e base);
+            match 0 < des_find e f ty with
+              | true  -> true
+              | false -> part_inside b e f base
+          )
+      )
+  )
 
 // The right side is ready. Release only live leaves under the target, in
 // reverse order. The rest keep their bits. In an arm even the siblings may
