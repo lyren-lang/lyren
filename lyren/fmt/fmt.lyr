@@ -1,7 +1,6 @@
-// Conservative S0 layout. Mark whitespace edits before writing any output. The input has
-// a zero sentinel. Each mark belongs to the following token. The edit buffer holds the
-// gap code of each position, from 65540 that of an arm at each parenthesis level, from
-// shift_base a byte per position for a line that moves two spaces in, then registers.
+// S0 marks gaps before writing output. The edit buffer holds one code per
+// position, one per arm depth at arm_base, then a byte per position at
+// shift_base for lines that move two spaces in, followed by the registers.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
@@ -26,6 +25,8 @@ let env.std.text.ascii.(layout, snake)
 let env.std.text.copy
 let env.std.text.scan
 let env.std.text.utf8.(utf8_valid_prefix)
+
+let arm_base    := 65540
 
 let shift_base  := 131080
 
@@ -52,8 +53,7 @@ let starts_sum : bytes -> u32 -> bool :=
       | _  -> false
   )
 
-// Whether a bar at i starts a clause, an arm or a variant. The bar of the
-// pipe |> does not.
+// A bar can start a clause, arm or variant unless it belongs to the pipe.
 let opens_arm : bytes -> u32 -> bool :=
   | b i -> match get (b, i) with
     | 124 -> match get (b, i + 1) with
@@ -118,11 +118,11 @@ let declares : bytes -> bytes -> u32 -> bool -> bool :=
 // The line of a step that starts further left than the arms above it ends their
 // match, as a semicolon does in a group.
 let end_match : bytes -> bytes -> u32 -> u32 :=
-  | b edits i -> match get (edits, 65540) with
+  | b edits i -> match get (edits, arm_base) with
     | 0 -> 0
     | _ when little.load edits block_state = 0 -> 0
     | _ when opens_arm b i -> 0
-    | arms when margin_of b i + arm_code < arms -> put (edits, 65540, 0)
+    | arms when margin_of b i + arm_code < arms -> put (edits, arm_base, 0)
     | _                                         -> 0
 
 // Whether a blank line, or one that holds only a comment, comes between end
@@ -174,7 +174,7 @@ let starts_clause : bytes -> u32 -> bool :=
 // until a line break or a declaration whose head can span several lines.
 let open_match : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b edits i depth -> (
-    let slot := 65540 + depth;
+    let slot := arm_base + depth;
     let base := match little.load edits arm_state with
       | 0    -> (
         let start  := scan.back_until 10 b i;
@@ -199,10 +199,11 @@ let open_match : bytes -> bytes -> u32 -> u32 -> u32 :=
 // An inline bar takes the most recent arm code of its parenthesis level, or zero.
 let mark_bar : bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 :=
   | b edits i slot first variant -> (
-    let _ := match true with
-      | _ when starts_clause edits i -> 0
-      | _ when first                 -> arm_margin b edits i slot
-      | _                            -> put (edits, i, get (edits, slot));
+    let _ := match starts_clause edits i with
+      | true  -> 0
+      | false -> match first with
+        | true  -> arm_margin b edits i slot
+        | false -> put (edits, i, get (edits, slot));
     match variant with
       | true  -> put (edits, i, gap_code clause_line)
       | false -> 0
@@ -318,7 +319,7 @@ let mark : (bytes, bytes, u32, u32, bool, leader) -> bool :=
         mark (b, edits, line_end b i, depth, sum, block)
       )
       | _ when separate -> (
-        let _      := put (edits, 65540, 0);
+        let _      := put (edits, arm_base,    0);
         let _      := put (edits, shift_state, 0);
         let _      := little.store edits 0 block_state;
         let _      := little.store edits 0 arm_state;
@@ -361,7 +362,7 @@ let mark : (bytes, bytes, u32, u32, bool, leader) -> bool :=
                 // same source line must see the new margin in this pass,
                 // and when the clause leaves the let line, the lines
                 // after it move with the clause.
-                let margin := put (edits, 65540, arm_code + 2);
+                let margin := put (edits, arm_base, arm_code + 2);
                 let _      := put (edits, bar, gap_code clause_line);
                 let _      := put (edits, shift_state, leaves_line b (i + 2) bar);
                 let _      := put (edits, match_state, 0);
@@ -382,8 +383,9 @@ let mark : (bytes, bytes, u32, u32, bool, leader) -> bool :=
         mark (b, edits, i + 2, depth, sum, after_code)
       )
       | 40 -> (
-        let _ := put (edits, 65541 + depth, 0);
-        mark (b, edits, i + 1, depth + 1, sum, after_code)
+        let inner := depth + 1;
+        let _     := put (edits, arm_base + inner, 0);
+        mark (b, edits, i + 1, inner, sum, after_code)
       )
       | 41 -> match outer with
         | true  -> false
@@ -399,8 +401,9 @@ let mark : (bytes, bytes, u32, u32, bool, leader) -> bool :=
       | _  -> (
         let _ := match x with
           | 119 when starts_with b i -> open_match b edits i depth
-          | 124 when opens_arm b i   -> mark_bar b edits i (65540 + depth) first variant
-          | 59 -> put (edits, 65540 + depth, 0)
+          | 124 when opens_arm b i   ->
+            mark_bar b edits i (arm_base + depth) first variant
+          | 59 -> put (edits, arm_base + depth, 0)
           | _  -> 0;
         let next := match x with
           | 39             -> 0
@@ -418,7 +421,7 @@ let push_part : bytes -> bytes -> u32 -> u32 -> u32 :=
   | text b i end -> (
     let limit := table.text_limit text;
     let n     := little.load text limit;
-    match true with
+    match n with
       | _ when end - i < limit - n -> (
         let _ := little.store text (copy.part_into text b i end n) limit;
         0
@@ -527,8 +530,7 @@ let unchanged : u32 -> u32 -> u32 -> u32 :=
       unchanged (read 0) next (i + 1)
     )
 
-// The window behind the byte x at i, unless it ends a character that reorders text.
-// Every reordering character is made of non-ASCII bytes, so an ASCII byte resets it.
+// An ASCII byte cannot belong to a reordering control, so it resets the window.
 let refuse_reordering : u32 -> u32 -> u32 -> u32 :=
   | window x i -> match x < 128 with
     | true  -> 0
@@ -540,9 +542,8 @@ let refuse_reordering : u32 -> u32 -> u32 -> u32 :=
         | _ -> reordering.refuse c next (i + 1) reordering.by_bytes
     )
 
-// Lay out only text that is UTF-8 throughout. In another encoding, the byte
-// of a quote or a bar can be a part of some character. And leave a text alone
-// when the layout would make other steps of its lines.
+// Require UTF-8 so a quote or bar cannot be part of another character.
+// Keep the original if layout would change the steps.
 let laid_out : bytes -> bytes -> steps.reading -> steps.reading -> bool -> bool :=
   | b edits source laid valid -> match valid with
     | false -> false
@@ -554,8 +555,7 @@ let laid_out : bytes -> bytes -> steps.reading -> steps.reading -> bool -> bool 
       )
       | false -> false
 
-// How to write a sequence that takes more than one line: as the source has it, or
-// as a block.
+// How to write a sequence that takes more than one line.
 let spelling := (
   | as_written
   | in_blocks
@@ -597,7 +597,7 @@ let valid_text : bytes -> u32 -> bool -> bool -> bool :=
 let ingest :
   bytes -> buffers -> u32 -> u32 -> u32 -> bool -> bool -> bool -> spelling -> u32 ->
     u32 :=
-  | b work i x window ok ascii crlf form stop -> match true with
+  | b work i x window ok ascii crlf form stop -> match x with
     | _ when x = stop -> (
       let valid := valid_text b i ok ascii;
       // The lexer needs zeros for lookups of up to four bytes.
@@ -608,16 +608,16 @@ let ingest :
       finish b work i valid crlf form
     )
     | _ when x = input_end -> write 256
-    | _ when i = 65535     -> match stop with
+    | _ when i = tokens.source_limit -> match stop with
       | 255 -> write 256
       | _   -> (let prefix := print.part b 0 i; unchanged x window i)
     | _ -> (
       let _ := put (b, i, x);
-      match true with
+      match x with
         | _ when x - 32 < 95 -> ingest b work (i + 1) (read 0) 0 ok ascii crlf form stop
-        | _ when x = 10      -> ingest b work (i + 1) (read 0) 0 ok ascii crlf form stop
-        | _ when x = 9       -> ingest b work (i + 1) (read 0) 0 ok ascii crlf form stop
-        | _ when x = 13      -> ingest b work (i + 1) (read 0) 0 ok ascii true form stop
+        | 10                 -> ingest b work (i + 1) (read 0) 0 ok ascii crlf form stop
+        | 9  -> ingest b work (i + 1) (read 0) 0 ok ascii crlf form stop
+        | 13 -> ingest b work (i + 1) (read 0) 0 ok ascii true form stop
         | _ when x < 128 ->
           ingest b work (i + 1) (read 0) 0 false ascii crlf form stop
         | _ -> (
@@ -632,7 +632,7 @@ let restart : buffers -> u32 -> u32 :=
   | (buffers (edits, source, laid, _)) n -> (
     let _ := copy.fill edits 0 (n + 1) 0;
     let _ := copy.fill edits 0 (n + 1) shift_base;
-    let _ := put (edits, 65540, 0);
+    let _ := put (edits, arm_base, 0);
     let _ := copy.fill edits 0 (arm_state + 4 - shift_state) shift_state;
     let _ := steps.restart source blocks.depth;
     steps.restart laid blocks.depth
@@ -640,7 +640,7 @@ let restart : buffers -> u32 -> u32 :=
 
 // The same framing as fmt_next. S0 lays out files at the full width only.
 let batch : bytes -> buffers -> u32 -> u32 :=
-  | b work width -> match true with
+  | b work width -> match width with
     | _ when width = input_end -> 0
     | _ when width = table.max_width -> (
       let _ := ingest b work 0 (read 0) 0 true true false as_written source_end;
@@ -652,7 +652,7 @@ let batch : bytes -> buffers -> u32 -> u32 :=
 // UTF-8 holds none of the bytes that select a batch or the form of sequences.
 let main : u32 -> u32 :=
   | _ -> (
-    let b      := alloc 65540;
+    let b      := alloc tokens.buffer_bytes;
     let edits  := alloc (arm_state + 4);
     let source := steps.fresh blocks.depth;
     let laid   := steps.fresh blocks.depth;
