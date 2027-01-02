@@ -303,6 +303,27 @@ then get lanes or a fast copy of its own. On the program of
 [#10888](https://github.com/lyren-lang/lyren/issues/10888) this took 1.62 billion
 instructions in place of 2.86 on an Apple M-series processor, with 0.70 times the cycles.
 
+### A first or last round apart
+
+`i + 1 < end` holds in every round but the last, where a loop often must not read the next
+element. This is the same split with `c - 1` in place of `c`, or 0 for `c = 0`, and `c < i + 1`
+is one with `c` itself. `i + 1` cannot begin again at 0, since `i` is below `end`. So the first
+loop has all rounds with a next element, and the loop itself does the last one. Sums with any
+other literal stay.
+
+An input of the loop can also mark the first round: the way in hands on one value, the jump
+back always the same other one, and a switch looks at the input or compares it with a steady
+number. [firsts.lyr](firsts.lyr) finds it. The copy does a single round with the value from
+the way in, and its jump back leads to the loop itself. Now every way into the loop has the
+same value for the input, so `inputs` drops it, which comes right after `ahead`. If there is
+no round at all, the copy leads to the loop with that value as well. So nobody behind the
+loop may use the input, nor the first block, which runs in that case too
+([leaks.lyr](leaks.lyr)).
+
+A split at a number comes first if a loop has both. On the program of
+[#10931](https://github.com/lyren-lang/lyren/issues/10931) the two took 2.72 billion
+instructions in place of 5.23 on an Apple M2 Max, with 0.67 times the cycles.
+
 ### Filling the available part of a buffer
 
 When no loop gets a fast copy, [appends.lyr](appends.lyr) can use
@@ -374,6 +395,6 @@ In the lowerer, [spans.lyr](../machine/spans.lyr) re-recognizes 64-bit pre-loop 
 | --- | --- |
 | [loads.lyr](loads.lyr), [copies.lyr](copies.lyr), [checks.lyr](checks.lyr), [stand.lyr](stand.lyr) | Memory states/dominating facts, copy/fill optimization, check merging/elision & dead loads, action/limit rewrites |
 | [gather.lyr](gather.lyr), [word_parts.lyr](word_parts.lyr), [bytewise.lyr](bytewise.lyr), [scatter.lyr](scatter.lyr) | Multi-byte/halfword load, comparison and store coalescing |
-| [ahead.lyr](ahead.lyr), [even.lyr](even.lyr), [fast.lyr](fast.lyr), [thresholds.lyr](thresholds.lyr) | Pre-loop check hoisting, affine induction tracking, loop cloning, split bounds |
+| [ahead.lyr](ahead.lyr), [even.lyr](even.lyr), [fast.lyr](fast.lyr), [thresholds.lyr](thresholds.lyr), [firsts.lyr](firsts.lyr), [leaks.lyr](leaks.lyr) | Pre-loop check hoisting, affine induction tracking, loop cloning, split bounds |
 
 Test modules `loads`, `reread`, `rechecked`, `unread_loads`, and `ahead` live in [suite passes](../../tests/compiler/coda/graph/README.md#passes).

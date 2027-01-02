@@ -52,6 +52,10 @@ let env.package.graph.appends
 
 let env.package.graph.thresholds
 
+let env.package.graph.firsts
+
+let env.package.graph.leaks
+
 // Two bytes for each block: the first new block for a loop that starts there, or 0. No
 // function is written in place of a call at the same time, so there is room. fast.lyr has
 // the half in front of it.
@@ -159,7 +163,10 @@ let splits : bytes -> u32 -> u32 -> u32 -> bool :=
     | _ when 1 < cells.load b even.test_count -> false
     | _ when thresholds.most_steps < steps    -> false
     | _ when most_rounds b h < 2 * fewest     -> false
-    | _                                       -> thresholds.find b h total
+    | _ when thresholds.find b h total        -> true
+    | _ -> match cells.load b even.test_count with
+      | 0 -> firsts.find b h total
+      | _ -> false
 
 // With only a few rounds, leave checks to assured. Its tests for a fixed limit
 // take fewer instructions. It cannot remove a switch, so keep that chance here.
@@ -585,7 +592,7 @@ let is_among : bytes -> u32 -> u32 -> u32 :=
 // The fast loop can end in the middle of a round and go on with what comes behind the loop.
 // The values of the loop itself are not there then.
 let is_apart : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b h reached k -> match cells.load b even.leaves with
+  | b h reached k -> match cells.load b even.leaves + firsts.is_found b with
     | 0 -> true
     | _ -> (
       let span := flow.weight b h;
@@ -593,63 +600,14 @@ let is_apart : bytes -> u32 -> u32 -> u32 -> bool :=
       match left < span with
         | true  -> false
         | false -> (
-          let _ := cells.store4 b patience (left - span);
-          no_use b reached (k + 1) (k + span)
+          let _     := cells.store4 b patience (left - span);
+          let apart := match cells.load b even.leaves with
+            | 0 -> true
+            | _ -> leaks.no_use b reached (k + 1) (k + span) (leaks.any, leaks.any);
+          let hidden := match firsts.is_found b with
+            | 0 -> true
+            | _ ->
+              leaks.no_use b reached k (k + span) (cells.load b firsts.flag, h);
+          both apart hidden
         )
     )
-
-// Whether none of the blocks in this part of the order uses a value of the loop. All that
-// can are among them.
-let no_use : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b reached k last -> match k with
-    | _ when k = last -> true
-    | _ -> (
-      let n    := flow.nth b reached k;
-      let used := match is_inside b n with
-        | true  -> false
-        | false -> flow.start b n |> code.after_list b |> uses b;
-      match used with
-        | true  -> false
-        | false -> no_use b reached (k + 1) last
-    )
-
-let uses : bytes -> u32 -> bool :=
-  | b at -> (
-    let next := code.after b at;
-    match next with
-      | _ when next = at -> (
-        let (one, first, stop) := code.last_operands b at;
-        let (way, left)        := code.first_edge    b at;
-        match any_inside b one first stop with
-          | true  -> true
-          | false -> any_handed b way left
-      )
-      | _ -> (
-        let (one, first, stop) := code.operands b at;
-        match any_inside b one first stop with
-          | true  -> true
-          | false -> uses b next
-      )
-  )
-
-let any_handed : bytes -> u32 -> u32 -> bool :=
-  | b way left -> match left with
-    | 0 -> false
-    | _ -> match any_inside b 0 (way + 4) (code.after_edge b way) with
-      | true  -> true
-      | false -> (
-        let (following, rest) := code.next_edge b way left;
-        any_handed b following rest
-      )
-
-// Whether one of the values at a place or from one up to another is of the loop.
-let any_inside : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b one first stop -> match one with
-    | 0 -> match first with
-      | _ when first = stop -> false
-      | _ -> match cells.load b first |> even.is_outer b with
-        | true  -> any_inside b 0 (first + 2) stop
-        | false -> true
-    | _ -> match cells.load b one |> even.is_outer b with
-      | true  -> any_inside b 0 first stop
-      | false -> true

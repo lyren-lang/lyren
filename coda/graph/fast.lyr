@@ -26,6 +26,8 @@ let env.package.graph.appends
 
 let env.package.graph.thresholds
 
+let env.package.graph.firsts
+
 // Two bytes for each value of the loop: the one that stands for it in the block that is
 // written, or 0. Then two for each of its blocks: the new one.
 let {pub} moved  := stand.grafted
@@ -68,9 +70,10 @@ let each_loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let count := cells.load b even.member_count;
       let copy  := first + blocks_in_front;
       let _     := name_copies b 0 copy (copy + count);
-      let _     := match thresholds.is_found b with
-        | false -> ask_rounds b h first |> ask_limits b h
-        | true  -> halves b h first distance;
+      let _     := match true with
+        | _ when thresholds.is_found b -> halves b h first distance
+        | _ when firsts.is_found b = 1 -> one_round b h first
+        | _                            -> ask_rounds b h first |> ask_limits b h;
       let _ := each_copy b h 0 count;
       each_loop b found (k + 1) distance (copy + count)
     )
@@ -126,22 +129,21 @@ let {pub} define : bytes -> u32 -> u32 -> u32 :=
 let halves : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b h first distance -> (
     let late := cells.load b thresholds.is_late;
+    let next := cells.load b thresholds.is_next;
     let _    := open_like b h;
-    let c    := cells.load b thresholds.number |> again b;
+    let asks := cells.load b thresholds.number |> again b;
     let stop := cells.load b even.to |> again b;
+    let c    := match next - late with
+      | 1 -> annex.pair b 16 (annex.number b 0) asks |> annex.pair b 2 asks
+      | _ -> asks;
     let mask := annex.pair b 16 c stop |> annex.pair b 2 (annex.number b 0);
     let far  := annex.pair b 2 stop c;
-    let span := match late with
-      | 0 -> far
-      | _ -> annex.number b 1 |> annex.pair b 2 far;
+    let span := match late - next with
+      | 1 -> annex.number b 1 |> annex.pair b 2 far
+      | _ -> far;
     let back := annex.pair b 8 span mask;
     let _    := annex.pair b 2 stop back |> cells.store b thresholds.least;
-    let _    := annex.put_cell b 23;
-    let _    := annex.edge_alone b (first + 1);
-    let _    := annex.put_cell b 0;
-    let _    := annex.put_cell b 23;
-    let to   := cells.load b (copies + 2 * h);
-    let _    := edge b to (flow.first_value b h) (inputs_of b h);
+    let _    := lead_on b h first;
     let d    := cells.load4 b thresholds.question;
     let i    := cells.load  b even.from;
     let _    := match late with
@@ -149,6 +151,27 @@ let halves : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> cells.store b (d + distance) 14;
     let _ := cells.store b (d + distance + 2) i;
     cells.store b (d + distance + 4) i
+  )
+
+// The end of the first block in front of a copy, and all of the second one.
+let lead_on : bytes -> u32 -> u32 -> u32 :=
+  | b h first -> (
+    let _  := annex.put_cell b 23;
+    let _  := annex.edge_alone b (first + 1);
+    let _  := annex.put_cell b 0;
+    let _  := annex.put_cell b 23;
+    let to := cells.load b (copies + 2 * h);
+    edge b to (flow.first_value b h) (inputs_of b h)
+  )
+
+// The jump back of a copy that does the first round leads to the loop itself. The number that
+// all others get for the input stands in front of the copy.
+let one_round : bytes -> u32 -> u32 -> u32 :=
+  | b h first -> (
+    let _ := open_like b h;
+    let _ := cells.load b firsts.steady |> again b |> cells.store b firsts.steady;
+    let _ := lead_on b h first;
+    cells.store b (copies + 2 * h) h
   )
 
 // The first block. Return the number of rounds less one. If the loop ends before its first
@@ -363,7 +386,26 @@ let copy_ending : bytes -> u32 -> u32 -> u32 -> u32 :=
         | 2 -> copy_edge b (last + 10)
         | _ -> code.after_edge b (last + 10) |> copy_edge b
     )
-    | _ when n = h -> (
+    | _ when n = h -> match firsts.is_found b with
+      | 0 -> leave b h last
+      | _ -> (
+        // Only the way out gets the number of the other rounds.
+        let v := cells.load b firsts.flag;
+        let f := now b v;
+        let _ := cells.load b firsts.steady |> move b v;
+        let _ := leave b h last;
+        move b v f
+      )
+    | _ -> (
+      let _ := annex.put_cell b 24;
+      let _ := cells.load b (last + 2) |> now b |> annex.put_cell b;
+      let _ := cells.load b (last + 4) |> annex.put_cell b;
+      copy_cases b (last + 6) (cells.load b (last + 4))
+    )
+
+// The end of the first block. One way leads to the loop itself.
+let leave : bytes -> u32 -> u32 -> u32 :=
+  | b h last -> (
       let inv := match cells.load b even.shape with
         | 2 -> true
         | 3 -> true
@@ -379,13 +421,7 @@ let copy_ending : bytes -> u32 -> u32 -> u32 -> u32 :=
           let _ := copy_edge b (last + 10);
           edge b h (flow.first_value b h) (inputs_of b h)
         )
-    )
-    | _ -> (
-      let _ := annex.put_cell b 24;
-      let _ := cells.load b (last + 2) |> now b |> annex.put_cell b;
-      let _ := cells.load b (last + 4) |> annex.put_cell b;
-      copy_cases b (last + 6) (cells.load b (last + 4))
-    )
+  )
 
 // Whether a round of the copy is left: the condition of the loop, or one with the lesser end.
 let has_round : bytes -> u32 -> u32 :=
