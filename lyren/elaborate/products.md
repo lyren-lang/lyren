@@ -1,4 +1,4 @@
-# Products in the next-dialect checker
+# Products in the Lyren checker
 
 What the [checker](README.md) asks of products that no record declares, beside the
 [other rules](rules.md). [products.lyr](products.lyr) checks them.

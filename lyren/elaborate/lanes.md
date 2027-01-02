@@ -1,4 +1,4 @@
-# Vectors and masks in the next-dialect checker
+# Vectors and masks in the Lyren checker
 
 What the [checker](README.md) asks of fixed-width vectors, beside the
 [other rules](rules.md). [lane_words.lyr](lane_words.lyr) knows the names of the

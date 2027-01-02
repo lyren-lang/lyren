@@ -20,7 +20,7 @@ The [soundness obligations](https://github.com/lyren-lang/lyren/blob/main/lyren/
 
 ## Follow one source down two paths {#paths}
 
-The [suite 70 driver](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/soundness/judge.lyr) parses a next-dialect case, checks declaration groups and settles the checker's result. For an accepted case with a specified result it obtains an evaluator observation and tries to produce a native program.
+The [suite 70 driver](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/soundness/judge.lyr) parses a Lyren case, checks declaration groups and settles the checker's result. For an accepted case with a specified result it obtains an evaluator observation and tries to produce a native program.
 
 ```text
 evaluator     tree + settled information -> evaluation -> observation

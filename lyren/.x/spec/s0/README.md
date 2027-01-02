@@ -44,7 +44,7 @@ arm     = "|" (decimal | "_") ["when" expr] "->" body
 op      = "+" | "-" | "*" | "/" | "%" | "<" | "="
 ```
 
-Write `:=` to bind and `=` to compare numbers, matching the [next dialect](../10-elaboration.md#binding-update-and-equality). Earlier sources wrote `==` and `=`: `==` is E8, and `=` right after a `let` name, type, or pattern is E9 (both reported at the sign).
+Write `:=` to bind and `=` to compare numbers, matching [Lyren](../10-elaboration.md#binding-update-and-equality). Earlier sources wrote `==` and `=`: `==` is E8, and `=` right after a `let` name, type, or pattern is E9 (both reported at the sign).
 
 Each application takes one argument (a product is one argument); operators follow [precedence](#pipelines-and-operator-precedence). Explicit signatures resolve first, enabling recursion. Types are nominal and constructors are globally unique; payload-less constructors are values, others take one argument. Locals can [shadow](shadowing.md) any name; initializers evaluate outside the new binding. Functions are never values. A complete program defines `main` with `u32` or `()` input and result; it receives `0` or `()` and its result is dropped. Any other `main` is E46 at its name (including in checks). A missing `main` is E22 at EOF (allowed in checks).
 
@@ -393,5 +393,5 @@ used as operands or inputs.
 
 Precedence from tightest to loosest: application, then `*` `/` `%`, then `+` `-`, then `=`
 `<`, then `|>`. Each level associates left (`a - b - c` is `(a - b) - c`). Comparisons
-return `bool` and do not chain. The next dialect parses these identically; previously
+return `bool` and do not chain. Lyren parses these identically; previously
 accepted sources retain their meaning and compiled image.

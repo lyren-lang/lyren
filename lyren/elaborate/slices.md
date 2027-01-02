@@ -1,4 +1,4 @@
-# Slices in the next-dialect checker
+# Slices in the Lyren checker
 
 What the [checker](README.md) asks of slices, beside the rules of
 [arrays](arrays.md). [slices.lyr](slices.lyr) checks their types and the

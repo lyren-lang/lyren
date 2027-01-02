@@ -5,7 +5,7 @@ TYP.REC holds the cases of
 [Suite 43](../../../../../tests/compiler/recursion/README.md) checks each
 case that has a source with the
 [group filter](../../../../elaborate/recursion.md), then, once the filter
-accepts the groups, with the next-dialect checker, and runs each
+accepts the groups, with the Lyren checker, and runs each
 scenario that the checker accepts in the
 [reference evaluator](../../../../interpret/). Each shard groups the
 cases that share a rule.

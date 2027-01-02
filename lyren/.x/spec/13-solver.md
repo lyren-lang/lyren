@@ -113,6 +113,6 @@ Each step changing rules, order, or costs bumps the signature version:
 
 One [bounds-node check](#rows-and-their-combination) covers steps 2, 3, 5, and 6 (replay since v7; integers since v9). Two limits remain open:
 - **Kernel:** Replay is not a kernel proof. The adapter reconstructs natural steps via kernel [order proofs](12-kernel.md#proofs-of-orders), but lacks integer terms ([what the kernel lacks](../../../tono/kernel.md#what-the-kernel-lacks)), leaving integer obligations open.
-- **Host:** Next checker queries the solver on [array indices, divisors, shift counts, and narrowing conversions](30-execution.md#operation-preconditions) via its `nat`-only [prover](../../prove/README.md). Until kernel checking lands, proofs require confirmation by an independent [second replay](../../audit/README.md) (disagreement yields verdict `internal`, rejecting the unit; ranges keep their own rule).
+- **Host:** Lyren checker queries the solver on [array indices, divisors, shift counts, and narrowing conversions](30-execution.md#operation-preconditions) via its `nat`-only [prover](../../prove/README.md). Until kernel checking lands, proofs require confirmation by an independent [second replay](../../audit/README.md) (disagreement yields verdict `internal`, rejecting the unit; ranges keep their own rule).
 
 Suite 33 and `lyr build` compile Tono with the [wide compiler](../../bootstrap/c0/core/README.md#units-with-more-tokens), leaving [room for another theory](../../../tono/README.md#limits).

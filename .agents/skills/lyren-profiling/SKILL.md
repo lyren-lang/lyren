@@ -105,7 +105,7 @@ hardware only.
 
 ## Profile the toolchain stages
 
-This profiles the steps that build the [next checker](../../../lyren/elaborate/)
+This profiles the steps that build the [Lyren checker](../../../lyren/elaborate/)
 and one check through it. Keep `$PROFILE_DIR` outside tracked paths.
 
 ```bash

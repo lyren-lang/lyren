@@ -4,7 +4,7 @@ A byte can hold 255. Adding one, writing 256 as a byte and converting a larger w
 
 ## Integer widths and literals {#widths}
 
-The [next checker](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/README.md) recognizes unsigned `u8`, `u16`, `u32`, `u64` and `u128` and their signed counterparts beginning with `i`. At eight bits the ranges are 0 through 255 and −128 through 127. Write `i8 (-128)` with the minus against the digits. A separate `- 1` is an unsupported operation here.
+The [Lyren checker](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/README.md) recognizes unsigned `u8`, `u16`, `u32`, `u64` and `u128` and their signed counterparts beginning with `i`. At eight bits the ranges are 0 through 255 and −128 through 127. Write `i8 (-128)` with the minus against the digits. A separate `- 1` is an unsupported operation here.
 
 A literal can take its type from the other operand. In `u8 255 + 1` both inputs fit. In `u8 255 + 256` the second input already fails. Even `i8 1 * u8 2` fails because the signs differ. Choose a common type explicitly. An open integer literal that reaches the end of a declaration normally defaults to `u32` in this checker.
 

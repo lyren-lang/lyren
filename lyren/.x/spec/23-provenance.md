@@ -2,7 +2,7 @@
 
 [22 · Memory model 1](22-memory.md) · [Contents](README.md) · [24 · Validity, layout and optimization 1](24-layout.md)
 
-**Next-dialect design.** An address identifies a numeric location in a
+**Lyren design.** An address identifies a numeric location in a
 target address space. A pointer with an origin also identifies an
 allocation or mapping, its permitted range and the permissions inherited
 from that origin. This information is semantic. No global lookup table,
@@ -10,7 +10,7 @@ extra pointer word or runtime tag is required by default.
 
 ## One derivation rule
 
-The next dialect exposes three checked operations in `env.std.ptr`.
+Lyren exposes three checked operations in `env.std.ptr`.
 For a pointer `p` to a four-byte `u32` at address 4096 with eight bytes
 remaining, each expression derives a pointer at 4100.
 
@@ -185,6 +185,6 @@ caller obligations do not imply a runtime trap.
 [Suite 40](../../../tests/compiler/provenance/) replays the
 [S0 programs](../tests/provenance/). Its [typed case](../tests/provenance/typed.lyr)
 uses an explicit stride and a specialized transform. Generic callback
-execution remains a next-dialect obligation. Test an effectful transform
+execution remains a Lyren obligation. Test an effectful transform
 with a counter on both success and refusal. Each must increment once.
 A failing transform must propagate its failure before derivation.

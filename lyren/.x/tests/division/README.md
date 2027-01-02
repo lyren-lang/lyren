@@ -101,7 +101,7 @@ and the out-of-range `d256` and `d257` trap with no output.
 ## Evidence rows
 
 These rows are realized in S0 with the library's evidence, not with
-next-dialect effects. `check_divisor` returns `zero_divisor` as data
+Lyren effects. `check_divisor` returns `zero_divisor` as data
 where full Lyren infers `fail zero_divisor`, and a caller handles it
 with an ordinary match where full Lyren would use `attempt`.
 
@@ -153,13 +153,13 @@ rest on the old emitter alone.
 
 ## Remaining rows
 
-* The next dialect decides `slash`, `percent`, `zero` and `unknown` in its
+* Lyren decides `slash`, `percent`, `zero` and `unknown` in its
   [quotients](../evaluation/numbers/quotients.lyr). `/` and `%` between
   integers are operator errors, no numeral 0 is a divisor, and an unknown
   divisor adds the effect `fail`. S0 accepts unsigned slash and rejects an
   unchecked divisor instead of inferring the effect.
 * `transparent` needs a checker that computes `3 - 3`. The
-  [next-dialect checker](../../../elaborate/) leaves such a divisor
+  [Lyren checker](../../../elaborate/) leaves such a divisor
   unsupported, and S0 cannot evaluate it while checking.
 * `fraction` needs rational arithmetic. `ieee` runs in the
   [reference evaluator](../../../interpret/floats.md#operators) instead:

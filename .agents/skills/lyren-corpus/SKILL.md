@@ -22,7 +22,7 @@ equals signs. Keep positive and negative controls around a rejection.
    literal there.
 2. T rejects every text octet escape. X returns the exact octet. Runtime
    UTF-8 decoding is a separate [standard library test](../../../lyren/std/spec.lyr).
-   Run the [four-input checker probe](../../../tests/corpus/README.md#next-dialect-literal-probe)
+   Run the [four-input checker probe](../../../tests/corpus/README.md#lyren-literal-probe)
    to distinguish a missing type from correct escape validation.
 3. For a new ID or count change inspect [audit](../../../.x/audit.lyr),
    [comparison](../../../tests/corpus/compare.lyr), [runner](../../../tests/corpus/run.lyr),
@@ -41,7 +41,7 @@ equals signs. Keep positive and negative controls around a rejection.
 
 Exit 0 means the selected checks passed. Exit 1 means failure or error.
 Exit 2 is incomplete or empty. Distinguish manifest integrity, partial
-adapter, dependent checker and next checker results. Inspect the actual
+adapter, dependent checker and Lyren checker results. Inspect the actual
 request and response when a negative case passes. Never let fixture ID,
 expected verdict, unknown syntax, crash or timeout decide a rejection.
 Follow the [coverage protocol](../../../.x/coverage.md) for complete reports.

@@ -30,7 +30,7 @@ run.
 ## Sources
 
 [generate.lyr](generate.lyr) is the `fuzz_source` tool. It reads a decimal
-seed and writes one next-dialect expression from the pieces that
+seed and writes one Lyren expression from the pieces that
 [pieces.lyr](../../tests/compiler/syntax/pieces.lyr) uses. Operands alternate
 with operators, postfixes and closers, prefixes include clause heads,
 openers nest to depth 24 and one piece in sixteen is noise. Noise

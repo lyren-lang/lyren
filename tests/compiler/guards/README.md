@@ -2,7 +2,7 @@
 
 Suite 38 checks and runs the
 [guard scenarios](../../../lyren/.x/tests/guards.jsonl) as a user would,
-with the [next-dialect checker](../../../lyren/elaborate/) and the
+with the [Lyren checker](../../../lyren/elaborate/) and the
 [reference evaluator](../../../lyren/interpret/). [replay.lyr](replay.lyr)
 builds six programs: the parse filter, the checker's two filters, the
 evaluator's two filters and a comparator made of the parser,

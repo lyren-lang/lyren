@@ -2,7 +2,7 @@
 
 [05 · Clause boundaries and bitwise OR](05-bars.md) · [Contents](README.md) · [07 · Construction and derived defaults](07-defaults.md)
 
-This is the next-dialect contract for every clause with `when`, including
+This is the Lyren contract for every clause with `when`, including
 ordinary functions and match arms. See [decisions and evidence](10-elaboration.md#decidable-guards-and-relation-laws).
 
 ```lyren
@@ -182,7 +182,7 @@ observes guard entries from outside the program. The old book's probe
 description is superseded. The probe itself is pure. R147 still tests an
 effectful expression outside a guard.
 
-[Cases](../tests/guards.jsonl) are independent next-dialect scenarios.
+[Cases](../tests/guards.jsonl) are independent Lyren scenarios.
 Use an option of a noncopyable handle unless stated otherwise. Bind
 the indicated predicate in the following template. The miss predicate
 returns false, the hit predicate true. Both inspect by shared loan.

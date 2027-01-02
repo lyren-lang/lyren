@@ -1,6 +1,6 @@
 # Elaboration acceptance tests
 
-The [next-dialect contract](../../lyren/.x/spec/10-elaboration.md) has two test layers.
+The [Lyren contract](../../lyren/.x/spec/10-elaboration.md) has two test layers.
 
 ## Running now
 
@@ -30,7 +30,7 @@ from `alias` to `migrated_head`, are TYP.IDENT.001 to 008 in the
 language say `dialect := draft`, which no adapter reads, and the three
 declarations alone claim their `identity`, a new nominal origin
 (`fresh`) or that of `u64`, compared by origin, not by name. These four
-stay pending, and the next-dialect checker decides the others. The same
+stay pending, and the Lyren checker decides the others. The same
 source in `legacy_head` and `next_head` must yield
 different identities, `migrated_head` migrates the former, and both
 clients, `legacy_identity` and `migrated_identity`, must still fail.
@@ -105,7 +105,7 @@ two explicit CLI controls above run today.
 The `syntax_` rows are now SYN.BIND.001 to 018 in the
 [binding shards](../../lyren/.x/tests/syntax/bindings/), with their former
 IDs as `legacy`. The conformance runner compares each tree, which keeps
-the roles of the [next dialect](../../lyren/.x/spec/10-elaboration.md#binding-update-and-equality),
+the roles of [Lyren](../../lyren/.x/spec/10-elaboration.md#binding-update-and-equality),
 and lays each source out again. Three are syntax errors. Each other case
 also claims the check of its unit, and each rejection a rule and place.
 Seven name the checker that decides them, and the others are pending. An
@@ -159,7 +159,7 @@ of their run. All await a usage-aware adapter.
 
 ## Usage annotations
 
-The binder rows of the [next-dialect notation](../../lyren/.x/spec/04-typed-clauses.md#usage-annotations)
+The binder rows of the [Lyren notation](../../lyren/.x/spec/04-typed-clauses.md#usage-annotations)
 are now TYP.USAGE.001 to 019 in the
 [usage shards](../../lyren/.x/tests/types/usage/), with their former IDs
 as `legacy`. The conformance runner checks their trees and pairs each

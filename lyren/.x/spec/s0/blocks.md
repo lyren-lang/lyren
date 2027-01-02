@@ -74,11 +74,11 @@ count. Comments and blank lines have no column.
 ## What S0 does not check
 
 The lexer of C0 writes the signs that a block leaves out, so everything behind
-it reads the explicit form. It compares columns only in a block. The next
-dialect refuses two layouts that S0 takes:
+it reads the explicit form. It compares columns only in a block.
+Lyren refuses two layouts that S0 takes:
 
 - A bar, a pipe or the body of an arm may stand further left than what it goes
-  on with. The next dialect gives a bar to the list that has its column, see
+  on with. Lyren gives a bar to the list that has its column, see
   [chapter 5](../05-bars.md). S0 counts the arms of a match and never looks at
   the column, so there a bar may stand at the column of no list.
 - A tab in front of the first token of a line makes the line go on with the step
@@ -92,7 +92,7 @@ turns parentheses and semicolons into blocks.
 
 A tool that finds the steps of a source on its own has to know blocks too. Those
 that do so ask [steps.lyr](../../../compiler/README.md#steps-of-a-block), which draws
-the signs as C0 does. The next dialect has a reader of its own, in
+the signs as C0 does. Lyren has a reader of its own, in
 [lyren/syntax](../../../syntax/README.md).
 
 | Tool | How it reads blocks |

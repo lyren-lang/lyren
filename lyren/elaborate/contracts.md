@@ -1,6 +1,6 @@
-# Resource contracts in the next-dialect checker
+# Resource contracts in the Lyren checker
 
-[The checker of the next dialect](README.md)
+[The checker of Lyren](README.md)
 
 [contracts.lyr](contracts.lyr) checks the contracts of
 [chapter 31](../.x/spec/31-cost.md#writing-a-contract). So far that is the quantity

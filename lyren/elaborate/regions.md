@@ -1,4 +1,4 @@
-# Storage regions in the next-dialect checker
+# Storage regions in the Lyren checker
 
 Rules in the [checker](README.md) ensuring no `box` or [vec](vecs.md) outlives its arena ([chapter 25](../.x/spec/25-placement.md#regions-and-checking)), alongside [core rules](rules.md).
 

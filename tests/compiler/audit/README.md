@@ -69,7 +69,7 @@ guard allows one element too many has to be rejected by the one and has to get
 `internal proof` from the other one. A program with a right guard is accepted by both.
 
 Then [kernel.lyr](kernel.lyr) runs the settling filter with request `P` on twelve
-next-dialect programs covering unsigned-word indexing, multiplicative grid bounds,
+Lyren programs covering unsigned-word indexing, multiplicative grid bounds,
 division, shifts, narrowing conversions, signed-as-natural differences, disjunction
 case splits, erased proof claims, refinements, 64-bit loops, standalone lemmas and the
 source trimmer.

@@ -185,11 +185,11 @@ chmod 700 "$work/compiler"
 "$work/runner" "$work" --adapter "$work/compiler" next "$work"
 ```
 
-## Next-dialect literal probe
+## Lyren literal probe
 
 Run this from the repository root in Bash after a
 [boot](../../lyren/elaborate/README.md#run-the-filters-by-hand). This
-directly exercises the [next checker](../../lyren/elaborate/). No corpus
+directly exercises the [Lyren checker](../../lyren/elaborate/). No corpus
 adapter is involved.
 
 ```bash

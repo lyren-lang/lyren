@@ -1,4 +1,4 @@
-# Named operators in the next-dialect checker
+# Named operators in the Lyren checker
 
 What the [checker](README.md) asks of an operator that `(_ - _)` names, beside
 the [other rules](rules.md). [parse.lyr](parse.lyr) reads the name and

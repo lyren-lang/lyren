@@ -52,7 +52,7 @@ proof rest on compiled code: #2662, #10213, #11773, #14953, #16887, #16939, #169
 #16943, #17350, #17433. Lean took the first two out of its kernel (#14953).
 
 All of it is absent: the kernel runs no program of the user, and nothing swaps the body
-of a definition for another one. What comes nearest is the next dialect. The prover may
+of a definition for another one. What comes nearest is Lyren. The prover may
 drop a check of an index, a divisor or a refinement, and native code relies on that. So
 a wrong rule there is a memory fault and no wrong theorem. The attacks N `index_*`,
 `divisor_*` and `refinement_*` ask for such a rule, and every one that is accepted runs

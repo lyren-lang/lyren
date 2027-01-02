@@ -6,28 +6,28 @@ Unlike compilers that infer or assume properties late, Lyren establishes ownersh
 
 | Fact | Optimization enabled | Checked today by |
 | --- | --- | --- |
-| [F1](#f1-reuse-of-uniquely-owned-storage) | In-place update, no allocation | next checker, moves only |
-| [F2](#f2-independent-memory-from-loans) | Reorder or eliminate loads/stores | next checker, one call at a time |
+| [F1](#f1-reuse-of-uniquely-owned-storage) | In-place update, no allocation | Lyren checker, moves only |
+| [F2](#f2-independent-memory-from-loans) | Reorder or eliminate loads/stores | Lyren checker, one call at a time |
 | [F3](#f3-erased-evidence) | No runtime code for proofs, types, indices | dependent checker |
 | [F4](#f4-indexing-without-a-check) | Omit bounds check | nothing yet |
 | [F5](#f5-arithmetic-without-a-check) | Omit overflow check, narrower words | `ranges` in Coda, and `callers` for the arguments of direct calls |
-| [F6](#f6-calls-removed-shared-and-moved) | Remove, CSE, or hoist calls | next checker |
-| [F7](#f7-parallel-and-memoized-calls) | Parallel work, cached results | next checker, but see [Q1 and Q2](order.md#questions) |
+| [F6](#f6-calls-removed-shared-and-moved) | Remove, CSE, or hoist calls | Lyren checker |
+| [F7](#f7-parallel-and-memoized-calls) | Parallel work, cached results | Lyren checker, but see [Q1 and Q2](order.md#questions) |
 | [F8](#f8-smaller-layouts-and-unboxed-values) | Niche tags, register-resident sums | layout engine, no producer |
 | [F9](#f9-one-version-per-type-and-dictionary) | No dispatch, no closures | dependent checker |
 | [F10](#f10-fused-traversals) | Single loop, no intermediate lists | dependent checker, for functions |
 | [F11](#f11-other-proven-equations) | Regrouped reductions, cheaper forms | dependent checker, no arithmetic |
-| [F12](#f12-regions-and-the-stack) | Bulk release, fixed offsets | next checker, for providers |
+| [F12](#f12-regions-and-the-stack) | Bulk release, fixed offsets | Lyren checker, for providers |
 | [F13](#f13-evaluation-at-compile-time) | Constant folding, dead-loop deletion | group filter, structural recursion |
-| [F14](#f14-known-handlers) | Failure and handlers as plain branches | next checker |
-| [F15](#f15-exhaustive-matches-and-empty-types) | No default branch, no `unreachable` | next checker |
+| [F14](#f14-known-handlers) | Failure and handlers as plain branches | Lyren checker |
+| [F15](#f15-exhaustive-matches-and-empty-types) | No default branch, no `unreachable` | Lyren checker |
 
-The *next checker* is [elaborate](../../lyren/elaborate/README.md) and the *dependent checker* is the [dependent fragment](../../lyren/compiler/dependent/README.md) with a proof kernel. They do not yet share a term language, and neither feeds Coda ([#16](https://github.com/lyren-lang/lyren/issues/16)), so every "Missing" note implicitly includes that bridge. Facts reach Coda in one of [five verifiable forms](rule.md#facts).
+The *Lyren checker* is [elaborate](../../lyren/elaborate/README.md) and the *dependent checker* is the [dependent fragment](../../lyren/compiler/dependent/README.md) with a proof kernel. They do not yet share a term language, and neither feeds Coda ([#16](https://github.com/lyren-lang/lyren/issues/16)), so every "Missing" note implicitly includes that bridge. Facts reach Coda in one of [five verifiable forms](rule.md#facts).
 
 ## F1. Reuse of uniquely owned storage
 
 - **Fact:** On this path an owner is consumed, no loan of its slot lives, and a later construction needs a slot of equal size and alignment from the same provider.
-- **Today / Missing:** Next checker tracks [moves and loans](../../lyren/elaborate/rules.md); [generator](../../lyren/generate/lowering.md) drops and reallocates. Missing: drop-to-construction pairing and same-provider proof.
+- **Today / Missing:** Lyren checker tracks [moves and loans](../../lyren/elaborate/rules.md); [generator](../../lyren/generate/lowering.md) drops and reallocates. Missing: drop-to-construction pairing and same-provider proof.
 - **In Coda / Recheck:** Consuming an owner yields a *slot* (size, alignment, origin) passed to construction or freed if unused; verifier enforces linear slot usage on every path.
 - **If wrong / Prior work:** Use-after-free or double-free. [Perceus][perceus], [Counting Immutable Beans][beans], [FP²][fp2].
 
@@ -46,12 +46,12 @@ let mirror : tree u32 -> tree u32 :=
     | node (l, r) -> node (mirror r, mirror l)
 ```
 
-Each destructured `leaf`/`node` pays for the rebuilt one (zero new slots; [Q9](order.md#questions) decides whether requests vanish or only backing work). Ownership proves uniqueness statically rather than via runtime refcounts; last-field recursion also lowers to an in-place loop ([TRMC][trmc]). Rejected as unsupported by the next checker today because it reads no storage under a pure signature.
+Each destructured `leaf`/`node` pays for the rebuilt one (zero new slots; [Q9](order.md#questions) decides whether requests vanish or only backing work). Ownership proves uniqueness statically rather than via runtime refcounts; last-field recursion also lowers to an in-place loop ([TRMC][trmc]). Rejected as unsupported by the Lyren checker today because it reads no storage under a pure signature.
 
 ## F2. Independent memory from loans
 
 - **Fact:** While a `mut` loan lives, no other access touches its range; while a `ref` loan lives, nobody writes there.
-- **Today / Missing:** Next checker checks loans across [one call](../../lyren/elaborate/rules.md). Missing: loans retained in results, loops, and memory-instruction emission.
+- **Today / Missing:** Lyren checker checks loans across [one call](../../lyren/elaborate/rules.md). Missing: loans retained in results, loops, and memory-instruction emission.
 - **In Coda / Recheck:** Per-range state tokens split on borrow and join on end; loads forward when origin, interval, and state match. Verifier checks disjoint splits and linear token use.
 - **If wrong / Prior work:** Stale load or lost store. [Stacked Borrows][stacked], [Tree Borrows][tree], and [how both differ from Lyren](loans.md).
 
@@ -75,12 +75,12 @@ let publish : ref slot -> mut (cell u32) -> bool / state :=
   )
 ```
 
-Accepted by the next checker. `from.value` loads once because storing through `into` cannot alias it. Valid only during loan lifetime; the spec [forbids](../../lyren/.x/spec/18-interfaces.md#raw-access-model) promoting this to whole-function `noalias`.
+Accepted by the Lyren checker. `from.value` loads once because storing through `into` cannot alias it. Valid only during loan lifetime; the spec [forbids](../../lyren/.x/spec/18-interfaces.md#raw-access-model) promoting this to whole-function `noalias`.
 
 ## F3. Erased evidence
 
 - **Fact:** Inputs with usage `0`, types, levels, and proofs are never read at runtime.
-- **Today / Missing:** Dependent checker checks [`@ 0`](../../lyren/compiler/dependent/README.md#usage-annotations); [specializer](../../lyren/compiler/dependent/specialize.md) erases types, levels, and proofs. Missing: usage in the next checker.
+- **Today / Missing:** Dependent checker checks [`@ 0`](../../lyren/compiler/dependent/README.md#usage-annotations); [specializer](../../lyren/compiler/dependent/specialize.md) erases types, levels, and proofs. Missing: usage in the Lyren checker.
 - **In Coda / Recheck:** Erased parameters, arguments, and fields never arrive; module verifies without them. Semantic preservation is an [erasure soundness obligation](../../lyren/.x/spec/12-kernel.md#soundness-obligations).
 - **If wrong / Prior work:** Missing live value fails verification. [Quantitative type theory][qtt].
 
@@ -120,7 +120,7 @@ Target form from [chapter 30](../../lyren/.x/spec/30-execution.md#indexing) (not
 ## F5. Arithmetic without a check
 
 - **Fact:** A point-local value interval, e.g., `0 <= n < 1000`.
-- **Today / Missing:** Next checker types guards and [`checked.add`](../../lyren/elaborate/rules.md) without retaining ranges; Coda's [`ranges`](../graph/bounds.md) finds the intervals of `i32` and `i64` values, also in loops with a fixed step and from the arguments of direct calls, and drops the checks of sums and products that cannot wrap. Missing: intervals of results and nonlinear lemmas.
+- **Today / Missing:** Lyren checker types guards and [`checked.add`](../../lyren/elaborate/rules.md) without retaining ranges; Coda's [`ranges`](../graph/bounds.md) finds the intervals of `i32` and `i64` values, also in loops with a fixed step and from the arguments of direct calls, and drops the checks of sums and products that cannot wrap. Missing: intervals of results and nonlinear lemmas.
 - **In Coda / Recheck:** Verifier recomputes intervals from constants, widths, and dominating branches; only lemmas need certificates.
 - **If wrong / Prior work:** Dropped carry produces wrong numbers. [ABCD][abcd].
 
@@ -137,12 +137,12 @@ let next_page : u32 -> option u32 :=
     | _               -> none
 ```
 
-Accepted by the next checker. After the guard, `checked.add` becomes plain addition returning `some`; intervals also pick 32-bit index registers and 8-bit vector lanes.
+Accepted by the Lyren checker. After the guard, `checked.add` becomes plain addition returning `some`; intervals also pick 32-bit index registers and 8-bit vector lanes.
 
 ## F6. Calls removed, shared and moved
 
 - **Fact:** A call's effect row (empty = pure, total, non-failing).
-- **Today / Missing:** Next checker infers [effect rows](../../lyren/elaborate/rules.md) with effect variables and regions. A signature may claim too much, and `lyr check` [warns about it](../../lyren/elaborate/effects.md#effects-named-in-vain). Coda infers the same from [bodies](../graph/README.md#quiet-calls), so a coarse row costs the caller nothing there. Missing: rows and regions in lowered Coda calls.
+- **Today / Missing:** Lyren checker infers [effect rows](../../lyren/elaborate/rules.md) with effect variables and regions. A signature may claim too much, and `lyr check` [warns about it](../../lyren/elaborate/effects.md#effects-named-in-vain). Coda infers the same from [bodies](../graph/README.md#quiet-calls), so a coarse row costs the caller nothing there. Missing: rows and regions in lowered Coda calls.
 - **In Coda / Recheck:** Function summaries declare effects by region, failures, and termination; verifier recomputes summaries from bodies and callees (summaries may over-approximate, never under-approximate).
 - **If wrong / Prior work:** Lost, duplicated, or reordered output. [Effect-dependent optimisations][effects].
 
@@ -161,7 +161,7 @@ let report : u32 -> u32 / log :=
   )
 ```
 
-Accepted by the next checker; `square` runs once across `log`. Required row guarantees:
+Accepted by the Lyren checker; `square` runs once across `log`. Required row guarantees:
 - **Remove unused call:** No effects, no `fail`, no `diverge`.
 - **Share equal calls:** No effects, equal inputs, copyable result.
 - **Move across an effect:** No `fail`, no `diverge`, disjoint regions.
@@ -207,12 +207,12 @@ let find : bool -> option index :=
     | false -> none
 ```
 
-Accepted by the next checker. `option index` fits in 1 byte (`200` = `none`). Layouts may [never depend](../../lyren/.x/spec/24-layout.md#using-proofs-in-coda) on profiles or compiler time.
+Accepted by the Lyren checker. `option index` fits in 1 byte (`200` = `none`). Layouts may [never depend](../../lyren/.x/spec/24-layout.md#using-proofs-in-coda) on profiles or compiler time.
 
 ## F9. One version per type and dictionary
 
 - **Fact:** Call types, dictionary, and method definitions are statically known.
-- **Today / Missing:** [Specializer](../../lyren/compiler/dependent/specialize.md) eliminates type, dictionary, and known-function arguments. Missing: next-dialect dictionaries, code sharing, growth budget ([#239](https://github.com/lyren-lang/lyren/issues/239)).
+- **Today / Missing:** [Specializer](../../lyren/compiler/dependent/specialize.md) eliminates type, dictionary, and known-function arguments. Missing: Lyren dictionaries, code sharing, growth budget ([#239](https://github.com/lyren-lang/lyren/issues/239)).
 - **In Coda / Recheck:** Only plain functions arrive (names encode definition, types, representation); kernel checks reduced terms and Coda verifies each specialization.
 - **If wrong / Prior work:** Wrong type's method executes. [Zig `comptime`][zig].
 
@@ -229,12 +229,12 @@ let main : () -> u32 :=
   | () -> twice next 40
 ```
 
-Accepted by the next checker; `twice` specializes to `n + 1 + 1` and `main` to `42`. Sharing requires identical representation, operations, cleanup, effects, and identity ([optimization budgets](../../lyren/.x/spec/32-toolchain.md#optimization-budgets)).
+Accepted by the Lyren checker; `twice` specializes to `n + 1 + 1` and `main` to `42`. Sharing requires identical representation, operations, cleanup, effects, and identity ([optimization budgets](../../lyren/.x/spec/32-toolchain.md#optimization-budgets)).
 
 ## F10. Fused traversals
 
 - **Fact:** `map f (map g t) = map (compose f g) t` for the resolved `map`, proved over pulls, failures, and effects.
-- **Today / Missing:** Dependent checker proves function equations; [word traversals](../../lyren/std/iter/README.md) pull without intermediate lists. Missing: next-dialect iterators, dictionary laws, observational relations (value equality alone is [insufficient](../../lyren/.x/spec/02-language.md#laws-and-optimization)).
+- **Today / Missing:** Dependent checker proves function equations; [word traversals](../../lyren/std/iter/README.md) pull without intermediate lists. Missing: Lyren iterators, dictionary laws, observational relations (value equality alone is [insufficient](../../lyren/.x/spec/02-language.md#laws-and-optimization)).
 - **In Coda / Recheck:** Term rewrite runs pre-Coda, then Coda inlines pulls (I1), folds state tests (C4), and fuses loops (L9). Kernel verifies the law and both sides.
 - **If wrong / Prior work:** Skipped, duplicated, or reordered items. [Stream fusion][stream], [to completeness][complete].
 
@@ -273,7 +273,7 @@ Accepted by the dependent checker. The erased proof `h` (F3) enables tree reduct
 ## F12. Regions and the stack
 
 - **Fact:** Value lifetime fits inside its region or frame, and region capacity is known.
-- **Today / Missing:** Next checker rejects boxes escaping an [unnamed arena](../../lyren/elaborate/rules.md); generator places trees in `arena` slots. Missing: result regions, type size bounds, stack-limit checks.
+- **Today / Missing:** Lyren checker rejects boxes escaping an [unnamed arena](../../lyren/elaborate/rules.md); generator places trees in `arena` slots. Missing: result regions, type size bounds, stack-limit checks.
 - **In Coda / Recheck:** Allocations name their provider; one op ends a region and all its origins (frames end at return). Verifier rejects escaping origins.
 - **If wrong / Prior work:** Use-after-free or leak. [Region-based memory management][regions].
 
@@ -293,7 +293,7 @@ let main :=
     node (leaf 1, leaf 2)
 ```
 
-Accepted by the next checker. Three slots cover three nodes with fixed offsets, no failure, and no cursor ([Q9](order.md#questions) governs eliminating requests).
+Accepted by the Lyren checker. Three slots cover three nodes with fixed offsets, no failure, and no cursor ([Q9](order.md#questions) governs eliminating requests).
 
 ## F13. Evaluation at compile time
 
@@ -311,12 +311,12 @@ let area : u32 -> u32 -> u32 :=
 let page := area 64 64
 ```
 
-Accepted by the next checker (`page` = `4096`; C0 still re-evaluates unit bindings at [each use](../../lyren/bootstrap/c0/core/calling-convention.md#calls)).
+Accepted by the Lyren checker (`page` = `4096`; C0 still re-evaluates unit bindings at [each use](../../lyren/bootstrap/c0/core/calling-convention.md#calls)).
 
 ## F14. Known handlers
 
 - **Fact:** The target handler is statically known at the request site and resumes at most once.
-- **Today / Missing:** Next checker handles `attempt` and `alloc`; generator returns status + branch. Missing: user-defined handlers and continuation usage.
+- **Today / Missing:** Lyren checker handles `attempt` and `alloc`; generator returns status + branch. Missing: user-defined handlers and continuation usage.
 - **In Coda / Recheck:** Failure is a second call edge; unknown handlers pass as arguments. Checked by standard edge, type, and ownership verification.
 - **If wrong / Prior work:** Skipped or duplicated cleanup. [Generalized evidence passing][evidence].
 
@@ -335,12 +335,12 @@ let main : () -> u32 :=
     7
 ```
 
-Accepted by the next checker. After inlining, `fail` jumps directly to scope exit with no stack walk or closure.
+Accepted by the Lyren checker. After inlining, `fail` jumps directly to scope exit with no stack walk or closure.
 
 ## F15. Exhaustive matches and empty types
 
 - **Fact:** A match covers every constructor; types like `fin 0` are uninhabited.
-- **Today / Missing:** Next checker proves [coverage](../../lyren/elaborate/guards.md#coverage). Missing: sums and sum switches in Coda.
+- **Today / Missing:** Lyren checker proves [coverage](../../lyren/elaborate/guards.md#coverage). Missing: sums and sum switches in Coda.
 - **In Coda / Recheck:** Defaultless sum switch; blocks taking an empty type emit no code. Verifier counts cases against the sum type.
 - **If wrong / Prior work:** Out-of-table jump (so foreign bytes are [decoded and checked](../../lyren/compiler/layout/README.md) before becoming a sum).
 
@@ -360,7 +360,7 @@ let is_open : state -> bool :=
     | open _ -> true
 ```
 
-Accepted by the next checker: two cases, one compare, no third path (verifier counts to 2 instead of trusting an `unreachable` default as in LLVM).
+Accepted by the Lyren checker: two cases, one compare, no third path (verifier counts to 2 instead of trusting an `unreachable` default as in LLVM).
 
 [abcd]: https://doi.org/10.1145/349299.349342
 [beans]: https://arxiv.org/abs/1908.05647

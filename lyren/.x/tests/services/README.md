@@ -225,7 +225,7 @@ one.
 The no_alloc and no_heap parts of services_bounded and services_arena
 are static capability checks. C0 performs none, and
 the [generator](../../../generate/README.md) checks them only for the
-next-dialect programs it translates, which these are not. So these
+Lyren programs it translates, which these are not. So these
 programs show only that `fill_into` and `collect_in` stay in the
 caller's region.
 

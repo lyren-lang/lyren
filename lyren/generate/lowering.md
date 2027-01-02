@@ -1,6 +1,6 @@
 # Lowering
 
-How the [generator](README.md) lowers checked next-dialect units to S0 for the
+How the [generator](README.md) lowers checked Lyren units to S0 for the
 [runtime](runtime.md).
 
 Every generated function takes the machine `m` and returns a triple `(status, word1,

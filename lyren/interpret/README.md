@@ -1,6 +1,6 @@
 # Reference evaluator
 
-Runs a next-dialect unit accepted by the [next-dialect checker](../elaborate/) and
+Runs a Lyren unit accepted by the [Lyren checker](../elaborate/) and
 records guard entries, selected arms, and resource destructions ([pure
 guards](../.x/spec/06-guards.md), [checked execution](../.x/spec/30-execution.md)).
 Trusts the checker's verdict—run the checker first.

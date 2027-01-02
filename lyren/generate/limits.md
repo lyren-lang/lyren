@@ -1,6 +1,6 @@
 # Limits and cost of the generator
 
-[Next-dialect code generation](README.md)
+[Lyren code generation](README.md)
 
 | Limit | Bound |
 | --- | --- |

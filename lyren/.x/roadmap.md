@@ -7,13 +7,14 @@ December 2026 from three plans that were tried on the code. Main changes every
 few minutes, so look for a step in the recent commits and in the open pull
 requests before you start it.
 
-An S0 tool is a tool in the dialect that builds the compiler today. A next
-module is a file in the next dialect, the target language.
+S0 is the bootstrap dialect used to build the compiler. New modules use
+Lyren by default. The [workspace settings](../build/next.md#dialects)
+select the dialect for each package.
 
 ## The way in short
 
-1. **Modules first.** A file of an S0 tool becomes a file of the next dialect,
-   one at a time. The filters of the next dialect check it, and one more, the
+1. **Modules first.** A file of an S0 tool becomes a file of Lyren,
+   one at a time. The filters of Lyren check it, and one more, the
    writer, prints it as S0. The tool around it stays S0 and does not notice. So
    each feature has a real user on the day it lands.
 2. **Types in the checker, numbers in a prover.** Proofs about indexes,
@@ -28,7 +29,7 @@ module is a file in the next dialect, the target language.
    out of a source. It is small, each boot runs it over the runtime of native
    tests, and a proof can say that it never writes behind its buffer. No unit
    needs it before C0 reads it, so the units of the trimmer itself can have
-   modules of the next dialect.
+   modules of Lyren.
 5. **The generator of whole programs goes on with what needs its machine**:
    tasks, cells, arenas and handlers. The writer takes plain functions, module
    by module, and later the two become one.
@@ -44,9 +45,9 @@ dialect of a file, and the first ports. All else runs beside it.
 | Part | What it adds | Ticks | Visible result |
 | --- | --- | --- | --- |
 | C0 | Done: room for one unit of 1.3 MB, tail calls between two functions, and an evaluator with room for loops | use.2 | A state of a scanner is a function that calls the next state, and `lyr exec` ends a loop of 100,000 turns with its value |
-| Marks and writer | The table of marks, and a filter that prints one next module as S0 | use.1 | `text/ascii` in the next dialect, used by the formatter |
-| Build | A library says `dialect := next` in its `.config.lyr`, and no tool guesses it from the text | use.1 | `./x boot` builds a tool with a next module, and nobody sees a second copy |
-| Ports | `text/ascii`, the words of `cmp`, the registers of Coda, `num/digits`, `time/calendar`, then the trimmer. Each port deletes its S0 file | use.1, use.2 | `lyr fmt`, `lint`, `docs` and the editor run code of the next dialect |
+| Marks and writer | The table of marks, and a filter that prints one Lyren module as S0 | use.1 | `text/ascii` in Lyren, used by the formatter |
+| Build | A library in an S0 workspace selects `dialect := full` in `.config.lyr` | use.1 | `./x boot` builds a tool with a Lyren module, and nobody sees a second copy |
+| Ports | `text/ascii`, the words of `cmp`, the registers of Coda, `num/digits`, `time/calendar`, then the trimmer. Each port deletes its S0 file | use.1, use.2 | `lyr fmt`, `lint`, `docs` and the editor run Lyren code |
 | Plain values | A value copies when all its parts copy. `let` takes a value apart | own.5, own.6 | `calendar` and `digits` take pairs apart with `let` |
 | Loans | Numbers and patterns look through a loan. `cell.get` and `cell.replace` | own.2, own.3, own.4 | A list is summed without giving it away |
 | Slices | `slice.len`, parts, the bytes of a text, text patterns, and the guard `i < slice.len xs` | own.11 | `text/scan` reads a source under proved indexes |
@@ -59,7 +60,7 @@ dialect of a file, and the first ports. All else runs beside it.
 | Kernel | Proofs about unsigned words, and a suite that replays the evidence of the prover | dep.10 | CI checks each proof of a tool a second time |
 
 At the end of this wave four modules of the standard library, one of Coda and
-the trimmer run in the next dialect in each build. The examples of the chapters
+the trimmer run in Lyren in each build. The examples of the chapters
 [8](spec/08-recursion.md) and [26](spec/26-destruction.md) run in all stages. A
 program reads a file and says so in its type. Tono proves the indexes of the
 trimmer.
@@ -68,7 +69,7 @@ trimmer.
 
 | Part | What it adds | Ticks |
 | --- | --- | --- |
-| Texts | `text/scan`, `find`, `split`, `lines`, `utf8`, `copy` and `encoding/little` as next modules | use.1 |
+| Texts | `text/scan`, `find`, `split`, `lines`, `utf8`, `copy` and `encoding/little` as Lyren modules | use.1 |
 | Prover joined | A site without a proof adds `bounds?` to the row. A second run of the checker takes it out or makes it `fail bounds`. There is never a third run | dep.2, use.4 |
 | Failures in modules | The writer prints `/ fail e`, `?` and `attempt`. `num/division`, `encoding/json` and `flags` lose their marks for "nothing" | use.5 |
 | Places | `let mut`, `p.x := v`, `ref e`, `mut e`, one field moved or lent, loans as results | own.7 to own.10 |
@@ -182,7 +183,7 @@ Each can be turned around. Write the reason here if you do.
   vec. For texts the names of [chapter 14](spec/14-data.md) stay.
 - The difference of two `nat` stays unsupported, and allocation stays visible in
   a signature.
-- A state machine in the next dialect is a function for each state, since a call in
+- A state machine in Lyren is a function for each state, since a call in
   last position takes over the frame. Sums stay the style for states that
   something keeps.
 

@@ -1,4 +1,4 @@
-# Written usages in the next-dialect checker
+# Written usages in the Lyren checker
 
 An input may say how often its clause uses it, as
 [chapter 4](../.x/spec/04-typed-clauses.md#usage-annotations) writes it.

@@ -6,7 +6,7 @@
 
 Use the linked issue for current status. Each design question has a concrete acceptance example there. Closing a question requires incorporating the resolution into the relevant contract and its observations. A prototype choice does not silently decide a full-language question.
 
-The [next-dialect record](10-elaboration.md) settles definition syntax,
+The [Lyren record](10-elaboration.md) settles definition syntax,
 nominal identity and eligible signature names for #223 and #66. It also
 specifies checking boundaries for #68 and the closed #67. Track remaining
 work in the open issues. See the [cases](../tests/README.md).

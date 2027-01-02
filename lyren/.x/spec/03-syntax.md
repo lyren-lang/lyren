@@ -48,7 +48,7 @@ ASCII input spelling are the same token and lead to the same term.
 | → | -> | the spelling in the source |
 
 Equality is the single equals sign and has no other spelling. The
-[next dialect](10-elaboration.md#binding-update-and-equality) has no `==`.
+[Lyren](10-elaboration.md#binding-update-and-equality) has no `==`.
 Report one with a message that names `=`. Other mathematical symbols need
 an explicit operator introduction. Recognize reserved compound tokens
 before single ones. Follow [bar boundaries](05-bars.md) before scoped precedence.
@@ -77,7 +77,7 @@ in a pattern. An unmatched
 delimiter creates an error node. Never synthesize a valid expansion from
 a recovered expression.
 
-In the next dialect `\xHH` is exclusive to byte literals. Reject it in
+In Lyren `\xHH` is exclusive to byte literals. Reject it in
 ordinary `str`, `string` and character literals for every octet, even
 `\x00` and `\x41`. Use `\0` or `\u{0}` for a text NUL. A raw literal
 preserves the backslash. Check [runtime UTF-8](14-data.md) separately
@@ -89,7 +89,7 @@ A [sequence](02-language.md#grouping-and-evaluation) that stands on lines of
 its own needs no parentheses and no semicolons. The columns then say what the
 signs say, and nothing else. A block is another spelling of the explicit form,
 with the same tree, types and machine code. The
-[next dialect](../../syntax/README.md#blocks) and [S0](s0/blocks.md) both read
+[Lyren](../../syntax/README.md#blocks) and [S0](s0/blocks.md) both read
 blocks.
 
 ```text
@@ -310,7 +310,7 @@ stands at the column of the list, which is an error as well.
 ### Order of work
 
 1. S0 reads `()`, `a; b` and blocks. The examples above are
-   [tests of the next dialect](../../../tests/compiler/syntax/blocks.md)
+   [tests of Lyren](../../../tests/compiler/syntax/blocks.md)
    beside their explicit forms. In S0 both forms of a
    [program](../../../tests/compiler/semantics/programs/blocks.lyr) give the
    same image. The [editor contract](05-bars.md#editor-contract) puts each
@@ -322,7 +322,7 @@ stands at the column of the list, which is an error as well.
 
 Arms are not part of this. A line at a wrong column cannot change a program in
 silence: each step but the last has [type `()`](02-language.md#grouping-and-evaluation),
-so `line 65` above is an error in S0. The checker of the next dialect still has
+so `line 65` above is an error in S0. The checker of Lyren still has
 to ask for it.
 
 ## Scoped extension

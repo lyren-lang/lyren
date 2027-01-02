@@ -2,7 +2,7 @@
 
 [06 · Pure guards](06-guards.md) · [Contents](README.md) · [08 · Recursive groups and productivity](08-recursion.md)
 
-**Accepted next-dialect semantics.** Implement direct construction first.
+**Accepted Lyren semantics.** Implement direct construction first.
 Then derive a dictionary from the same checked operation. These are
 internal milestones, with one source language and no mode switch.
 
@@ -22,7 +22,7 @@ let custom  := retry_count 5
 let saved   := u8 3
 ```
 
-In the next dialect, write `new representation with` followed by one or
+In Lyren, write `new representation with` followed by one or
 more clauses to define custom constructors. The existing word `with`
 ends the representation even when it is a type application. The parser
 can find this boundary without resolving names or counting type arguments.

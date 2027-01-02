@@ -1,4 +1,4 @@
-# How often a function runs in the next-dialect checker
+# How often a function runs in the Lyren checker
 
 What the [checker](README.md) asks of a function that consumes what it holds.
 [calls.lyr](calls.lyr) follows each function to its calls, and

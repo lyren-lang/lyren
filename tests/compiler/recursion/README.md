@@ -3,7 +3,7 @@
 Suite 43 checks the [recursion cases](../../../lyren/.x/tests/types/recursion/)
 of [recursive groups and productivity](../../../lyren/.x/spec/08-recursion.md)
 as a user would. [replay.lyr](replay.lyr) builds the parse filter, the
-[group filter](../../../lyren/elaborate/recursion.md), the next-dialect
+[group filter](../../../lyren/elaborate/recursion.md), the Lyren
 checker's two filters and the [reference evaluator](../../../lyren/interpret/)'s
 two filters. The [wide compiler](../../../lyren/bootstrap/c0/core/)
 reads each joined unit directly.

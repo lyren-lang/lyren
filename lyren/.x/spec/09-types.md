@@ -6,7 +6,7 @@
 
 ## Inference contract
 
-See [the next dialect](10-elaboration.md) for the adopted free-name,
+See [Lyren](10-elaboration.md) for the adopted free-name,
 constraint-solving and evidence rules. Examples here retain the earlier
 draft spelling. The explicit dependent checker implements a subset.
 

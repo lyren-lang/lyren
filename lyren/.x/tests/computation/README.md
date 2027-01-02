@@ -49,9 +49,9 @@ S0 has no places, ownership, function values, handlers or futures.
 * Eight rows from `computation_unpolled` to `computation_recursive` need
   futures.
 
-## In the next dialect
+## In Lyren
 
-The next-dialect corpus checks some of these rows and runs the accepted
+The Lyren corpus checks some of these rows and runs the accepted
 ones in the evaluator and natively:
 
 | ID | Cases |

@@ -2,7 +2,7 @@
 
 [25 · Construction in place](25-placement.md) · [Contents](README.md) · [27 · Checked transport of owned values](27-transport.md)
 
-**Next dialect.** Custom destructor field requirements are inferred inside the defining module; external partial moves require explicit published grants. Ordinary aggregates without custom destructors allow structural field moves subject to visibility, loans and linear obligations. For example, if a `file_stream` custom destructor closes `file` while `buffer` is visible, noncopyable and move-granted, `let detach := | (stream : file_stream) -> stream.buffer` moves `buffer` out and closes `file` once on drop without constructing a reference to an incomplete stream (moving `file` out is rejected).
+**Lyren.** Custom destructor field requirements are inferred inside the defining module; external partial moves require explicit published grants. Ordinary aggregates without custom destructors allow structural field moves subject to visibility, loans and linear obligations. For example, if a `file_stream` custom destructor closes `file` while `buffer` is visible, noncopyable and move-granted, `let detach := | (stream : file_stream) -> stream.buffer` moves `buffer` out and closes `file` once on drop without constructing a reference to an incomplete stream (moving `file` out is rejected).
 
 ## Declaring a destructor
 

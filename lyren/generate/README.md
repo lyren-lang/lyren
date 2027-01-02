@@ -1,6 +1,6 @@
-# Next-dialect code generation
+# Lyren code generation
 
-Translates a complete next-dialect unit from [lyren/syntax/](../syntax/) to S0 source
+Translates a complete Lyren unit from [lyren/syntax/](../syntax/) to S0 source
 for C0, B0, and native backends. Covers the [placement
 fragment](../.x/spec/25-placement.md): recursive sums, constructors, typed recursive
 functions, local bindings, 1–128-bit integers, `bool`, unit, providers as values,

@@ -13,7 +13,7 @@ let retry_count := new u8 with
 ```
 
 The [construction replay](../../../../tests/compiler/defaults/README.md)
-checks each program with the [next-dialect checker](../../../elaborate/)
+checks each program with the [Lyren checker](../../../elaborate/)
 and runs each accepted one in the
 [reference evaluator](../../../interpret/), which reports the value
 `main` returns. A value of a nominal type shows its declaration and
@@ -95,5 +95,5 @@ The application rows in [products.jsonl](products.jsonl) use the declarations
 in [positional application](../../spec/02-language.md#positional-application).
 Suite 39 checks explicit construction and forwarding in its config_inline
 and config_value fixtures. [TYP.PROD](../types/products/expected.lyr) checks and runs
-the literal, saved, anonymous, custom and unit rows with the next-dialect filters. A
+the literal, saved, anonymous, custom and unit rows with the Lyren filters. A
 constructor that another module hides and candidates that split by a label are open.

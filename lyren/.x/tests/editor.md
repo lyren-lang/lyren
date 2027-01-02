@@ -2,7 +2,7 @@
 
 An `editor` phase says what an editor shows at a place of a case's source. A preview says
 `pass` only after a check that passes by `next` and accepts, since the editor shows types
-that the [next-dialect checker](README.md#the-next-dialect-checker) found. The preview goes to
+that the [Lyren checker](README.md#the-lyren-checker) found. The preview goes to
 `lyr lsp`, the server that an editor starts, so a case and an editor get one answer.
 
 [previews.lyr](../runner/previews.lyr) counts the cases of a shard whose preview passes.

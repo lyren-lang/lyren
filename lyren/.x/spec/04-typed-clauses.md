@@ -2,7 +2,7 @@
 
 [03 · Source profile 1](03-syntax.md) · [Contents](README.md) · [05 · Clause boundaries and bitwise OR](05-bars.md)
 
-[Next-dialect decisions](10-elaboration.md) and remaining work for [#223](https://github.com/lyren-lang/lyren/issues/223). The [checked subset](#checked-subset) implements typed variable clauses, and the [next-dialect checker](../../elaborate/declarations.md) reads more forms; remaining examples are acceptance criteria. The [current draft](02-language.md), S0, and C0 retain their meanings (see [S0 revision 7](s0/#uniform-definitions-in-revision-7)).
+[Lyren decisions](10-elaboration.md) and remaining work for [#223](https://github.com/lyren-lang/lyren/issues/223). The [checked subset](#checked-subset) implements typed variable clauses, and the [Lyren checker](../../elaborate/declarations.md) reads more forms; remaining examples are acceptance criteria. The [current draft](02-language.md), S0, and C0 retain their meanings (see [S0 revision 7](s0/#uniform-definitions-in-revision-7)).
 
 ## One name, one expression
 
@@ -13,7 +13,7 @@ let copy   := | (n : nat) (xs : array u8 n) -> xs
 let id_path : ∀ (n : nat) -> path (id n) n := | n -> refl
 ```
 
-Every definition binds one expression; clauses are first-class values. Plain bindings evaluate once, while nullary clauses `| -> e` delay evaluation until each call (preserving value restriction, usage, and effect checks from [elaboration](09-types.md)). A `:` inside a binder checks that input; a `:` after the last binder checks **every** branch's result (parenthesize arrow result types). Names resolve lexically (the explicit checker requires declared binders; next dialect inserts [eligible signature binders](10-elaboration.md#which-names-can-be-omitted)).
+Every definition binds one expression; clauses are first-class values. Plain bindings evaluate once, while nullary clauses `| -> e` delay evaluation until each call (preserving value restriction, usage, and effect checks from [elaboration](09-types.md)). A `:` inside a binder checks that input; a `:` after the last binder checks **every** branch's result (parenthesize arrow result types). Names resolve lexically (the explicit checker requires declared binders; Lyren inserts [eligible signature binders](10-elaboration.md#which-names-can-be-omitted)).
 
 [One clause without its bar](05-bars.md#one-clause-without-its-bar) describes where an arrow starts a clause in a value.
 
@@ -155,7 +155,7 @@ let forward :=
 
 A quantity atom after `@` is `0`, `1`, an in-scope `usage` name, or a parenthesized quantity expression (no implicit free quantities, new arithmetic, or runtime inspection; usage belongs to binders, not carrier types). `(q x : a)` binds two inputs; `(x @ q : a)` binds one referencing earlier `q`; `(x @ 1 y : a)` attaches `@ 1` only to `x` (expanding to `(x @ 1 : a) (y : a)`; group members are out of scope in group annotations). `(1 : u32)` remains a literal pattern. Missing quantities after `@` are syntax errors even during recovery.
 
-Format with spaces around `@`, preserve explicit quantities, display inferred quantities in expanded queries, and preserve binder identities on rename. Superseded prefix spelling `(0 x : a)` is rejected. The [dependent checker](../../compiler/dependent/README.md#usage-annotations) checks full annotations; the [next checker](../../elaborate/usages.md) reads `0` and `1`; S0 has none. See [usage contracts](10-elaboration.md#usage-inference-and-polymorphism) and [usage cases](../tests/types/usage/).
+Format with spaces around `@`, preserve explicit quantities, display inferred quantities in expanded queries, and preserve binder identities on rename. Superseded prefix spelling `(0 x : a)` is rejected. The [dependent checker](../../compiler/dependent/README.md#usage-annotations) checks full annotations; the [Lyren checker](../../elaborate/usages.md) reads `0` and `1`; S0 has none. See [usage contracts](10-elaboration.md#usage-inference-and-polymorphism) and [usage cases](../tests/types/usage/).
 
 ## When the result depends on the pattern
 
@@ -214,9 +214,9 @@ let selected := id 0 (bool -> u32) convert
 let flag     := selected false
 ```
 
-The [shared checker](../../compiler/dependent/) checks all clauses (including unused bodies): `bool -> u32` selects the second clause (`number` = `42`, `flag` = `1`; `bool -> bool` still selects the second clause and reports a result mismatch; bare `let copy := convert` fails). Clauses may share a prefix of convertible domains (including level/type params) before normalizing to `u32` vs `bool` in either order (opaque `a` cannot select; numerals default to `u32` unless `nat` is expected). `lyr check`, `lyr types`, and LSP recognize multi-clause typed lambdas while preserving S0 single clauses and matches (fixture [`overloads.lyr`](../../../tests/dependent/overloads.lyr), `lyr test //editor:overloads`; see [chapter 42](42-inference.md)). The [next checker](../../elaborate/declarations.md) also dispatches on nominal types and all integer widths, reads guards, checks public sets, and runs in the [reference evaluator](../../interpret/); the [standalone specializer](../../compiler/dependent/specialize.md) lowers resolved scalar overloads to S0.
+The [shared checker](../../compiler/dependent/) checks all clauses (including unused bodies): `bool -> u32` selects the second clause (`number` = `42`, `flag` = `1`; `bool -> bool` still selects the second clause and reports a result mismatch; bare `let copy := convert` fails). Clauses may share a prefix of convertible domains (including level/type params) before normalizing to `u32` vs `bool` in either order (opaque `a` cannot select; numerals default to `u32` unless `nat` is expected). `lyr check`, `lyr types`, and LSP recognize multi-clause typed lambdas while preserving S0 single clauses and matches (fixture [`overloads.lyr`](../../../tests/dependent/overloads.lyr), `lyr test //editor:overloads`; see [chapter 42](42-inference.md)). The [Lyren checker](../../elaborate/declarations.md) also dispatches on nominal types and all integer widths, reads guards, checks public sets, and runs in the [reference evaluator](../../interpret/); the [standalone specializer](../../compiler/dependent/specialize.md) lowers resolved scalar overloads to S0.
 
-Under a signature, the [next checker](../../elaborate/) lowers common-input clause matrices to one function matching patterned inputs:
+Under a signature, the [Lyren checker](../../elaborate/) lowers common-input clause matrices to one function matching patterned inputs:
 
 ```lyren
 let env.core.option.(none, option, some)
@@ -245,4 +245,4 @@ Verify round-trip parse/format/reparse, elaborated equality, independent proof c
 
 ## Edition boundary
 
-[Pre-alpha policy](../../../.github/CONTRIBUTING.md#breaking-changes-during-pre-alpha) permits direct replacement without shipping legacy parsers or migration tools. Earlier drafts used `let user_id := u64` for nominal identity; next dialect makes `:=` transparent and uses `:= new u64` for nominal identity (S0 has only `u32`; opacity is separate). Any migration must consult the parsed old declaration kind, preserve defaults/identity, stop on ambiguity, never guess dialects from RHSs, and keep the [distinct roles of `:=`](10-elaboration.md#binding-update-and-equality) in the syntax tree.
+[Pre-alpha policy](../../../.github/CONTRIBUTING.md#breaking-changes-during-pre-alpha) permits direct replacement without shipping legacy parsers or migration tools. Earlier drafts used `let user_id := u64` for nominal identity; Lyren makes `:=` transparent and uses `:= new u64` for nominal identity (S0 has only `u32`; opacity is separate). Any migration must consult the parsed old declaration kind, preserve defaults/identity, stop on ambiguity, never guess dialects from RHSs, and keep the [distinct roles of `:=`](10-elaboration.md#binding-update-and-equality) in the syntax tree.

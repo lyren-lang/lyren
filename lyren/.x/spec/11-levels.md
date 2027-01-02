@@ -2,7 +2,7 @@
 
 [10 · Elaboration and checked evidence](10-elaboration.md) · [Contents](README.md) · [12 · Checking, computation and evidence](12-kernel.md)
 
-**Next dialect.** A schema binder ranges over finite universe levels at
+**Lyren.** A schema binder ranges over finite universe levels at
 declaration instantiation. It is a separate judgment, even when printed
 as `{u : level}`. It is not a value binder in a dependent function.
 Allow a prefix of explicit or inferred schema binders before the term

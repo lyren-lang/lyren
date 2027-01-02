@@ -1,4 +1,4 @@
-# Next-dialect syntax tests
+# Lyren syntax tests
 
 These programs test the [syntax library](../../../lyren/syntax/) against [clause boundary rules](../../../lyren/.x/spec/05-bars.md). The [document runner](../document/runner.lyr) builds and runs them in the Linux bootstrap job; each program starts with the 14 library sources in order followed by [checks.lyr](checks.lyr). [units.md](units.md) documents per-program sources, stdin, C0 size budgets, and Apple silicon instructions. The runner also builds [main.lyr](../../../lyren/syntax/main.lyr) to verify a tree, a layout, an unchanged recovered expression, and a depth failure.
 

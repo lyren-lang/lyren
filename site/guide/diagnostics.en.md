@@ -36,7 +36,7 @@ Look further down the same report. N5 points back to opening parentheses on line
 
 ## N30 — effects and ownership {#n30}
 
-Compare two entries in the [next-dialect transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt). The first comes from [reject/failures.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/failures.lyr).
+Compare two entries in the [Lyren transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt). The first comes from [reject/failures.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/failures.lyr).
 
 ```text
 reject/failures.lyr:7:11  error[N30] The body has effects that its type does not name. Write / fail str behind the result type

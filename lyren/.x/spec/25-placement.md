@@ -2,7 +2,7 @@
 
 [24 · Validity, layout and optimization 1](24-layout.md) · [Contents](README.md) · [26 · Partial moves and destruction](26-destruction.md)
 
-**Accepted next-dialect design.** Use [first-class handlers](28-computation.md#handler-values)
+**Accepted Lyren design.** Use [first-class handlers](28-computation.md#handler-values)
 to select the allocation provider. A scope can protect one expression or
 the remaining block. Both forms forward the final destination.
 

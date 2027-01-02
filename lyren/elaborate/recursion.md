@@ -1,6 +1,6 @@
 # Recursive groups
 
-[Next-dialect checking](README.md) · [08 · Recursive groups and productivity](../.x/spec/08-recursion.md) · [Recursion replay](../../tests/compiler/recursion/)
+[Lyren checking](README.md) · [08 · Recursive groups and productivity](../.x/spec/08-recursion.md) · [Recursion replay](../../tests/compiler/recursion/)
 
 The group filter runs after name resolution and before type checking: it checks [binding scopes](README.md#binding-scopes), identifies strongly connected recursive groups, verifies strict positivity of types, and checks termination or stream productivity of functions. Only accepted units proceed to the checker.
 

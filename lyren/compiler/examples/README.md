@@ -13,7 +13,7 @@ The compiler and its tools are written in [S0](../../.x/spec/s0/README.md).
 | [example](example.lyr) | A function with one clause for each value of a `bool` |
 | [tree](tree.lyr) | A recursive sum, a fold over it and two branches that share a subtree |
 
-## Next dialect
+## Lyren
 
 `lyr run FILE.lyr` compiles a [full-dialect](../../build/next.md) file and
 runs the native program. Use `lyr run --interpret FILE.lyr` for the

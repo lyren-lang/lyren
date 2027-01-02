@@ -33,7 +33,7 @@ Use `lyr check` to check which characters the language allows.
 
 The signature ends where the definition begins, at `:=` or at a lone `=`
 outside brackets. Comparisons such as `≤` stay in the type. In
-the [next dialect](../.x/spec/10-elaboration.md#binding-update-and-equality)
+[Lyren](../.x/spec/10-elaboration.md#binding-update-and-equality)
 `=` forms a path type, so a `:=` later on the same line takes precedence.
 A long type may continue on indented lines and keeps their indentation.
 Trailing `//` comments and lines holding only a comment are left out.

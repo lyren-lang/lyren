@@ -4,7 +4,7 @@
 
 ## Fixture checks
 
-Standard next-dialect fixtures test `<name>.in`, its layout (idempotence), and a CRLF copy against `<name>.out`, idempotence, and CRLF:
+Standard Lyren fixtures test `<name>.in`, its layout (idempotence), and a CRLF copy against `<name>.out`, idempotence, and CRLF:
 [sample.in](sample.in)/[sample.out](sample.out) (sample), [wide.in](wide.in)/[wide.out](wide.out) (width), [records.in](records.in)/[records.out](records.out) (records), [locals.in](locals.in)/[locals.out](locals.out) (locals), [blocks.in](blocks.in)/[blocks.out](blocks.out) (blocks), [scopes.in](scopes.in)/[scopes.out](scopes.out) (handler scopes), [columns.in](columns.in)/[columns.out](columns.out) (columns), [constructors.in](constructors.in)/[constructors.out](constructors.out) (constructors), [commas.in](commas.in)/[commas.out](commas.out) (last commas), [inputs.in](inputs.in)/[inputs.out](inputs.out) (inputs), [strings.in](strings.in)/[strings.out](strings.out) (strings), [expressions.in](expressions.in)/[expressions.out](expressions.out) (expressions), [symbols.in](symbols.in)/[symbols.out](symbols.out) (symbols), [imports.in](imports.in)/[imports.out](imports.out) (imports), [aligned.in](aligned.in)/[aligned.out](aligned.out) (alignment), [labels.in](labels.in)/[labels.out](labels.out) (labels), [operators.in](operators.in)/[operators.out](operators.out) (operators), [arguments.in](arguments.in)/[arguments.out](arguments.out) (applications), [overlong.in](overlong.in)/[overlong.out](overlong.out) (overlong calls/patterns no other rule breaks), and [quantified.in](quantified.in)/[quantified.out](quantified.out) (file whose first token starts the long line).
 
 | Check | Input | Expected |
@@ -62,7 +62,7 @@ fixed reader used at the actual `.config.lyr` path.
 
 Pre-corpus checker controls (fixing an earlier bug where [rewrite.lyr](../syntax/rewrite.lyr) misread `R215`'s trailing multiline string): `R215` + final LF passes; added space inside comment fails; `| (x) -> x // (c)` unwrapping input passes, dropping comment paren fails; `| (x y) -> x` unwrapping fails (`tree changed`); uniform 4-col multiline shift passes, single-line/closing-quote shift fails; `let g:=1` above `let f := (a` formats `g`, but altering `(a` or blank line before `let f` fails (`a broken declaration changed`), and lone `(a` cannot change; `a && !b` -> `a ∧ ¬b` passes (`a ∨ !b` fails, comment `&&` stays); 87-col arm above longer pattern cannot align arrows to col 89.
 
-Recorded tally: `fmt: sources at a fixed point, 1216 laid out, 110 recovered, 0 kept, 1 over 24 KiB`. Recovered sources use S0/draft `=`; S0 rev 7 sources parse and lay out as next dialect.
+Recorded tally: `fmt: sources at a fixed point, 1216 laid out, 110 recovered, 0 kept, 1 over 24 KiB`. Recovered sources use S0/draft `=`; S0 rev 7 sources parse and lay out as Lyren.
 
 ## Respaced variants
 

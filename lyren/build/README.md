@@ -344,7 +344,7 @@ profiles, B0, and Wasm offline on Linux (Darwin assertions remain untested there
 - [Generated files](generated.md): a pinned tool writes a source before the build reads it.
 - [Drivers of one's own](drivers.md): a backend for a target that lyr does not know.
 - [WebAssembly targets](wasm.md): profiles, component adapters, feature switches.
-- [Next dialect](next.md): `lyr check`, `lyr run`, `lyr build` results and exit codes.
+- [Lyren](next.md): `lyr check`, `lyr run`, `lyr build` results and exit codes.
 - [Packages and public names](packages.md): local packages, `--frozen` locks,
   [public names](packages.md#public-names-of-a-library), and
   [artifact inspection](packages.md#inspect-a-standalone-artifact).
@@ -357,7 +357,7 @@ Invalid UTF-8 and bidi controls become `?`. The `--ai` option emits one JSON obj
 include expected/inferred types; lint caps at `200`/file; fuel errors print e.g.
 `fmt: Out of fuel after 5 billion steps`; missing target files append label e.g.
 `Missing source file app/core.lyr of //app:core`). Exit is `1` on failure except for
-[next-dialect sources](next.md); stdout holds program bytes, formatted code, plans, help.
+[Lyren sources](next.md); stdout holds program bytes, formatted code, plans, help.
 
 Renderer build order: (1) optional [memory.lyr](memory.lyr); (2) [common.lyr](../lsp/common.lyr)
 and [spelling.lyr](../lsp/spelling.lyr); (3) [messages.lyr](messages.lyr); (4)

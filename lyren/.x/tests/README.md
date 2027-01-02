@@ -256,7 +256,7 @@ check) or stop at the checked [operator rule](../../elaborate/notation.md#what-t
 fresh-process shard request: `65,535` bytes/shard, `8,184` bytes/decoded string (never
 truncate to evade limits; pairing reads a shard twice in ~1 MB arena; keep ~12 cases/shard).
 
-## The next-dialect checker
+## The Lyren checker
 
 Every check source runs through [lyren/elaborate](../../elaborate/README.md): request `S`
 emits source -> parse filter -> group filter + checker (1 line each), followed by

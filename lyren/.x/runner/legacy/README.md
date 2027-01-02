@@ -56,9 +56,9 @@ let byte_wraps := (
   bytes, form, context and observation.
 - `dialect := draft` records that the source keeps the grammar of the
   [earlier draft](../../spec/02-language.md#declarations-and-scope),
-  where `let x = e` binds. It is no next-dialect input, and no checker
+  where `let x = e` binds. It is no Lyren input, and no checker
   may accept that spelling to pass a case. `dialect := next` marks a
-  source that the next parser reads as written, such as R026's
+  source that the Lyren parser reads as written, such as R026's
   `let state := (value : rc int,)`.
 - `form` is `expr`, `module` or `scenario`. Only a scenario has a
   `context`, its setup in prose.

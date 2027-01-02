@@ -59,8 +59,8 @@ Keep one repository. Keep the seed, self-hosting C0 core and Linux handoff in [b
 The [Linux handoff](../../compiler/standalone/) already produces standalone
 C0 tools. The [native workspace CLI](../../build/) needs no compiler of
 another language and reads [configuration modules](../../compiler/build/) of
-S0. C1 through C3 are planned stages. The [checker](../../elaborate/) of the
-next dialect, which reads parts of their language, is written in S0.
+S0. C1 through C3 are planned stages. The [Lyren checker](../../elaborate/)
+is written in S0 and accepts part of their language.
 
 | Stage | Scope and acceptance |
 | --- | --- |

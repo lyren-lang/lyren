@@ -82,7 +82,7 @@ The [runtime proof obligation](https://github.com/lyren-lang/lyren/blob/main/lyr
 
 Even an address inside a buffer needs a [live origin and permission](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/23-provenance.md). For concurrent code the [memory model](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/22-memory.md) also counts ending a lifetime and reusing storage as conflicting with overlapping accesses. Seeing one thread finish first on a clock gives no synchronization edge. Excluding races requires explicit scheduler and foreign-code assumptions.
 
-The examples exercise particular paths. The [dependent kernel](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/trusted.md#what-the-kernel-cannot-see) compares usages in types and relies on its elaborator to count uses in bodies. Its verdict supplies no general proof of the next-dialect ownership checker or of generated cleanup.
+The examples exercise particular paths. The [dependent kernel](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/trusted.md#what-the-kernel-cannot-see) compares usages in types and relies on its elaborator to count uses in bodies. Its verdict supplies no general proof of the Lyren ownership checker or of generated cleanup.
 
 ## Exercise — put a new value in a moved place {#exercise}
 

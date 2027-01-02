@@ -2,7 +2,7 @@
 
 [04 · Typed clauses and uniform definitions](04-typed-clauses.md) · [Contents](README.md) · [06 · Pure guards](06-guards.md)
 
-The next dialect keeps infix `|`. A clause body reserves a bare bar at
+Lyren keeps infix `|`. A clause body reserves a bare bar at
 its own delimiter depth for the next clause. Apply the same rule to
 match arms, functions and anonymous callbacks. Inside a line only a delimiter
 closes a list. By the [layout of sequences](03-syntax.md#layout-of-sequences) a

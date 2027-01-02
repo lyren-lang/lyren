@@ -30,7 +30,7 @@ start with handoff. Each skill can also be selected by name.
 | [Hunt for unknown bugs](.agents/skills/lyren-bug-hunt/SKILL.md) | `$lyren-bug-hunt` |
 | [Change a language rule](.agents/skills/lyren-spec/SKILL.md) | `$lyren-spec` |
 | [Repair or extend the conformance corpus](.agents/skills/lyren-corpus/SKILL.md) | `$lyren-corpus` |
-| [Trace the next-dialect pipeline](.agents/skills/lyren-frontend/SKILL.md) | `$lyren-frontend` |
+| [Trace the Lyren pipeline](.agents/skills/lyren-frontend/SKILL.md) | `$lyren-frontend` |
 | [Rebuild and audit the compiler](.agents/skills/lyren-bootstrap/SKILL.md) | `$lyren-bootstrap` |
 | [Check editor and formatting behavior](.agents/skills/lyren-editor/SKILL.md) | `$lyren-editor` |
 | [Score and improve compile errors](.agents/skills/lyren-error-quality/SKILL.md) | `$lyren-error-quality` |

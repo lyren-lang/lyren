@@ -1,4 +1,4 @@
-# Rules of the next-dialect checker
+# Rules of the Lyren checker
 
 Rule-by-rule behavior of the [checker](README.md) on its [fragment](fragment.md) (anything else that parses is `unsupported`, never `rejected`). See [declarations.md](declarations.md) for declarations, [guards.md](guards.md) for guards/patterns, [bindings.md](bindings.md) for external bindings, and [effects.md](effects.md) for effects/handlers/failures.
 

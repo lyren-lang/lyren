@@ -264,7 +264,7 @@ failure animation; modules: [strings](../../.x/lyre/strings.lyr),
 cursor, and mouse).
 
 Packer rebuilds `workspace-tools/{bind,link}` through Coda for
-[next-dialect programs](../generate/program.md#packaged-tools) and publishes `lyr` last
+[Lyren programs](../generate/program.md#packaged-tools) and publishes `lyr` last
 with `.id` cache files. Optimized `native`/`aarch64_macos` profiles route through Coda
 (`lift`/`optimize`/`aarch64_macos`, fallback `darwin_arm64`); direct-fragment `lyr build`/`run`
 routes through [next_coda](../coda/README.md) -> `optimize` -> `aarch64_macos` -> `ld`

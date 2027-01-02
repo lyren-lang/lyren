@@ -1,6 +1,6 @@
 # Source files of next_coda
 
-[Checked next-dialect terms in Coda](README.md#files)
+[Checked Lyren terms in Coda](README.md#files)
 
 The printer shares [runtime_marks.lyr](../generate/runtime_marks.lyr) with the
 observer. Both consume validated text. Joining the UTF-8 scanner and pattern

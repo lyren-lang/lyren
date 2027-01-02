@@ -1,4 +1,4 @@
-# Indexes of types in the next-dialect checker
+# Indexes of types in the Lyren checker
 
 An index is a number in a type: the length in `array t n` and `slice t n` and
 the bound in `fin n`. Two types agree only if their indexes are equal.

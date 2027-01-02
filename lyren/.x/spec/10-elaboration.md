@@ -2,7 +2,7 @@
 
 [09 · Elaboration, computation and proof](09-types.md) · [Contents](README.md) · [11 · Universe schemas and conversion](11-levels.md)
 
-**Accepted direction for the next dialect.** Resolves definition and free-name choices in [#223](https://github.com/lyren-lang/lyren/issues/223) and [#66](https://github.com/lyren-lang/lyren/issues/66). The [dependent checker](../../compiler/dependent/) inserts [one-letter levels and type parameters in unnamed arrows](../../compiler/dependent/implicits.md#levels-without-a-binder); the [next checker](../../elaborate/) implements more of this contract (see [cases](../tests/README.md); no edition number or release date is implied).
+**Accepted direction for Lyren.** Resolves definition and free-name choices in [#223](https://github.com/lyren-lang/lyren/issues/223) and [#66](https://github.com/lyren-lang/lyren/issues/66). The [dependent checker](../../compiler/dependent/) inserts [one-letter levels and type parameters in unnamed arrows](../../compiler/dependent/implicits.md#levels-without-a-binder); the [Lyren checker](../../elaborate/) implements more of this contract (see [cases](../tests/README.md); no edition number or release date is implied).
 
 ## Binding and identity
 
@@ -39,7 +39,7 @@ Migrate legacy files by recorded dialect and old declaration kind (transparent -
 
 ## Binding, update and equality
 
-In the next dialect, `:=` supplies a value and `=` forms a `path` type (no default `==` or universal `eq`; use [decidable guards](#decidable-guards-and-relation-laws) or named ops like `ieee.equal`/`bits.equal`). Preserve all roles in the lossless tree:
+In Lyren, `:=` supplies a value and `=` forms a `path` type (no default `==` or universal `eq`; use [decidable guards](#decidable-guards-and-relation-laws) or named ops like `ieee.equal`/`bits.equal`). Preserve all roles in the lossless tree:
 
 | Form | Meaning |
 | --- | --- |

@@ -11,7 +11,7 @@ Tono comprises four packages; [replay](replay/.config.lyr) has no dependency on 
 | [search](search/.config.lyr) | [certificates.lyr](search/certificates.lyr), [search.lyr](search/search.lyr), [models.lyr](search/models.lyr), [countermodels.lyr](search/countermodels.lyr), [wrapping.lyr](search/wrapping.lyr), [differences.lyr](search/differences.lyr), [pivots.lyr](search/pivots.lyr), [simplex.lyr](search/simplex.lyr), [cases.lyr](search/cases.lyr), [paths.lyr](search/paths.lyr), [logic.lyr](search/logic.lyr) | Goal keys/cert writer, <=2-fact search/budgets, polynomial models/countermodels, 8-bit wrapping, difference chains, exact simplex/bounds/products, case splits, congruence closure/paths, Kripke countermodels |
 | [tono](.config.lyr) | [solve.lyr](solve.lyr), [session.lyr](session.lyr), [main.lyr](main.lyr) | Law/induction/goal dispatch + cache, session wire format, batch process interface |
 
-Replay shares only `problem` with `search`. Search replays each proof before returning, and clients should replay in a fresh session; to guard against shared-code bugs, the next-dialect checker also requires confirmation by an independent [second replay](../lyren/audit/README.md) written from this page alone (update it whenever [certificates](#certificates) or rules change).
+Replay shares only `problem` with `search`. Search replays each proof before returning, and clients should replay in a fresh session; to guard against shared-code bugs, the Lyren checker also requires confirmation by an independent [second replay](../lyren/audit/README.md) written from this page alone (update it whenever [certificates](#certificates) or rules change).
 
 ## Build and packaging
 

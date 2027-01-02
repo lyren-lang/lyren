@@ -1,6 +1,6 @@
-# Checked next-dialect terms in Coda
+# Checked Lyren terms in Coda
 
-`next_coda` lowers a checked next-dialect module directly to [Coda](../../coda/graph/README.md) [Wire v2](../../coda/graph/wire.md) without S0 or B0. Like [`next_module`](../modules/README.md), it reads request `M` from [`lsp_check`](../elaborate/README.md) followed by the tree image from `lsp_parse` (`I`, or `J` for [JSPI](../build/web/jspi.md#coda)), after `lsp_settle` settles type, coverage, and proof checks. For `comptime` units, the native driver passes `M` marks plus the [valued tree](../interpret/stages.md) from `next_run` request `K` (original group keeps its mark, appended value has none). [staged.lyr](staged.lyr) gives every node of the value its type and meaning before anything else reads the tree: numbers, texts, bytes, tuples, records, arrays, options, sums, functions with what they hold, and calls with inputs to come. A value with a part that it does not know refuses with `unsupported expression`.
+`next_coda` lowers a checked Lyren module directly to [Coda](../../coda/graph/README.md) [Wire v2](../../coda/graph/wire.md) without S0 or B0. Like [`next_module`](../modules/README.md), it reads request `M` from [`lsp_check`](../elaborate/README.md) followed by the tree image from `lsp_parse` (`I`, or `J` for [JSPI](../build/web/jspi.md#coda)), after `lsp_settle` settles type, coverage, and proof checks. For `comptime` units, the native driver passes `M` marks plus the [valued tree](../interpret/stages.md) from `next_run` request `K` (original group keeps its mark, appended value has none). [staged.lyr](staged.lyr) gives every node of the value its type and meaning before anything else reads the tree: numbers, texts, bytes, tuples, records, arrays, options, sums, functions with what they hold, and calls with inputs to come. A value with a part that it does not know refuses with `unsupported expression`.
 
 ```bash
 printf I | cat - module.lyr > request && lsp_parse < request > tree
@@ -174,7 +174,7 @@ Numeric array literals live in start data via [tables.lyr](tables.lyr) (zero-cos
 
 Range-restricted integer conversions ([spec](../.x/spec/30-execution.md#operation-preconditions)) with `out_of_range` handlers [keep both halves](long_ints.lyr) of 128-bit operands until checked (signed-to-signed requires discarded bits to match the new sign; otherwise nonnegative with zero upper bits).
 
-| Next dialect | Coda lowering |
+| Lyren | Coda lowering |
 | --- | --- |
 | `bool` / `()` | `i32` (`0`/`1`) / 0 words |
 | `char` | `i32`, its scalar. Literals, patterns, comparisons, conversions to integers, and the result or failure of `main` |
@@ -266,7 +266,7 @@ A handler is for a module with the memory of a program, which a [component](worl
 
 [`simd t n`](../elaborate/lanes.md) lowers to rows of `v128` (`1` for `f32 4`, `2` for `f32 8`, `4` for `f32 16`; trailing lanes unspecified). Masks normalize to one canonical width per lane count (widest lanes fitting `n` in one `v128`, or `i8` for `n > 16`), while same-function `simd.and`/`or`/`select_lanes`/`any`/`all`/`bitmask` consume the original comparison width so `dead` eliminates the shuffle except across calls, loops, or memory.
 
-| Next dialect | Coda |
+| Lyren | Coda |
 | --- | --- |
 | Arithmetic, `simd.min`, `simd.sqrt`, comparisons | One op per `v128` |
 | `&`, `\|`, `^` on integer vectors | `vand`, `vor`, `vxor` on each pair of words |

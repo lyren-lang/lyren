@@ -151,7 +151,7 @@ let result : bool := use family 3 flag
 
 ## Usage annotations
 
-[Next-dialect notation](../../.x/spec/04-typed-clauses.md#usage-annotations) attaches `@ 0`, `@ 1`, or `@ q` (earlier `usage` param; `nat` and `usage` are prelude `type 0`) after each binder name (invalid syntax/prefix `(0 x : nat)` -> `E31`; unknown/later name -> `E32`; non-usage or level binder -> `E48`):
+[Lyren notation](../../.x/spec/04-typed-clauses.md#usage-annotations) attaches `@ 0`, `@ 1`, or `@ q` (earlier `usage` param; `nat` and `usage` are prelude `type 0`) after each binder name (invalid syntax/prefix `(0 x : nat)` -> `E31`; unknown/later name -> `E32`; non-usage or level binder -> `E48`):
 
 ```lyren
 let env.core.num.(nat)

@@ -9,7 +9,7 @@ once worked in another language. Suite 70 runs all of them in the job `native`.
    [Tono](../../tono/README.md) accepts is a proof. No closed term has the empty type,
    under the assumptions of the
    [trusted base](../../lyren/compiler/dependent/trusted.md).
-2. A program that the [next-dialect checker](../../lyren/elaborate/README.md) accepts
+2. A program that the [Lyren checker](../../lyren/elaborate/README.md) accepts
    never gets stuck. It uses no value after its move, frees nothing twice, leaks no
    owner, reads nothing outside of its storage, divides by zero only with a declared
    failure, keeps its refinements and has no effect that its type does not name.
@@ -70,7 +70,7 @@ declares and a limit say nothing about an attack: `unsupported tree`, `rejected 
 meant, write it out, as `rejected scope`.
 
 The area `kernel` goes to the dependent checker. All others go through the filters
-`groups` and `check` of the next dialect. An attack on a library of S0 is a case for the
+`groups` and `check` of Lyren. An attack on a library of S0 is a case for the
 suite of its package instead.
 
 ## Run them

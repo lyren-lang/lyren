@@ -4,7 +4,7 @@ A program that passes the checker can still fail when it runs, in the ways that 
 
 ## Read the promise at the call site {#division}
 
-Soundness asks whether the conclusions you draw from acceptance hold when the program runs. In this [next-dialect example](https://github.com/lyren-lang/lyren/blob/main/tests/soundness/numbers/divide_unhandled.lyr), read the result all the way past the slash.
+Soundness asks whether the conclusions you draw from acceptance hold when the program runs. In this [Lyren example](https://github.com/lyren-lang/lyren/blob/main/tests/soundness/numbers/divide_unhandled.lyr), read the result all the way past the slash.
 
 ```lyren
 let env.core.(
@@ -43,7 +43,7 @@ Both passes share records, conversion code and a process. If the parser recorded
 
 ## Follow a numerical proof {#replay}
 
-The next-dialect checker has a different path for arithmetic. The [audit library](https://github.com/lyren-lang/lyren/blob/main/lyren/audit/README.md) records a mistake shared by Tono's search and first replay. They accepted this inequality.
+The Lyren checker has a different path for arithmetic. The [audit library](https://github.com/lyren-lang/lyren/blob/main/lyren/audit/README.md) records a mistake shared by Tono's search and first replay. They accepted this inequality.
 
 ```text
 2 < 2 * (x * (x + 3) + 1)

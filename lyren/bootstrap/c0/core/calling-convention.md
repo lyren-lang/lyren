@@ -58,7 +58,7 @@ call if all of this holds:
 The input words are on the operand stack already, so the copy is what follows the
 loads up to where the frame goes back. Its jumps move with it. It takes no frame
 and no return address. The function itself goes like any other if no call of it
-remains. The image of the evaluator of the next dialect is a fifth larger with
+remains. The image of the evaluator of Lyren is a fifth larger with
 copies, and it takes 10.0 ms instead of 14.1 for a loop of 1,100 rounds.
 
 Write the inputs in the order in which the function needs them, as in

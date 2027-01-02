@@ -18,7 +18,7 @@ The names are files of [kernel](../kernel), [types](../types) and [numbers](../n
 ## Clauses that match
 
 Almost half of the false proofs in Idris 2 come from here. The dependent dialect has no
-clauses, only inductions. The next dialect matches, but a type cannot name a value
+clauses, only inductions. Lyren matches, but a type cannot name a value
 there. So an arm is left out only if its type has no values.
 
 | Mechanism | There | Here |
@@ -42,7 +42,7 @@ there. So an arm is left out only if its type has no values.
 
 | Mechanism | There | Here |
 | --- | --- | --- |
-| A definition without a body, or an open hole, counts as a proof | Idris2 #1031, #2250, #2253, #3532 | A declaration needs a value: E31, and `unsupported tree` in the next dialect. An open implicit input is E36 |
+| A definition without a body, or an open hole, counts as a proof | Idris2 #1031, #2250, #2253, #3532 | A declaration needs a value: E31, and `unsupported tree` in Lyren. An open implicit input is E36 |
 | An error of the elaborator is dropped, and the term stays | Idris2 #536, #2354, #3771 | The kernel derives each type again |
 | A sum is declared in a type that is no universe | Idris-dev #4327 | Refused: `sum_in_a_false_type` |
 | A literal outside of its type | Idris2 #3266 | Refused: `default_breaks_refinement`, `refinement_literal` |

@@ -197,7 +197,7 @@ let along :
   conversion, whatever p is.
 - **Dimensions.** r is `0`, `1`, a dimension or made of others with `¬`, `∧` and `∨`,
   which can also be written `!`, `&&` and `||`. They bind as in the
-  [next dialect](../../syntax/README.md#grammar).
+  [Lyren](../../syntax/README.md#grammar).
   A dimension is no value, so `| x i -> i` is rejected, and so is `p n` for a nat n
   (E37).
 - **Line.** `path {| i -> a} x y` goes from `x : a` at 0 to `y : a` at 1, and the type

@@ -19,5 +19,5 @@ widths that must never reach the files.
 
 Each command runs a filter installed beside `lyr`. The
 [workspace builder](../../.x/workspace.lyr) lists `fmt` with the shared
-filters and builds `fmt_next` beside the editor's next-dialect filters.
+filters and builds `fmt_next` beside the editor's Lyren filters.
 [The formatter tests](../../tests/compiler/fmt/) run both through `lyr`.

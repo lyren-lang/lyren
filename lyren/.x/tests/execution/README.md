@@ -31,7 +31,7 @@ program goes on to print I.
 
 ## In the reference evaluator
 
-The programs in [interpret](interpret/) are in the next dialect and run
+The programs in [interpret](interpret/) are in Lyren and run
 in the [reference evaluator](../../../interpret/), which
 [suite 47](../../../../tests/compiler/execution/) replays against these
 rows. [execution_shift](interpret/execution_shift.lyr) gives a checked

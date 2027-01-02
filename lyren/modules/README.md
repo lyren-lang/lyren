@@ -1,6 +1,6 @@
-# Modules of the next dialect in S0
+# Modules of Lyren in S0
 
-This library writes a checked module of the next dialect as a module of S0, so a tool
+This library writes a checked module of Lyren as a module of S0, so a tool
 that C0 compiles can import it. It is the filter `next_module`. The
 [generator](../generate/) makes a whole program with an entry and a `main`. This filter
 makes one module without them, and its text can be read beside its source:
@@ -28,7 +28,7 @@ place of the form, as `unsupported type@40`. The writer never guesses.
 
 ## What it writes
 
-| Next dialect | S0 |
+| Lyren | S0 |
 | --- | --- |
 | `bool`, `()` | the same |
 | [`char`](../.x/spec/14-data.md), its literals, patterns and comparisons | The Unicode scalar as a `u32` |

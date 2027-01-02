@@ -1,6 +1,6 @@
-# Next-dialect syntax trees
+# Lyren syntax trees
 
-Parses next-dialect expressions and declarations into lossless syntax trees before name resolution, following the [clause-boundary rules](../.x/spec/05-bars.md) (a bare `|` ends a clause body at its own delimiter depth; elsewhere `|` is infix). Broken input retains zero-width missing nodes and intact siblings. S0, C0, and the [dependent checker](../compiler/dependent/) keep separate parsers.
+Parses Lyren expressions and declarations into lossless syntax trees before name resolution, following the [clause-boundary rules](../.x/spec/05-bars.md) (a bare `|` ends a clause body at its own delimiter depth; elsewhere `|` is infix). Broken input retains zero-width missing nodes and intact siblings. S0, C0, and the [dependent checker](../compiler/dependent/) keep separate parsers.
 
 Join sources in order with [join.sh](../../.x/join.sh) and append [main.lyr](main.lyr) for the filter. Units without their own memory declaration start with [memory.lyr](memory.lyr) (arena > 1 MiB); compile units > 122,879 bytes with the [wide compiler](../bootstrap/c0/core/README.md#units-with-more-tokens).
 
@@ -183,7 +183,7 @@ limits in one program and measures [small-file cost](../../.x/bench/syntax_limit
 
 ## Not yet
 
-- Missing: declared precedence graphs, range operator `..` (`s[i..j]` errors on `..`), full Unicode identifier properties ([names.md](../elaborate/names.md)), width/alignment in `syntax` itself (handled by [`lyr fmt`](../fmt/README.md#next-dialect) via [width.md](../fmt/width.md) and [alignment](../fmt/README.md#alignment)).
+- Missing: declared precedence graphs, range operator `..` (`s[i..j]` errors on `..`), full Unicode identifier properties ([names.md](../elaborate/names.md)), width/alignment in `syntax` itself (handled by [`lyr fmt`](../fmt/README.md#lyren) via [width.md](../fmt/width.md) and [alignment](../fmt/README.md#alignment)).
 - Downstream support: hover uses literal/numeral decoders (evaluator [rounds numerals
   itself](../interpret/floats.md)); checker types holes, escapes,
   [`char`](../elaborate/characters.md), [arrays](../elaborate/arrays.md), comparison

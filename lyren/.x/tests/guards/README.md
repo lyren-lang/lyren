@@ -7,7 +7,7 @@ handle never copies, `use` and `recover` each consume it once and
 `select` holds the template's match. `main` supplies the row's subject.
 
 The [guard replay](../../../../tests/compiler/guards/README.md) checks
-each program with the [next-dialect checker](../../../elaborate/), and the
+each program with the [Lyren checker](../../../elaborate/), and the
 [reference evaluator](../../../interpret/) runs each one it accepts. The
 evaluator counts guard entries and names the selected body and the
 declaration whose call dropped each resource.

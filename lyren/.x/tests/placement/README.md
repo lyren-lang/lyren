@@ -12,7 +12,7 @@ rules describe semantic observations independently of diagnostic prose.
 [placement replay](../../../../tests/compiler/placement/README.md) adds
 the providers `r` and `s`, takes a row's `expr` from
 [placement.jsonl](../placement.jsonl) as `main`, generates S0 with the
-[next-dialect code generator](../../../generate/), compiles it with C0
+[Lyren code generator](../../../generate/), compiles it with C0
 and runs it natively. The printed events must spell the row's expect.
 
 | Row | Expression | Observed |

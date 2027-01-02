@@ -151,8 +151,8 @@ yet to consume the guard.
 
 ## Raw memory
 
-What unsafe code may rely on, by the questions of the unsafe-code-guidelines. The next
-dialect has `ptr.from_ref`, `ptr.from_mut`, `ptr.read` and `ptr.write`, and no way to
+What unsafe code may rely on, by the questions of the unsafe-code-guidelines.
+Lyren has `ptr.from_ref`, `ptr.from_mut`, `ptr.read` and `ptr.write`, and no way to
 move a pointer. So for most of them the right column names the rule that has to hold.
 
 | Question | There | Here |
@@ -184,7 +184,7 @@ move a pointer. So for most of them the right column names the rule that has to 
 
 | Mechanism | There | Here |
 | --- | --- | --- |
-| A callback fails while owners are out of place, and one is dropped twice. 43 advisories | #60977, #81740, #85613, #158165, RUSTSEC-2021-0005, RUSTSEC-2021-0011, RUSTSEC-2021-0047 | The library of the next dialect has no `unsafe`, so the checker counts the owners. The functions of lists dropped each owner once with the storage ending at every point: `list_map_out_of_storage`, `list_filter_out_of_storage` |
+| A callback fails while owners are out of place, and one is dropped twice. 43 advisories | #60977, #81740, #85613, #158165, RUSTSEC-2021-0005, RUSTSEC-2021-0011, RUSTSEC-2021-0047 | The library of Lyren has no `unsafe`, so the checker counts the owners. The functions of lists dropped each owner once with the storage ending at every point: `list_map_out_of_storage`, `list_filter_out_of_storage` |
 | An order or another callback contradicts itself | #80335, #156491, #158265, RUSTSEC-2021-0053 | `sort` gives back all five owners under two orders that lie. Only native code ran that, since the evaluator reached its limit |
 | A reader reports more bytes than it was offered, or gets a buffer without values. 90 advisories about such buffers | #80894, #120603, #164946, RUSTSEC-2021-0094 | `io` refuses a count above its offer. No region or array exists without values |
 | A text stops being UTF-8 | #78498, #81138, #156491, RUSTSEC-2021-0019 | 1942 sequences at the limits of the format and 288 pairs of offsets agree with another decoder, in both engines |

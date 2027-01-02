@@ -36,7 +36,7 @@ adds these fields before its source.
   judgments. Every other case names the scenario that it stands next to
   in `neighbor` and follows it in the listing.
 - `dialect := dependent` gives `source` the grammar of the dependent
-  fragment, so a case claims no next-dialect `syntax` phase. The checker
+  fragment, so a case claims no Lyren `syntax` phase. The checker
   parses the source as part of its check. No case runs or opens in an
   editor.
 

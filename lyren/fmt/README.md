@@ -127,7 +127,7 @@ checks only the first byte and counts 2 columns from U+3000 on.
 ### Columns
 
 Neighboring lines of a table also align words within headers and single-line values
-(split at the operator), or in next-dialect sequence steps and list elements:
+(split at the operator), or in Lyren sequence steps and list elements:
 
 ```
 let laws := [
@@ -169,10 +169,10 @@ after `,` starts no column. Unlabeled arguments follow [Columns](#columns).
 
 A single [alignment pass](passes.md#one-pass-for-both-dialects) adds spaces in both
 dialects. It is skipped when formatted output is `>= 256 KiB` or `>= 8,192` lines, when
-next-dialect alignment would exceed `lyr fmt`'s 524,287-byte cap, or when a comment
+Lyren alignment would exceed `lyr fmt`'s 524,287-byte cap, or when a comment
 contains byte `0` or an unparsed declaration contains byte `254` or `255`.
 
-## Next dialect
+## Lyren
 
 `fmt_next` joins [memory.lyr](memory.lyr) (importing [alignment](#alignment) and
 allocating 7 MiB), [lyren/syntax/](../syntax/) (excluding `observe.lyr`),

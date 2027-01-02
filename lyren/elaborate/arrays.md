@@ -1,4 +1,4 @@
-# Arrays in the next-dialect checker
+# Arrays in the Lyren checker
 
 What the [checker](README.md) asks of arrays, beside the [other
 rules](rules.md). [arrays.lyr](arrays.lyr) checks them, and

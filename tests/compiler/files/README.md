@@ -89,4 +89,4 @@ coda/lift/bodies.lyr, or with a name in it that only another call imports, it fa
 On a Linux without io_uring rings.lyr says `no rings` on both ways.
 
 An LRP6 program has the same calls without those for reports. The
-[file module](../../../lyren/std/fs/README.md) of the next dialect runs on it.
+[file module](../../../lyren/std/fs/README.md) of Lyren runs on it.

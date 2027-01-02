@@ -623,7 +623,7 @@ Units cost up to 33%, room up to 15%, both up to 47% (predating [joined charges]
 
 ### One function
 
-On the 128,603-byte next-dialect checker, C0 calls `save` 418,813 times (1/3 of instructions). Replacing `save` in macOS C0 with hand-written [save.coda](../../examples/save.coda) (34 instructions, unchanged by [passes](../../graph/README.md#optimize-a-module), charging B0's 1,540 records per call) across 40 buffered runs:
+On the 128,603-byte Lyren checker, C0 calls `save` 418,813 times (1/3 of instructions). Replacing `save` in macOS C0 with hand-written [save.coda](../../examples/save.coda) (34 instructions, unchanged by [passes](../../graph/README.md#optimize-a-module), charging B0's 1,540 records per call) across 40 buffered runs:
 
 | C0 variant | Instructions | Cycles | User time |
 | --- | ---: | ---: | ---: |

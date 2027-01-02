@@ -14,7 +14,7 @@ with one case in a line, so most new cases need no code.
 | 64 | [machine/programs.lyr](machine/programs.lyr) | Whole programs on a model of aarch64 and macOS, and the same modules in the interpreter |
 | 69, 74, 76 to 79, 87, 88 | [linux/programs.lyr](linux/programs.lyr) | Whole programs for Linux on each processor, and the same modules in the interpreter |
 | 90, 91 | [windows/keeping.lyr](windows/keeping.lyr) | The same programs for [Windows](windows/README.md), which another job starts |
-| 75 | [next/replay.lyr](next/replay.lyr) | Next-dialect modules lowered directly to Coda by `next_coda`, compared with the evaluator, optimizer, Wasm and native programs |
+| 75 | [next/replay.lyr](next/replay.lyr) | Lyren modules lowered directly to Coda by `next_coda`, compared with the evaluator, optimizer, Wasm and native programs |
 | 93 | [next/limits.lyr](next/limits.lyr) | Host and command requests, GPU exports, wide modules, refusals and deep calls in `next_coda` |
 | 94 | [next/held.lyr](next/held.lyr) | Every step of the workers held up once. Suite 95 takes each seventh. It runs only if it is named |
 | 95 | [next/sampled.lyr](next/sampled.lyr) | Programs with tasks on other threads, some steps of theirs held up, and the mistakes that this shows. Also [programs with addresses of eight bytes](next/wide.lyr) |

@@ -9,7 +9,7 @@ alignment finds the columns of both dialects, and what `lyr fmt` costs.
 [table.lyr](table.lyr) finds the words that stand in columns,
 [labels.lyr](labels.lyr) the labels and [align.lyr](align.lyr) the operators, and
 the pass only adds spaces before an operator, between words and before labels. S0
-has strings on one line, which the pass reads itself. In the next dialect only the
+has strings on one line, which the pass reads itself. In Lyren only the
 lexer knows where a string ends, so [next.lyr](next.lyr) puts a byte 255 before
 and after each one. UTF-8 never holds that byte. The pass takes all that stands
 between two of them for one word, never changes it, and does not write the marks.
@@ -48,7 +48,7 @@ change also reused the lexer's line ends and byte search and compared new and
 raw as packed words. Its second read and write took lexer.lyr and
 expressions.lyr, 43,207 bytes, from 0.21 s to 0.26 s, and 2,800 strings in
 61,633 bytes take 0.17 s. The unit binds about 44,500 of 505,982 tokens, its
-process prefix included. The syntax library, which every next-dialect filter
+process prefix included. The syntax library, which every Lyren filter
 starts with, takes most of them, so a change there changes this count too.
 Measure it as the tokens of the joined unit plus the 68 of the process prefix,
 before adding to any of these sources.

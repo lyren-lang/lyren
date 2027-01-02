@@ -1,6 +1,6 @@
 # Requests to the settling filter
 
-[The checker of the next dialect](README.md)
+[The checker of Lyren](README.md)
 
 The settling filter reads a checked image, then the tree image, and answers the letter
 in front of them:

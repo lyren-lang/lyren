@@ -110,7 +110,7 @@ the unit if `title` takes `220` in place of its first text.
   10,000 U+00E9 or 3,000 lines still decodes in constant call depth.
 
 The [reference evaluator](../interpret/) and the [generator](../generate/)
-decode fragments. The [next-dialect checker](../elaborate/) types each hole and
+decode fragments. The [Lyren checker](../elaborate/) types each hole and
 checks the escapes between the holes itself, so `"${1}\q"` is a literal
 error at its backslash there too.
 

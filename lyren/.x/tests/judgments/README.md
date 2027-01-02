@@ -1,10 +1,10 @@
 # Judgment scenario programs
 
 Each program realizes one row of [judgments.jsonl](../judgments.jsonl)
-under [formal judgments and evidence](../../spec/41-semantics.md) in the
-next dialect. Its first line names the row. The
+under [formal judgments and evidence](../../spec/41-semantics.md) in
+Lyren. Its first line names the row. The
 [judgment replay](../../../../tests/compiler/judgments/README.md) checks
-each program with the [next-dialect checker](../../../elaborate/), runs
+each program with the [Lyren checker](../../../elaborate/), runs
 each one that the checker accepts in the
 [reference evaluator](../../../interpret/) and lists the verdict that
 each row's words call for.

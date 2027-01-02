@@ -211,7 +211,7 @@ to `2^31`, tested by `lyr test //editor:magnitude_spec`).
   use [the arena reader](json.lyr). Both readers use the
   [Full number scanner](../std/encoding/json_numbers/json_numbers.lyr).
   The renderer [render.lyr](render.lyr) uses the [checker
-  sources](../compiler/dependent/README.md#checker-source-order). Seven next-dialect
+  sources](../compiler/dependent/README.md#checker-source-order). Seven Lyren
   filters run alongside `lsp_server`: `lsp_parse` ([parse.files](../elaborate/parse.files)),
   `lsp_syntax` ([syntax.files](syntax.files)), `lsp_hover` ([hover.files](hover.files)),
   `lsp_names` ([occurrences.files](occurrences.files)), `lsp_types`
@@ -234,9 +234,9 @@ to `2^31`, tested by `lyr test //editor:magnitude_spec`).
   `12`/`13` S0 (`lyr types`)/dependent cursor queries (u32 packing: bits 0–17 byte
   offset, 18 Markdown, 19–21 query 0–4, 22
   include decl; renderer writes TSV rows `<= 256 KiB` with origin/clause columns); `14`
-  standalone suite; `15`/`18` next-dialect snapshot (`lsp_parse` `I` -> `lsp_check` `C`
+  standalone suite; `15`/`18` Lyren snapshot (`lsp_parse` `I` -> `lsp_check` `C`
   -> `lsp_settle` `C` -> `lsp_syntax` `V`/`F`; bytes `2`/`3` bracket related info, byte
-  `1` = URI); `16` next-dialect queries (`S` symbols, `R` folds, `P` selection,
+  `1` = URI); `16` Lyren queries (`S` symbols, `R` folds, `P` selection,
   `A`/`Q`/`E` code actions, `N` hints, `H` hover -> `lsp_hover`,
   `B`/`C`/`D`/`L`/`S`/`T`/`U`/`W`/`Y` -> `lsp_names`, `N`/untyped `H`/`A` -> `lsp_types`
   via [typed.lyr](native/typed.lyr); reuses diagnostic tree image except `Y`, [native

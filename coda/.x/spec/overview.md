@@ -47,7 +47,7 @@ C0 compiles today.
 | Passes | Twenty-two (`fold`, `ranges`, `dead`, `share`, `pure`/`summary`, `inputs`, `line`, `thread`, `charges`, `frames`, `once`, `loads`, `checks`, `hoist`, `given`, `inline`, `embed`, `move`, `jumps`, `loop`, `uncalled`, `halt`) | Passes that use tokens, loops/vectors, with [checks](verification.md) |
 | Wasm | Flat memory, non-threaded actions and charges (`compile`), start data, `"wasm"` imports, [floats](../../graph/floats.md#in-webassembly), [references](../../graph/references.md#in-webassembly), WASI Preview 1 commands and F0 `"start"` services (`compile_wasi`, wired into `lyr build` `wasip1`), [components](../../component/README.md) for worlds of numbers and WASI 0.2 streams (`compile_component`, wired into `wasip2`), [vectors](../../graph/vectors.md#in-webassembly) | [Atomics, owned memory](wasm.md) |
 | Native | Seven targets (`x64_linux`, `aarch64_macos`, `aarch64_linux`, `riscv64_linux`, `loongarch64_linux`, `ppc64le_linux`, `s390x_linux`) across `coda/{machine,system,arch,targets}`, plus `thumbv7m` instruction encoder/branches | [F0–F5 forms, C ABI, stack charges, and further targets](machine.md) |
-| Producer | Both the B0 [lifter][lift] and [`next_coda`][next_coda] lowering checked next-dialect terms (scalars, ADTs, unions, flat-memory cells/boxes/arrays/vectors/strings, `fail`/`attempt`, closed closures) | Open function references (P2), host/float/thread lowering, owned tokens (P3) |
+| Producer | Both the B0 [lifter][lift] and [`next_coda`][next_coda] lowering checked Lyren terms (scalars, ADTs, unions, flat-memory cells/boxes/arrays/vectors/strings, `fail`/`attempt`, closed closures) | Open function references (P2), host/float/thread lowering, owned tokens (P3) |
 
 The tools are written in S0, packaged into nested `coda/*` packages, and built by `lyr`.
 That is no dependency of the format.
@@ -164,7 +164,7 @@ track.
 
 | Track | Step | Done when |
 | --- | --- | --- |
-| **Producer** | P1. Lower checked terms of the next dialect to the format as it is: words, sums, failures as tags, flat memory, `room` | Done for this fragment in [`next_coda`][next_coda]; remaining generator cases need F0/F1/F3 or flat-memory deallocation in Program mode |
+| **Producer** | P1. Lower checked terms of Lyren to the format as it is: words, sums, failures as tags, flat memory, `room` | Done for this fragment in [`next_coda`][next_coda]; remaining generator cases need F0/F1/F3 or flat-memory deallocation in Program mode |
 | | P2. Function references | Closures and open dictionaries run without a `switch` over all candidates |
 | | P3. Owners and loans as tokens | The same programs, with owned memory for the types that were chosen for it |
 | **Machine** | M1. Native targets on the shared register choice and witness | Done across seven targets in [`coda/targets`][targets]; F0 (`data`, imports, `ref`) follows next |

@@ -85,7 +85,7 @@ Invalid initial states and trailing events fail the harness.
 
 These counts cannot establish destructor order, pointer validity or real
 allocator behavior. [INF.VEC](operations/storage/room.lyr) checks source
-judgments separately with the next checker.
+judgments separately with the Lyren checker.
 Keep the earlier fixed-capacity word operation as its own execution test.
 
 ## Traversal models

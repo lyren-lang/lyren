@@ -1,11 +1,11 @@
 # Inference scenario programs
 
-These next-dialect programs realize rows of
+These Lyren programs realize rows of
 [inference.jsonl](../inference.jsonl) for
 [deterministic inference and exported overloads](../../spec/42-inference.md).
 Each one names its row in its first line. The
 [inference replay](../../../../tests/compiler/inference/) checks them with
-the group filter and the [next-dialect checker](../../../elaborate/) and
+the group filter and the [Lyren checker](../../../elaborate/) and
 states, in [readings.jsonl](../../../../tests/compiler/inference/readings.jsonl),
 the verdict each row's words call for.
 
@@ -25,10 +25,10 @@ Rows inference_partial and inference_arrow need candidates that split at
 their second input. The replay runs them in the
 [dependent checker](../../../compiler/dependent/) and reports that pipeline
 apart. See [several_inputs](../../../../tests/compiler/inference/cases/several_inputs.lyr)
-and [TYP.CLAUSE.258](../types/clauses/overloads.lyr) for the next-dialect
+and [TYP.CLAUSE.258](../types/clauses/overloads.lyr) for the Lyren
 checks of both outcomes. The
 other rows have no program yet. Row inference_import needs two modules of
-one unit, which the next-dialect checker
+one unit, which the Lyren checker
 [links](../../../elaborate/modules.md). No checker here keeps edit
 sessions or previews, and the inference_producer_ rows need packages built
 apart.

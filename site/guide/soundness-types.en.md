@@ -24,7 +24,7 @@ In this fragment each step removes constructors. That termination argument does 
 
 ## Find the missing input {#coverage}
 
-This [next-dialect test](https://github.com/lyren-lang/lyren/blob/main/tests/soundness/types/cover_guarded_payload.lyr) expects `rejected coverage`. Both constructors appear. Follow the payload.
+This [Lyren test](https://github.com/lyren-lang/lyren/blob/main/tests/soundness/types/cover_guarded_payload.lyr) expects `rejected coverage`. Both constructors appear. Follow the payload.
 
 ```lyren
 let env.core.(num.(u32), option.(none, option, some))

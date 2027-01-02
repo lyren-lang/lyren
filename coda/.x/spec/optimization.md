@@ -399,7 +399,7 @@ Main lists the texts behind each question and four places where the texts disagr
 | Calls with a `state` | Section 3 lets no such call go or be shared. If its list has only `r` and all of it comes back, an equal earlier call would do. That needs a rule for the `state` that goes past it |
 | Tail construction | Lyren's rule [R045][l38] asks for lists built without extra allocations. The hole that is filled later needs a pointer in memory, so it works in flat memory only |
 | `room` behind `enter` | `room` after `enter n` is the earlier `room` less n. No rule says so, so an inlined callee compares again |
-| Workloads | Names, inputs, commands, the spread and a limit for growth are not fixed, and none is written in the next dialect |
+| Workloads | Names, inputs, commands, the spread and a limit for growth are not fixed, and none is written in Lyren |
 | Charges and removed calls | Main lets a pass drop an action only if no run can tell. A call with `enter` can tell. Whether `enter` and `leave` around nothing may go is not said |
 
 ## 10. What other representations gave

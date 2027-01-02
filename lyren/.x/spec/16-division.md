@@ -78,7 +78,7 @@ operands and expect [div, mod, quot, rem] in that order. Scenario rows
 give a typed context and semantic observation. Check all four operations
 where the context says integer operation. Compare folded and runtime
 values at every optimization level. [Programs](../tests/division/) run many
-of the rows in S0. In the next dialect the
+of the rows in S0. In Lyren the
 [quotients](../tests/evaluation/numbers/quotients.lyr) check the operations and
 their failure effect. The [checker](../../elaborate/rules.md) says which
 evidence it reads.

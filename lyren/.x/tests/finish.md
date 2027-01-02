@@ -105,8 +105,8 @@ the whole have a track of their own. No tool needs them.
 
 No case can show these ticks, so the command leaves them out.
 
-- use.1: Each module of the [standard library](../../std/) is written in the
-  next dialect, and its S0 file is gone.
+- use.1: Each module of the [standard library](../../std/) is written in
+  Lyren, and its S0 file is gone.
 - use.2: So is each tool: the source trimmer, `lint`, `docs`, `fmt`,
   `document`, `fuzz`, `cli`, `build`, `lsp` and Coda.
 - use.3: So are the filters of the compiler and [Tono](../../../tono/), with

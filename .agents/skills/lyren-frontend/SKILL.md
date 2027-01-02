@@ -1,22 +1,22 @@
 ---
 name: lyren-frontend
-description: Use for the Lyren next parser, tree images, elaboration, type inference, ownership, interpreter or next-dialect generation.
+description: Use for the Lyren parser, tree images, elaboration, type inference, ownership, interpreter or code generation.
 ---
 
-# Trace the next-dialect pipeline
+# Trace the Lyren pipeline
 
 Start at the repository root. Follow [project instructions](../../../AGENTS.md).
 
 1. Isolate one minimal source and its expected type or behavior. Identify
    the actual reader. [S0](../../../lyren/.x/spec/s0/), the
-   [dependent checker](../../../lyren/compiler/dependent/) and the next dialect
+   [dependent checker](../../../lyren/compiler/dependent/) and Lyren
    have distinct entry points. A shared .lyr extension cannot choose one.
 2. Inspect [syntax](../../../lyren/syntax/) token spans and tree first. The filter
    takes T for a tree or F for layout. Test a broken sibling, recovery and
    whitespace changes with [syntax replay](../../../tests/compiler/syntax/).
    If the tree is wrong, fix that boundary before type inference.
 3. Follow the [checker build order](../../../lyren/elaborate/) or the
-   [runnable probe](../../../tests/corpus/README.md#next-dialect-literal-probe).
+   [runnable probe](../../../tests/corpus/README.md#lyren-literal-probe).
    The parse filter takes I and returns a binary image. Pass C followed
    by those exact bytes to elaborate. Keep images in files, since shell
    variables cannot preserve NUL. Never feed a printed tree to the loader.

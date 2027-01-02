@@ -9,7 +9,7 @@ Suite 49 checks the [inference scenarios](../../../lyren/.x/tests/inference.json
 of [deterministic inference and exported overloads](../../../lyren/.x/spec/42-inference.md)
 as a user would. [replay.lyr](replay.lyr) builds the parse filter, the
 [group filter](../../../lyren/elaborate/README.md#recursive-groups), the
-next-dialect checker's two filters and a comparator made of the parser, the
+Lyren checker's two filters and a comparator made of the parser, the
 shared row reading of [rows.lyr](../guards/rows.lyr), the
 [observation reader](../guards/observations/observations.lyr) and
 [check.lyr](check.lyr). Each unit goes through `trim_main.lyr`, which drops
@@ -34,7 +34,7 @@ inference_result accepted; rejected ambiguous@90
 
 ## Two pipelines
 
-The next-dialect checker splits at the first input when its heads
+The Lyren checker splits at the first input when its heads
 tell the candidates apart. Two unguarded, explicitly typed clauses may
 also [split at the second input](../../../lyren/elaborate/declarations.md)
 when the first heads agree. For an independent reading of a partial
@@ -52,7 +52,7 @@ inference_partial rejected E42@273 at input 1. Candidates are ∀ (y : u32) -> u
 shows its own verdicts, so the results of the two checkers are never
 merged. Rows inference_partial and inference_arrow and cases
 full_application and arrow_mismatch take the dependent pipeline. Through
-the next-dialect checker case several_inputs records the same ambiguity
+the Lyren checker case several_inputs records the same ambiguity
 at `combine` as inference_partial. Cases dependent_alias and
 opaque_result put the rules of rows inference_alias and inference_result
 to the dependent checker too, so two independent checkers agree on them.
@@ -178,7 +178,7 @@ a rejection.
 | [unknown_expected](cases/unknown_expected.lyr) | inference_arrow | The written `option (meters -> u32)` meets the result of `some` before its argument is checked, so `describe` is checked against `meters -> u32`, which chooses the meters candidate: accepted, as in full Lyren. |
 | [chosen_call](cases/chosen_call.lyr) | inference_arrow | Runs: the checker accepts a call of the chosen candidate, and the meters handle selects it in the evaluator too, `value 1`. |
 | [dispatch](cases/dispatch.lyr) | inference_head | Runs: the checker accepts `describe (seconds 5)`, and the evaluator runs the seconds candidate, `value 2`, rather than give the meters candidate's 1. |
-| [dependent_alias](cases/dependent_alias.lyr) | inference_alias | Dependent: the same u32 and `word` clauses overlap, E40, as the next-dialect checker's coverage error says. |
+| [dependent_alias](cases/dependent_alias.lyr) | inference_alias | Dependent: the same u32 and `word` clauses overlap, E40, as the Lyren checker's coverage error says. |
 | [opaque_result](cases/opaque_result.lyr) | inference_result | Dependent: an input of opaque type matches neither candidate, E43, although the bool result fits one: a result type does not choose. |
 | [unknown_result](cases/unknown_result.lyr) | inference_result | A signature that differs only in effects is an effect error, although the comparison stopped before it solved the unknown result. |
 | [mismatched_result](cases/mismatched_result.lyr) | inference_result | A result of another type stays a type error. |
@@ -283,7 +283,7 @@ The hole cases sit next to chapter 14's rule that a hole holds an
 expression with ordinary inference rather than next to a row of
 inference.jsonl, which has none for string holes.
 
-The arrow row uses the dependent checker. The next-dialect checker
+The arrow row uses the dependent checker. The Lyren checker
 exercises partial and bare choices by the second domain in
 [TYP.CLAUSE.258 and 261](../../../lyren/.x/tests/types/clauses/overloads.lyr). Row inference_import needs a program of two
 [modules](../../../lyren/elaborate/modules.md), which the checker

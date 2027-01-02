@@ -1,4 +1,4 @@
-# Vecs in the next-dialect checker
+# Vecs in the Lyren checker
 
 Rules that the [checker](README.md) enforces on `vec t`, beside the [other
 rules](rules.md). [vecs.lyr](vecs.lyr) checks the covered part of [collection

@@ -25,7 +25,7 @@ A hypothesis comes from a binder. An [opaque definition](https://github.com/lyre
 
 ## Recover the facts at an array access {#index}
 
-In this [next-dialect example](https://github.com/lyren-lang/lyren/blob/main/lyren/prove/README.md), the guard supplies a fact only inside its arm.
+In this [Lyren example](https://github.com/lyren-lang/lyren/blob/main/lyren/prove/README.md), the guard supplies a fact only inside its arm.
 
 ```lyren
 let env.core.(array.(array), num.(u8, u32))
@@ -53,7 +53,7 @@ Once Tono reports a proof, [confirmed_by_both](https://github.com/lyren-lang/lyr
 
 ## Rebuild a term for the kernel {#adapter}
 
-Ordinary next-dialect checking uses those two replays. The [separate adapter](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/solver/solver.lyr) reconstructs a term under explicit binders for the [dependent kernel](/learn/soundness-kernel/). For a grid, multiply `i + 1 ≤ h` by the natural width `w` and add `j + 1 ≤ w`. Cancel the common `w` to get `i * w + j + 1 ≤ h * w`. The [rule 11 reconstruction](https://github.com/lyren-lang/lyren/blob/main/tono/kernel.md#naturals-in-the-kernel) adds the negated goal to derive the impossible `1 ≤ 0`.
+Ordinary Lyren checking uses those two replays. The [separate adapter](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/solver/solver.lyr) reconstructs a term under explicit binders for the [dependent kernel](/learn/soundness-kernel/). For a grid, multiply `i + 1 ≤ h` by the natural width `w` and add `j + 1 ≤ w`. Cancel the common `w` to get `i * w + j + 1 ≤ h * w`. The [rule 11 reconstruction](https://github.com/lyren-lang/lyren/blob/main/tono/kernel.md#naturals-in-the-kernel) adds the negated goal to derive the impossible `1 ≤ 0`.
 
 `K` means the reconstructed judgment checked. An [integer certificate](https://github.com/lyren-lang/lyren/blob/main/tono/kernel.md#what-the-kernel-lacks) gets `U6` before kernel checking. E39 can mean the checker ran out of records. Neither establishes falsity.
 

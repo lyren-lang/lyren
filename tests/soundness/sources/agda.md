@@ -62,7 +62,7 @@ induction, never calls itself, and has no univalence.
 
 | Mechanism | There | Here |
 | --- | --- | --- |
-| A call is taken to be smaller by an index, a dot pattern, an irrelevant part, a tuple or a path between types | #1023, #4606, #5910, #6059, #6654, #7271, #7346, #7568, #7751, #8572, #8699 | No definition may use itself, also not through others: `two_proofs_in_a_circle`. The next dialect has its own check: `ends_*` in types |
+| A call is taken to be smaller by an index, a dot pattern, an irrelevant part, a tuple or a path between types | #1023, #4606, #5910, #6059, #6654, #7271, #7346, #7568, #7751, #8572, #8699 | No definition may use itself, also not through others: `two_proofs_in_a_circle`. Lyren has its own check: `ends_*` in types |
 | Sizes and guarded recursion | #1015, #1201, #1209, #1946, #2820, #2941, #2985, #3026, #4483, #5891, #6002, #7178, #8829 | Absent. A size must not have an element below all others, and a type of infinite values must not be compared by its beginning |
 | A function reduces before it is complete or checked | #1986, #8700, #8703, #8704 | A definition enters the kernel as a whole, after those that it uses |
 

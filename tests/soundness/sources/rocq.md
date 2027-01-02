@@ -41,7 +41,7 @@ method for each constructor, so there is no guard condition. 21 entries of the l
 bugs of one: #20413, #20455, #20555, #21053, #21682, #21683, #21701, #21797, #21839,
 #22021, #22024, #22382, #22386, #22389, #22759 and others. If recursion by clauses
 comes, the elaborator should turn it into `elim`, so that the kernel stays without a
-guard. The termination check of the [next dialect](../../../lyren/elaborate/README.md)
+guard. The termination check of [Lyren](../../../lyren/elaborate/README.md)
 guards no proof.
 
 ## Conversion

@@ -1,4 +1,4 @@
-# Rules of declarations in the next-dialect checker
+# Rules of declarations in the Lyren checker
 
 Rules enforced by the [checker](README.md) on signatures, clause inputs, type parameters (including [higher kinds](#higher-kinds) and [polymorphic inputs](#polymorphic-inputs)), sums, records, and overload sets. [Core expression rules](rules.md) apply inside declarations.
 
@@ -96,7 +96,7 @@ let lift : {f : type -> type} -> ((a -> b) -> f a -> f b) -> (a -> b) -> f a -> 
   | map g x -> map g x
 ```
 
-- **Sorts**: the [binder](#rules-of-declarations-in-the-next-dialect-checker) `{f : type -> type}` (levels open or `0`); unannotated letters work when forced by context per [chapter 10](../.x/spec/10-elaboration.md#which-names-can-be-omitted) (`(a -> b) -> f a -> f b` works, `f a -> f a` is `unsupported generic`). Bare `f`, applied `a`, or `f a a` are type errors.
+- **Sorts**: the [binder](#rules-of-declarations-in-the-lyren-checker) `{f : type -> type}` (levels open or `0`); unannotated letters work when forced by context per [chapter 10](../.x/spec/10-elaboration.md#which-names-can-be-omitted) (`(a -> b) -> f a -> f b` works, `f a -> f a` is `unsupported generic`). Bare `f`, applied `a`, or `f a a` are type errors.
 - **Inference** ([chapter 42](../.x/spec/42-inference.md#recovering-omitted-constructors)): `f a` against `option u8` -> `f = option, a = u8`; against `result t e` -> `f = result t`. Supported constructors: `option`, `result t`, `cell`, `box`, `vec`, `ptr`, `ptr_mut`, parameterized sums. Non-constructor types (`bool`, nominal, arrow, array) are type errors (no constant functions invented). `ref`, `mut`, `slice`, futures, explicit layouts, and outer param `g b` give `unsupported generic` (write `{f := g}`, except forwarded [polymorphic inputs](#polymorphic-inputs)).
 - **Written arguments**: braces immediately after function name in binder order (`keep {f := option} {a := u8} none`, `{u := 0}`). Constructor args accept names, `result t`, outer params (`{f := g}`), or type clauses (`(| x -> option x)`; dropping `x` requires explicit `a`). Wrong kind, unknown name, or duplicate arg -> type error; reordered args, effect names, level > 0, open constructors, or non-function targets -> `unsupported`.
 - **Aliases**: `let maybe := option`, `let parsed := result u32`, sums, or other aliases (bare type -> type error, bare value -> unsupported; `cell`/`box` stay value constructors; `ref`/`mut`/`future`/`fin`/`result` and clauses -> `unsupported`). [Applied types](products.md#names-for-a-product) have names too, as `let words := list u32`.

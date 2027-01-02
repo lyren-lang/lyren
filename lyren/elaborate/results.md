@@ -1,4 +1,4 @@
-# Results in the next-dialect checker
+# Results in the Lyren checker
 
 What the [checker](README.md) asks of `result t e`, beside the
 [other rules](rules.md). [results.lyr](results.lyr) checks it.

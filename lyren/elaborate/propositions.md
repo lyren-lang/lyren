@@ -1,4 +1,4 @@
-# Proofs as inputs in the next-dialect checker
+# Proofs as inputs in the Lyren checker
 
 A function may ask whoever calls it for a proof, as [chapter
 10](../.x/spec/10-elaboration.md#inferred-erasure-and-explicit-zero) writes it:

@@ -1,4 +1,4 @@
-# Next-dialect lowering to Coda
+# Lyren lowering to Coda
 
 Suites 75 and 93 test [`next_coda`](../../../../lyren/coda/README.md) end-to-end. On Apple silicon, [`aarch64_macos`](../../darwin/README.md#sources-through-coda) replaces `x64_linux` and [on_macos.lyr](on_macos.lyr) replaces [on_linux.lyr](on_linux.lyr).
 

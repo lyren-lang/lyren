@@ -26,7 +26,7 @@ The programs stand in the [area kernel](../kernel).
 | A sum is mentioned on the left of an arrow, or in a parameter of another sum that is one | arena, `nested-negative`, `positivity-whnf`, `vanishing-occurrence` | An alternative is computed first, and what is left may mention the sum in no such place (E58): `sum_kept_by_a_function`, `sum_dropped_by_a_function`, `sum_in_parameter`, `nested_sum_below_a_list`, `nested_sum_under_two_arrows` |
 | What is known of a type outlives the store that numbers it | arena, `unit-eta-cache-inductive` | The rounds of the kernel go on when records make room, so an older number never counts |
 | Division by zero in fast arithmetic | HOL4 #1838, #1839 | Absent: the numbers of the kernel have sums, products and orders, and no quotient |
-| One variable twice on the left of an equation | HOL4 #1840 | Absent in proofs. In the next dialect the last of two equal names counts, in the evaluator and in native code |
+| One variable twice on the left of an equation | HOL4 #1840 | Absent in proofs. In Lyren the last of two equal names counts, in the evaluator and in native code |
 | Built from the host language, a theorem needs no proof | HOL4 #1841, #2024, #2041 | Absent: there is no metalanguage with the type of a theorem |
 | Axioms that contradict each other | `set.mm` #4077, `mm0` #216 | Absent: nothing can be assumed without an input for it |
 
