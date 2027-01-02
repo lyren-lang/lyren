@@ -252,7 +252,10 @@ pause, and the errors for a moved input or a required field.
 
 `let drop : stream a -> () / log := | s -> close s.state` is the destructor of `stream a`
 for every `a`. Each argument of `stream` has to be a parameter of its own, so `stream u32`
-and `pair a a` are refused, since other values of the type would have no destructor. The
+and `pair a a` are refused, since other values of the type would have no destructor.
+Some field must keep each instance from copying, as `box u32` or `box a` does. A record
+with only `label : u32` and `body : a` is refused, since `slot u32` would copy, see
+[MEM.OWN.431](../.x/tests/ownership/owners/generic_destructors.lyr). The
 parse filter plans by the head: [owned_head](receivers.lyr) takes `stream` from the written
 type, and [declared_record](grant_paths.lyr) finds the fields behind the parameters. The
 planned `drop s` is then an ordinary call of a generic function.
