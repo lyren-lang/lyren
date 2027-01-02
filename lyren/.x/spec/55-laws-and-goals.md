@@ -98,8 +98,16 @@ alias hides it. Other stopping points, including detected cycles, have
 no destination. The proofs `follows` and `complete` relate this computation
 in both directions to a derivation built from direct references and
 forwarding steps. The proof `unique` rules out two distinct destinations.
-The model assumes that name resolution, cycle detection and the check
-of level arguments have already classified each step.
+
+For each transparent alias, number the level binders from zero in written
+order. Represent a bare binder by its position and any other argument by
+`expression`. The model takes this classification, name resolution and
+cycle detection as inputs. The decision `check_levels` checks both counts
+against the law's arity and checks each position in order. The proof
+`pass_levels` shows that passing the binders unchanged preserves a link.
+Conversely, given a link through the alias, `requires_positions` proves
+that its target links to the same law, the binder count matches the
+arity and the arguments are exactly the binders in order.
 
 ### The gate
 

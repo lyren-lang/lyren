@@ -108,9 +108,9 @@ let absent : report (under_grant (unrelated empty)) = missing := refl
 
 // Chapter 55, one resolved chain of written types. Identity belongs to
 // the declaration in the claims module, even when it names another law.
-// Each forward is a transparent alias outside that module with the same
-// level arguments in order. Stop at a cycle, a new formula or a changed
-// argument list. A sealed alias cannot expose even a direct reference.
+// For a transparent alias outside that module, alias below checks the
+// level arguments before constructing a forward step. Stop at a cycle or
+// a new formula. A sealed alias cannot expose even a direct reference.
 let {pub} reference : type 0 := (
   | claim   nat
   | forward reference
@@ -283,3 +283,162 @@ let {pub} concealed : status := report (include_proof 0 hidden closed empty)
 let ignored_body : concealed = missing := cong report (
   ignored 0 hidden closed empty cannot_follow
 )
+
+// Number the level binders of a declaration from zero in written order.
+// A rename preserves the positions. A constant or computed level has no
+// binder position, even if it happens to denote the same level.
+let {pub} arguments : type 0 := (
+  | end
+  | variable   (nat, arguments)
+  | expression arguments
+)
+
+let arity : arguments -> nat := elim (
+  | (xs : arguments) -> nat
+) 0 (| p n -> n + 1) (| xs n -> n + 1)
+
+let ordered : arguments -> nat -> type 0 := elim (
+  | (xs : arguments) -> nat -> type 0
+) (| i -> 0 = 0) (| p rest i -> (p.0 = i, rest (i + 1))) (| xs rest i -> 1 ≤ 0)
+
+// The binder count and the number of supplied arguments must both
+// agree with the arity of the law.
+let {pub} forwards : nat -> nat -> arguments -> type 0 :=
+  | n bound xs -> (bound = n, arity xs = n, ordered xs 0)
+
+let both : ∀ {p q : type 0} -> decision p -> decision q -> decision (p, q) :=
+  | a b ->
+    elim (| (d : decision p) -> decision (p, q)) (
+      | x ->
+        elim (
+          | (d : decision q) -> decision (p, q)
+        ) (| y -> found_link (x, y)) (| f -> no_link (| e -> f e.1)) b
+    ) (| f -> no_link (| e -> f e.0)) a
+
+let in_order : ∀ (xs : arguments) (i : nat) -> decision (ordered xs i) := opaque
+  | xs ->
+    elim (
+      | (xs : arguments) -> ∀ (i : nat) -> decision (ordered xs i)
+    ) (| i -> found_link refl) (
+      | p rest i -> both (equal p.0 i) (rest (i + 1))
+    ) (| ys rest i -> no_link (| e -> e)) xs
+
+let {pub} check_levels :
+  ∀ (n bound : nat) (xs : arguments) -> decision (forwards n bound xs) := opaque
+    | n bound xs -> both (equal bound n) (both (equal (arity xs) n) (in_order xs 0))
+
+// A second description generates the only possible list, starting at i.
+let {pub} positions : nat -> nat -> arguments := elim (
+  | (n : nat) -> nat -> arguments
+) (| i -> end) (| n rest i -> variable (i, rest (i + 1)))
+
+let canonical :
+  ∀ (xs : arguments) (i : nat) -> ordered xs i -> xs = positions (arity xs) i := opaque
+    | xs ->
+      elim (
+        | (xs : arguments) -> ∀ (i : nat) -> ordered xs i -> xs = positions (arity xs) i
+      ) (| i h -> refl) (| p rest i h j -> variable (h.0 j, rest (i + 1) h.1 j)) (
+        | ys rest i h ->
+          elim (| (f : 1 ≤ 0) -> expression ys = positions (arity ys + 1) i) h
+      ) xs
+
+let {pub} only_positions :
+  ∀ (n bound : nat) (xs : arguments) -> forwards n bound xs -> xs = positions n 0 :=
+  opaque
+    | n bound xs h ->
+      trans (canonical xs 0 h.1.1) (cong (| (j : nat) -> positions j 0) h.1.0)
+
+let generated_at : nat -> nat -> type 0 :=
+  | n i -> (arity (positions n i) = n, ordered (positions n i) i)
+
+let next_positions :
+  ∀ (n i : nat) -> generated_at n (i + 1) -> generated_at (n + 1) i :=
+  | n i h -> ((| j -> h.0 j + 1), refl, h.1)
+
+let generated : ∀ (n i : nat) -> generated_at n i := opaque
+  | n ->
+    elim (
+      | (k : nat) -> ∀ (i : nat) -> generated_at k i
+    ) (| i -> (refl, refl)) (| k h i -> next_positions k i (h (i + 1))) n
+
+let {pub} unchanged : ∀ (n : nat) -> forwards n n (positions n 0) :=
+  | n -> (refl, generated n 0)
+
+// A transparent forwarding step reaches the original declaration
+// exactly when its arguments pass and its target reaches that law.
+let checked_alias : ∀ {p : type 0} -> decision p -> reference -> reference :=
+  | d r -> elim (| (d : decision p) -> reference) (| h -> forward r) (| f -> stop) d
+
+let {pub} alias : nat -> nat -> arguments -> reference -> reference :=
+  | n bound xs -> checked_alias (check_levels n bound xs)
+
+let keeps_link :
+  ∀ {p : type 0} (d : decision p) (n : nat) (r : reference) ->
+    p -> link n r -> link n (checked_alias d r) := opaque
+      | d n r h e ->
+        elim (| (d : decision p) -> link n (checked_alias d r)) (| x -> through e) (
+          | f -> elim (| (q : 1 ≤ 0) -> link n stop) (f h)
+        ) d
+
+let target_link : ∀ (n : nat) (r : reference) -> link n (forward r) -> link n r :=
+  | n r e -> complete n r (follows n (forward r) e)
+
+let unpack :
+  ∀ {p : type 0} (d : decision p) (n : nat) (r : reference) ->
+    link n (checked_alias d r) -> (link n r, p) := opaque
+      | d n r ->
+        elim (
+          | (d : decision p) -> link n (checked_alias d r) -> (link n r, p)
+        ) (| x e -> (target_link n r e, x)) (
+          | f e ->
+            elim (| (q : 1 ≤ 0) -> (link n r, p)) (impossible n (follows n stop e))
+        ) d
+
+let {pub} pass_levels :
+  ∀ (m n : nat) (r : reference) -> link m r -> link m (alias n n (positions n 0) r) :=
+  | m n r e -> keeps_link (check_levels n n (positions n 0)) m r (unchanged n) e
+
+let necessary :
+  ∀ (m n bound : nat) (xs : arguments) (r : reference) ->
+    (link m r, forwards n bound xs) -> (link m r, bound = n, xs = positions n 0) :=
+  | m n bound xs r h -> (h.0, h.1.0, only_positions n bound xs h.1)
+
+let {pub} requires_positions :
+  ∀ (m n bound : nat) (xs : arguments) (r : reference) ->
+    link m (alias n bound xs r) -> (link m r, bound = n, xs = positions n 0) := opaque
+      | m n bound xs r e ->
+        necessary m n bound xs r (unpack (check_levels n bound xs) m r e)
+
+let {pub} two_levels : arguments := variable (0, variable (1, end))
+
+let {pub} in_sequence : forwards 2 2 two_levels := unchanged 2
+
+let {pub} swapped : arguments := variable (1, variable (0, end))
+
+let wrong_order : forwards 2 2 swapped -> 1 ≤ 0 :=
+  | h -> at_most {x := 1} {y := 0} h.1.1.0
+
+let repeated : forwards 2 2 (variable (0, variable (0, end))) -> 1 ≤ 0 :=
+  | h -> at_least {x := 0} {y := 1} h.1.1.1.0
+
+let fixed_level : forwards 1 1 (expression end) -> 1 ≤ 0 :=
+  | h -> h.1.1
+
+let missing_level : forwards 1 1 end -> 1 ≤ 0 :=
+  | h -> at_least {x := 0} {y := 1} h.1.0
+
+let extra_binder : forwards 0 1 end -> 1 ≤ 0 :=
+  | h -> at_most {x := 1} {y := 0} h.0
+
+let named_law : reference := alias 2 2 two_levels covered
+
+let named_proof : report (include_proof 0 named_law closed empty) = proved :=
+  cong report (counted 0 named_law closed empty (pass_levels 0 2 covered reaches))
+
+let reversed_law : reference := alias 2 2 swapped covered
+
+let reversed_blocked : link 0 reversed_law -> 1 ≤ 0 :=
+  | e -> wrong_order (unpack (check_levels 2 2 swapped) 0 covered e).1
+
+let reversed_proof : report (include_proof 0 reversed_law closed empty) = missing :=
+  cong report (ignored 0 reversed_law closed empty reversed_blocked)
