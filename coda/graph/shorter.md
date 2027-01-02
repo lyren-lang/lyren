@@ -225,7 +225,7 @@ that stays as it is.
 ## A word cut in two
 
 A conversion between `i64` and `u64` has to show that its number fits, so the
-[library](../../lyren/std/next/num/i64.lyr) writes `i64.bits` and `i64.of_bits` as the lower
+[library](../../lyren/std/src/num/i64.lyr) writes `i64.bits` and `i64.of_bits` as the lower
 63 bits and the sign, moved to its place. [spliced.lyr](spliced.lyr) gives v for such a sum,
 so both take no instruction:
 

@@ -6,7 +6,7 @@ Related docs: [Inventory](#inventory), [Out of scope](#out-of-scope), [Replaced 
 
 Sources surveyed on 2026-12-24: [ISO C23 draft N3220](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf) cl. 7.1.2 (31 headers; early C2y draft [listed by WG14](https://www.open-std.org/jtc1/sc22/wg14/www/projects) for C23), [POSIX.1-2024 Issue 8](https://pubs.opengroup.org/onlinepubs/9799919799/idx/head.html) (+57 headers), and [Go stdlib `go1.27.5`](https://pkg.go.dev/std@go1.27.5) (185 non-`internal` packages).
 
-**Current state & table legend.** Next-dialect programs import [joined modules](../elaborate/modules.md) from [lyren/std/next](next/README.md). Older S0 libraries in [lyren/std](README.md) operate on words/bytes only (no generics), document contracts/tests, and are gradually [adopted by tools](helpers.md) until rewritten generically. In the tables below: **Module** is under `env.std` (see [Q1](#open-questions)); **Today** is prefixed by *Next dialect* (`lyren/std/next`), *Library* (S0 in `lyren/std`), *Tool* (internal S0 code), *Prelude* (checker built-in), or *None*; **Needs** lists [missing features](#missing-language-features) beyond `base`; **Effect** lists requested effects (*caller's* = callback/reader/writer effects); **Size** is `small` (one change), `medium` (several files + tests), or `large` (split first).
+**Current state & table legend.** Full-dialect programs import [joined modules](../elaborate/modules.md) from [lyren/std/src](src/README.md). Older S0 libraries in [lyren/std](README.md) operate on words/bytes only (no generics), document contracts/tests, and are gradually [adopted by tools](helpers.md) until rewritten generically. In the tables below: **Module** is under `env.std` (see [Q1](#open-questions)); **Today** is prefixed by *Full dialect* (`lyren/std/src`), *Library* (S0 in `lyren/std`), *Tool* (internal S0 code), *Prelude* (checker built-in), or *None*; **Needs** lists [missing features](#missing-language-features) beyond `base`; **Effect** lists requested effects (*caller's* = callback/reader/writer effects); **Size** is `small` (one change), `medium` (several files + tests), or `large` (split first).
 
 ### Missing language features
 
@@ -23,10 +23,10 @@ Verdicts observed on 2026-12-25 from checker (or `eval` / `gen` where noted):
 | `storage` | Guard-checked array indexing, slice construction; [arrays](../elaborate/arrays.md), byte literals, [vecs](../elaborate/vecs.md) in gen | `xs[i]` `unsupported expression`; gen `array`/`bytes` `unsupported name` | [#70](https://github.com/lyren-lang/lyren/issues/70) |
 | `views` | Returned values borrowing from inputs (like text slices) | [all cases](../.x/tests/inference/views/) pass | [Chapter 10](../.x/spec/10-elaboration.md#borrowed-views) |
 | `destructors` | Releasing/closing resources and must-close values | [not yet](../elaborate/README.md#not-yet) | [#70](https://github.com/lyren-lang/lyren/issues/70) |
-| `floats` | Conversions to `float 16` and `float 128` ([#9352](https://github.com/lyren-lang/lyren/issues/9352)); in gen (which lowers [`f32`/`f64` ops](../generate/lowering.md)): `float 16`, conversions of floats, floats in options/fields | [Direct holes](next/fmt.md) support every strict float; gen `unsupported input` on `float 16` | [#71](https://github.com/lyren-lang/lyren/issues/71) |
+| `floats` | Conversions to `float 16` and `float 128` ([#9352](https://github.com/lyren-lang/lyren/issues/9352)); in gen (which lowers [`f32`/`f64` ops](../generate/lowering.md)): `float 16`, conversions of floats, floats in options/fields | [Direct holes](src/fmt.md) support every strict float; gen `unsupported input` on `float 16` | [#71](https://github.com/lyren-lang/lyren/issues/71) |
 | `exact` | `rational`, `nat` subtraction; `nat`/`int` in gen ([checker](../elaborate/rules.md)+eval support `+`, `*`, orders, `int` `-`) | `rational` `unsupported type`, `nat` `-` `unsupported expression`, gen `nat` `unsupported name` | [#71](https://github.com/lyren-lang/lyren/issues/71) |
 | `services` | Host effects/providers: [host ops](../elaborate/host.md) cover `io`/`fs.read`/`fs.write`/`process`/`clock`/`random`, no user handlers | `io.write_all` `rejected scope` ([Q19](#open-questions)) | [#74](https://github.com/lyren-lang/lyren/issues/74) |
-| `foreign` | System library calls from next dialect | S0 only ([C boundary](../../tests/compiler/abi/README.md)) | [#75](https://github.com/lyren-lang/lyren/issues/75) |
+| `foreign` | System library calls from full dialect | S0 only ([C boundary](../../tests/compiler/abi/README.md)) | [#75](https://github.com/lyren-lang/lyren/issues/75) |
 | `tasks` | Tasks in options/records/functions, caller-scoped spawn, written future types, `send`/`sync` | `future`/`.await`/`join`/`race`/`with scope`/`spawn` run in [eval](../interpret/ownership.md)+[gen](../generate/turns.md) | [#73](https://github.com/lyren-lang/lyren/issues/73) |
 | `pointers` | Raw pointers in eval/gen; [atomics](../elaborate/atomics.md) in gen | gen `unsupported name` | [#75](https://github.com/lyren-lang/lyren/issues/75) |
 | `comptime` | Code generation from [type descriptions](../.x/spec/40-reflection.md) | Nothing runs it | [#336](https://github.com/lyren-lang/lyren/issues/336) |
@@ -38,34 +38,34 @@ Verdicts observed on 2026-12-25 from checker (or `eval` / `gen` where noted):
 
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
-| `option` | null pointers, Go `v, ok` | Next dialect: [`map`, `and_then`, `fold`, +4](next/README.md#optional-values). Prelude: [`option`/`some`/`none`](../elaborate/fragment.md) | `closures`, `views` (for loans) | caller's | small |
-| `result` | `errno.h` | Next dialect: [`map`, `and_then`, `fold`, +8](next/README.md#results). Prelude: [`result`/`ok`/`err`](../elaborate/results.md) | `closures`, `failure` | caller's | small |
+| `option` | null pointers, Go `v, ok` | Full dialect: [`map`, `and_then`, `fold`, +4](src/README.md#optional-values). Prelude: [`option`/`some`/`none`](../elaborate/fragment.md) | `closures`, `views` (for loans) | caller's | small |
+| `result` | `errno.h` | Full dialect: [`map`, `and_then`, `fold`, +8](src/README.md#results). Prelude: [`result`/`ok`/`err`](../elaborate/results.md) | `closures`, `failure` | caller's | small |
 | `error` | `errno.h` messages, Go `errors` | None | `parameters`, `dictionaries` | none | medium |
-| `function` | [Ch. 2](../.x/spec/02-language.md) | Next dialect: [`compose`, `flip`, `tap`, +5](next/README.md#functions) | `closures` | caller's | small |
-| `cmp` | Go `cmp` | Next dialect: [orders & combinators](next/README.md#orders). S0: [words/texts](cmp/README.md) | `dictionaries`, `integers` | none | small |
+| `function` | [Ch. 2](../.x/spec/02-language.md) | Full dialect: [`compose`, `flip`, `tap`, +5](src/README.md#functions) | `closures` | caller's | small |
+| `cmp` | Go `cmp` | Full dialect: [orders & combinators](src/README.md#orders). S0: [words/texts](cmp/README.md) | `dictionaries`, `integers` | none | small |
 | `default` | `calloc`, Go zero values | Prelude: [`default`](../elaborate/fragment.md) | `dictionaries` | caller's | small |
 
 ### Text
 
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
-| `text` | `string.h`, `strings.h`, Go `strings` | Next dialect: [find/cut/change](next/text.md). Library: [views/slices](text/README.md#borrowed-text), [modules](text/README.md#modules) | `views`, `storage` | none | medium |
-| `text.builder` | `open_memstream`, `strcat`, Go `strings.Builder` | Next dialect: [builder](next/builder.md) | `storage`, `destructors`, `failure` | alloc | medium |
+| `text` | `string.h`, `strings.h`, Go `strings` | Full dialect: [find/cut/change](src/text.md). Library: [views/slices](text/README.md#borrowed-text), [modules](text/README.md#modules) | `views`, `storage` | none | medium |
+| `text.builder` | `open_memstream`, `strcat`, Go `strings.Builder` | Full dialect: [builder](src/builder.md) | `storage`, `destructors`, `failure` | alloc | medium |
 | `bytes` | `memchr`/`memcmp`/`memmem`, Go `bytes` | Library: [text modules](text/README.md#modules) (arbitrary bytes) | `storage`, `views` | none | small |
-| `text.ascii` | `ctype.h` | Next dialect: [classes/case/same](next/text.md#ascii). Library: [classes](text/README.md#modules) | `integers` | none | small |
-| `text.utf8` | `uchar.h`, `wchar.h`, Go `unicode/utf8` | Next dialect: [scalars](next/text.md#characters). Library: [prefix](README.md), [iter](iter/README.md), [bytes](text/README.md#modules) | `views`, `storage` | none | small |
-| `text.utf16` | `uchar.h`, Go `unicode/utf16` | Next dialect: [units/pairs/place](next/text.md#units-of-utf-16). Library: [units](text/README.md#modules). Tool: [doc](../document/README.md) | `integers`, `storage` | none | small |
-| `text.unicode` | `wctype.h`, Go `unicode`, [Ch. 14](../.x/spec/14-data.md#text-operations) | Next dialect: [NFC/canonical eq](next/text.md#canonical-equivalence). Library: [classes/clusters/case/NFC/NFD](text/unicode/README.md) | `views`, `storage` | alloc (NFC) | large |
-| `text.scan` | `strtok`, `getdelim`, Go `text/scanner`, `bufio.Scanner` | Next dialect: [lines/words](next/scan.md). Library: [runs](text/README.md#modules). Tool: [lexer](../syntax/README.md) | `views`, `closures` | caller's | medium |
-| `text.lines` | Go `Position` (`text/scanner`, `go/token`) | Next dialect: [places](next/text.md#places). Library: [lines](text/README.md#modules). Tool: [line table](../document/README.md) | `views` | none | small |
-| `text.pattern` | `fnmatch.h`, Go `path.Match` | Next dialect: [globs](next/text.md#globs). Library: [patterns](text/README.md#patterns) | `views`, `list` | alloc, fail oom, diverge | small |
+| `text.ascii` | `ctype.h` | Full dialect: [classes/case/same](src/text.md#ascii). Library: [classes](text/README.md#modules) | `integers` | none | small |
+| `text.utf8` | `uchar.h`, `wchar.h`, Go `unicode/utf8` | Full dialect: [scalars](src/text.md#characters). Library: [prefix](README.md), [iter](iter/README.md), [bytes](text/README.md#modules) | `views`, `storage` | none | small |
+| `text.utf16` | `uchar.h`, Go `unicode/utf16` | Full dialect: [units/pairs/place](src/text.md#units-of-utf-16). Library: [units](text/README.md#modules). Tool: [doc](../document/README.md) | `integers`, `storage` | none | small |
+| `text.unicode` | `wctype.h`, Go `unicode`, [Ch. 14](../.x/spec/14-data.md#text-operations) | Full dialect: [NFC/canonical eq](src/text.md#canonical-equivalence). Library: [classes/clusters/case/NFC/NFD](text/unicode/README.md) | `views`, `storage` | alloc (NFC) | large |
+| `text.scan` | `strtok`, `getdelim`, Go `text/scanner`, `bufio.Scanner` | Full dialect: [lines/words](src/scan.md). Library: [runs](text/README.md#modules). Tool: [lexer](../syntax/README.md) | `views`, `closures` | caller's | medium |
+| `text.lines` | Go `Position` (`text/scanner`, `go/token`) | Full dialect: [places](src/text.md#places). Library: [lines](text/README.md#modules). Tool: [line table](../document/README.md) | `views` | none | small |
+| `text.pattern` | `fnmatch.h`, Go `path.Match` | Full dialect: [globs](src/text.md#globs). Library: [patterns](text/README.md#patterns) | `views`, `list` | alloc, fail oom, diverge | small |
 | `text.diff` | Go `internal/diff`, Python `difflib` | Library: [shortest line diff](text/README.md#differences) | `views`, `text.scan` | caller's | medium |
 | `text.table` | Go `text/tabwriter` | Library: [plain/Markdown tables](text/README.md#tables). Tool: [fmt alignment](../fmt/README.md) | `storage` | caller's | small |
 | `text.template` | Go `text/template`, `text/template/parse` | Library: [holes/sorts/rows](text/README.md#templates) | `dictionaries`, `comptime` | caller's | large |
 | `text.suffix` | Go `index/suffixarray` | None | `storage`, `integers` | alloc | medium |
 | `regex` | `regex.h`, Go `regexp`, `regexp/syntax` | Library: [search/groups/replace](regex/README.md), [looks/refs](regex/README.md#looks-and-references), [paired](regex/README.md#two-expressions-together) (no Unicode classes) | `views`, `storage` | alloc | large |
-| `fmt` | `printf`, `wchar.h`, `inttypes.h`, `fmtmsg.h`, Go `fmt` | Next dialect: [ints](next/fmt.md), [shortest `f64`](next/floats.md). Prelude: [holes](../interpret/README.md#text) | `dictionaries`, `closures`, `floats` | caller's | large |
-| `parse` | `strtol`/`strtod`, `scanf`, `inttypes.h`, Go `strconv` | Next dialect: [ints + `f64`](next/parse.md). Library: [numerals](num/README.md#numerals), [quotes](encoding/README.md#texts-inside-of-other-texts). Tool: [exact bits](../../tests/compiler/syntax/numerals.md) | `parameters`, `integers`, `views` | none | medium |
+| `fmt` | `printf`, `wchar.h`, `inttypes.h`, `fmtmsg.h`, Go `fmt` | Full dialect: [ints](src/fmt.md), [shortest `f64`](src/floats.md). Prelude: [holes](../interpret/README.md#text) | `dictionaries`, `closures`, `floats` | caller's | large |
+| `parse` | `strtol`/`strtod`, `scanf`, `inttypes.h`, Go `strconv` | Full dialect: [ints + `f64`](src/parse.md). Library: [numerals](num/README.md#numerals), [quotes](encoding/README.md#texts-inside-of-other-texts). Tool: [exact bits](../../tests/compiler/syntax/numerals.md) | `parameters`, `integers`, `views` | none | medium |
 
 ### Numbers
 
@@ -73,17 +73,17 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
-| `num` | `limits.h`, `stdint.h`, `inttypes.h`, `stdckdint.h`, `div` | Library: [checked](README.md), [div](num/README.md#integer-division). Next dialect: [8 integer types](next/README.md#numbers). Prelude: `checked`/`overflowing`/`saturating` `add`/`sub`/`mul` | `integers` | none / fail | medium |
-| `num.u8`–`u64` bits | `stdbit.h`, `ffs`, Go `math/bits` | Library: [word bits](num/README.md#bits-of-a-word). Next dialect: [`u8`–`u64` bits](next/bits.md) | `integers` | none | small |
-| `num.f64` | `float.h`, `fenv.h`, `math.h` classes | Tool: [numeral bits](../../tests/compiler/syntax/numerals.md#bits). Next dialect: [`f64`](next/floats.md) | `floats` | none | medium |
-| `num.decimal` | decimal types of `float.h`/`math.h` | Tool: [fixed decimals](../../tests/compiler/syntax/numerals.md#decimals). Next dialect: [<= 18 places](next/exact.md#decimals) | `integers` | none / fail | medium |
-| `num.big` | Go `math/big` | Next dialect: [big ints](next/big.md), 64-bit [ratios/intervals](next/exact.md) (no big rational/float) | `exact`, `storage` | alloc | large |
-| `num.complex` | `complex.h`, Go `math/cmplx` | Next dialect: [complex](next/math.md#complex-numbers) (no complex trig) | `floats`, `dictionaries` | none | medium |
+| `num` | `limits.h`, `stdint.h`, `inttypes.h`, `stdckdint.h`, `div` | Library: [checked](README.md), [div](num/README.md#integer-division). Full dialect: [8 integer types](src/README.md#numbers). Prelude: `checked`/`overflowing`/`saturating` `add`/`sub`/`mul` | `integers` | none / fail | medium |
+| `num.u8`–`u64` bits | `stdbit.h`, `ffs`, Go `math/bits` | Library: [word bits](num/README.md#bits-of-a-word). Full dialect: [`u8`–`u64` bits](src/bits.md) | `integers` | none | small |
+| `num.f64` | `float.h`, `fenv.h`, `math.h` classes | Tool: [numeral bits](../../tests/compiler/syntax/numerals.md#bits). Full dialect: [`f64`](src/floats.md) | `floats` | none | medium |
+| `num.decimal` | decimal types of `float.h`/`math.h` | Tool: [fixed decimals](../../tests/compiler/syntax/numerals.md#decimals). Full dialect: [<= 18 places](src/exact.md#decimals) | `integers` | none / fail | medium |
+| `num.big` | Go `math/big` | Full dialect: [big ints](src/big.md), 64-bit [ratios/intervals](src/exact.md) (no big rational/float) | `exact`, `storage` | alloc | large |
+| `num.complex` | `complex.h`, Go `math/cmplx` | Full dialect: [complex](src/math.md#complex-numbers) (no complex trig) | `floats`, `dictionaries` | none | medium |
 | `autograd` | Reverse-mode differentiation | [Matrix operations, gradients and cross entropy](autograd/README.md) in the full dialect | `floats`, `storage` | alloc, state, fail | medium |
 | `linalg` | BLAS `sgemm`, tensor kernels | [Products and command lists](linalg/README.md) in the full dialect, with portable, SIMD, Accelerate and Metal runners | `floats`, `storage` | alloc, state, fail | medium |
-| `math` | `math.h`, `tgmath.h`, Go `math` | Next dialect: [`f64` math](next/math.md), [matrices](next/math.md#matrices), [slopes](next/math.md#slopes), [pi](next/math.md#digits-of-pi) | `floats` | none | large |
-| `random` | `rand`, `drand48`, Go `math/rand`, `v2` | Next dialect: [3 generators, draws, choice](random/README.md) | `integers`, `storage`, `dictionaries` | none (seeded) | medium |
-| `random.entropy` | `getentropy`, Go `crypto/rand` | Next dialect: [`random_bytes_into`](next/host.md) | `services`, `storage` | random | small |
+| `math` | `math.h`, `tgmath.h`, Go `math` | Full dialect: [`f64` math](src/math.md), [matrices](src/math.md#matrices), [slopes](src/math.md#slopes), [pi](src/math.md#digits-of-pi) | `floats` | none | large |
+| `random` | `rand`, `drand48`, Go `math/rand`, `v2` | Full dialect: [3 generators, draws, choice](random/README.md) | `integers`, `storage`, `dictionaries` | none (seeded) | medium |
+| `random.entropy` | `getentropy`, Go `crypto/rand` | Full dialect: [`random_bytes_into`](src/host.md) | `services`, `storage` | random | small |
 | `uuid` | Go `uuid` | None | `services`, `storage` | random, clock | small |
 
 ### Collections, iteration and sorting
@@ -91,18 +91,18 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
 | `iter` | Go `iter` | Library: [word traversals](iter/README.md) | `parameters`, `dictionaries`, `closures`, `storage` | caller's | large |
-| `slice` | `bsearch`, `lfind`, Go `slices` | Next dialect: [queries](next/slice.md), `vec` `sort`/`search` ([vec.md](next/vec.md)) | `storage`, `views`, `closures` | none | medium |
-| `slice.sort` | `qsort`, Go `sort`, `slices` | Next dialect: `vec` [`sort`/`sort_unstable`](next/vec.md). Library: [sorted words](collections/README.md#words-in-order) | `storage`, `dictionaries` | caller's | medium |
-| `vec` | `realloc`, Go `append` | Next dialect: [`search`, `sort`, `retain`, `remove`, +24](next/vec.md) | `parameters`, `storage`, `views`; growth + `destructors`, `failure` | alloc (growth) | large |
-| `deque` | Go `container/ring` | Next dialect: [ends, `at`, `rotate`, +9](next/deque.md) | `storage`, `views` | alloc (growth) | medium |
-| `heap` | Go `container/heap` | Next dialect: [`push`, `pop`, `push_pop`, `update`, +6](next/heap.md) | `storage`, `dictionaries` | alloc (growth) | small |
-| `list` | `insque`, Go `container/list` | Next dialect: [`build`, `fold`, `look`, `map`, `sort`, +14](next/list.md) | `storage`, `destructors` | alloc | medium |
-| `tree` | `tsearch`, C++ `std::set`/`map` | Next dialect: [`insert`, `remove`, `find`, `pop`, +8](next/tree.md) | `storage`, `destructors` | alloc | medium |
-| `non_empty` | Haskell `Data.List.NonEmpty` | Next dialect: [`group`, `least`, `merge`, +5](next/non_empty.md) | `storage`, `destructors` | alloc | small |
-| `queue` | BSD `STAILQ`, Haskell `Data.Sequence` | Next dialect: [`push`, `pop`, `peek`, +5](next/queue.md) | `storage`, `destructors` | alloc | small |
-| `map` | `hsearch`, `tsearch`, Go `maps` | Next dialect: [ordered `map`](next/map.md), in-place [`hash_map`](next/hash_map.md), [`sorted_map`](next/sorted_map.md) | `parameters`, `dictionaries`, `storage`, `views` | alloc (growth) | large |
-| `set` | Go maps | Next dialect: [ordered `set`](next/map.md), in-place [`hash_set`](next/hash_map.md), [`sorted_set`](next/sorted_map.md) | same as `map` | alloc (growth) | small |
-| `hash` | Go `hash`, `hash/fnv`, `hash/maphash` | Next dialect: [FNV-1a](checksum/README.md), [texts/numbers/parts](next/hash.md) | `integers`, `dictionaries`, `storage` | none | medium |
+| `slice` | `bsearch`, `lfind`, Go `slices` | Full dialect: [queries](src/slice.md), `vec` `sort`/`search` ([vec.md](src/vec.md)) | `storage`, `views`, `closures` | none | medium |
+| `slice.sort` | `qsort`, Go `sort`, `slices` | Full dialect: `vec` [`sort`/`sort_unstable`](src/vec.md). Library: [sorted words](collections/README.md#words-in-order) | `storage`, `dictionaries` | caller's | medium |
+| `vec` | `realloc`, Go `append` | Full dialect: [`search`, `sort`, `retain`, `remove`, +24](src/vec.md) | `parameters`, `storage`, `views`; growth + `destructors`, `failure` | alloc (growth) | large |
+| `deque` | Go `container/ring` | Full dialect: [ends, `at`, `rotate`, +9](src/deque.md) | `storage`, `views` | alloc (growth) | medium |
+| `heap` | Go `container/heap` | Full dialect: [`push`, `pop`, `push_pop`, `update`, +6](src/heap.md) | `storage`, `dictionaries` | alloc (growth) | small |
+| `list` | `insque`, Go `container/list` | Full dialect: [`build`, `fold`, `look`, `map`, `sort`, +14](src/list.md) | `storage`, `destructors` | alloc | medium |
+| `tree` | `tsearch`, C++ `std::set`/`map` | Full dialect: [`insert`, `remove`, `find`, `pop`, +8](src/tree.md) | `storage`, `destructors` | alloc | medium |
+| `non_empty` | Haskell `Data.List.NonEmpty` | Full dialect: [`group`, `least`, `merge`, +5](src/non_empty.md) | `storage`, `destructors` | alloc | small |
+| `queue` | BSD `STAILQ`, Haskell `Data.Sequence` | Full dialect: [`push`, `pop`, `peek`, +5](src/queue.md) | `storage`, `destructors` | alloc | small |
+| `map` | `hsearch`, `tsearch`, Go `maps` | Full dialect: [ordered `map`](src/map.md), in-place [`hash_map`](src/hash_map.md), [`sorted_map`](src/sorted_map.md) | `parameters`, `dictionaries`, `storage`, `views` | alloc (growth) | large |
+| `set` | Go maps | Full dialect: [ordered `set`](src/map.md), in-place [`hash_set`](src/hash_map.md), [`sorted_set`](src/sorted_map.md) | same as `map` | alloc (growth) | small |
+| `hash` | Go `hash`, `hash/fnv`, `hash/maphash` | Full dialect: [FNV-1a](checksum/README.md), [texts/numbers/parts](src/hash.md) | `integers`, `dictionaries`, `storage` | none | medium |
 | `intern` | Go `unique` | None | `storage`, `views` | alloc, state | small |
 
 ### Memory
@@ -111,8 +111,8 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 | --- | --- | --- | --- | --- | --- |
 | `mem` | `malloc`/`memcpy`, `stddef.h`, `stdalign.h`, Go `structs` | Prelude: [`box`, `arena`, `alloc`](../elaborate/fragment.md), [layout queries](../elaborate/layouts.md#layout-queries), [explicit layouts](../elaborate/layouts.md#explicit-layouts) | `storage`, `destructors`, `failure` | alloc, fail oom | large |
 | `mem.map` | `sys/mman.h` | None | `services`, `pointers`, `destructors` | fs, unsafe | medium |
-| `ptr` | Go `unsafe` | Library: [addresses/origins](ptr/README.md). Prelude: `ptr`, `ptr_mut`. Next dialect: [device](next/device.md) (sim), [code](next/code.md) | `pointers` | unsafe | medium |
-| `rc` | Go `weak` | Library: [counted words](mem/README.md#counted-sharing). Next dialect: [pins](next/pin.md) over prelude `rc` | `storage`, `destructors`, `tasks` (`arc`) | alloc | medium |
+| `ptr` | Go `unsafe` | Library: [addresses/origins](ptr/README.md). Prelude: `ptr`, `ptr_mut`. Full dialect: [device](src/device.md) (sim), [code](src/code.md) | `pointers` | unsafe | medium |
+| `rc` | Go `weak` | Library: [counted words](mem/README.md#counted-sharing). Full dialect: [pins](src/pin.md) over prelude `rc` | `storage`, `destructors`, `tasks` (`arc`) | alloc | medium |
 | `simd` | Go `simd`, `simd/archsimd` | None | `lanes`, `storage` | none | large |
 
 ### Input, output, files and paths
@@ -120,22 +120,22 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
 | `io` | `stdio.h` streams, `read`/`write`, `sys/uio.h`, Go `io`/`ioutil`/`bufio` | Library: [exact transfers/buffered writer](io/README.md#exact-transfers), [print/read](io/README.md#printing-and-reading) | `parameters`, `dictionaries`, `storage`, `views`, `failure` | caller's | large |
-| `fs` | `fcntl.h`, `stat.h`, `statvfs.h`, `dirent.h`, `ftw.h`, file ops, Go `os`/`io/fs` | Next dialect: [files/dirs/links/stat](fs/README.md). Tool: [open/read/write/seek](../build/native_darwin.md#process-boundary) | `destructors` (open files), `io` | fs | large |
-| `fs.path` | `libgen.h`, `realpath`, Go `path`, `path/filepath` | Next dialect: [parts/join/clean](fs/path.md). Tool: [driver paths](../build/native/) | `views`, `storage` | none | small |
-| `fs.glob` | `glob.h` | Next dialect: [`*` and `**`](fs/README.md#matching-names) | `services`, `text.matches` | fs.read, alloc, fail oom | small |
+| `fs` | `fcntl.h`, `stat.h`, `statvfs.h`, `dirent.h`, `ftw.h`, file ops, Go `os`/`io/fs` | Full dialect: [files/dirs/links/stat](fs/README.md). Tool: [open/read/write/seek](../build/native_darwin.md#process-boundary) | `destructors` (open files), `io` | fs | large |
+| `fs.path` | `libgen.h`, `realpath`, Go `path`, `path/filepath` | Full dialect: [parts/join/clean](fs/path.md). Tool: [driver paths](../build/native/) | `views`, `storage` | none | small |
+| `fs.glob` | `glob.h` | Full dialect: [`*` and `**`](fs/README.md#matching-names) | `services`, `text.matches` | fs.read, alloc, fail oom | small |
 | `fs.lock` | `lockf`, `fcntl.h` | None | `services`, `destructors` | fs | small |
 | `fs.embed` | Go `embed` | None | `comptime`, `storage` | none | small |
-| `terminal` | `termios.h`, `isatty`, `stdlib.h` terminals | Next dialect: [whether a stream is a terminal, and its size](next/terminal.md) | `services`, `destructors` | io | medium |
+| `terminal` | `termios.h`, `isatty`, `stdlib.h` terminals | Full dialect: [whether a stream is a terminal, and its size](src/terminal.md) | `services`, `destructors` | io | medium |
 
 ### Processes and the system
 
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
 | `process` | `getenv`, `exit`, PIDs, Go `os` | Tool: [args/exit](../build/native_darwin.md#process-boundary) | `services`, `views` | process | medium |
-| `process.command` | `spawn.h`, `wait.h`, `fork`/`exec`/`system`/`popen`, Go `os/exec` | Next dialect: [run/pipes/timeouts/errors](next/process.md). Tool: [pipe/start/wait](../build/native_darwin.md#process-boundary) | `services`, `destructors`, `tasks` | process | medium |
-| `process.signal` | `signal.h`, Go `os/signal` | Next dialect: [awaited SIGINT, SIGTERM and SIGHUP](next/signal.md) | `services`, `tasks` | process | medium |
+| `process.command` | `spawn.h`, `wait.h`, `fork`/`exec`/`system`/`popen`, Go `os/exec` | Full dialect: [run/pipes/timeouts/errors](src/process.md). Tool: [pipe/start/wait](../build/native_darwin.md#process-boundary) | `services`, `destructors`, `tasks` | process | medium |
+| `process.signal` | `signal.h`, Go `os/signal` | Full dialect: [awaited SIGINT, SIGTERM and SIGHUP](src/signal.md) | `services`, `tasks` | process | medium |
 | `process.usage` | `sys/resource.h`, `sys/times.h` | None | `services` | process | small |
-| `flags` | `getopt`, `getsubopt`, Go `flag` | Next dialect: [CLI flags](flags/README.md). Tool: [build CLI](../build/) | `parameters`, `views`, `parse` | none | small |
+| `flags` | `getopt`, `getsubopt`, Go `flag` | Full dialect: [CLI flags](flags/README.md). Tool: [build CLI](../build/) | `parameters`, `views`, `parse` | none | small |
 | `os` | `utsname.h`, `sysconf`, `types.h`, Go `runtime`/`syscall` | Tool: [Linux/macOS syscalls](../build/native/tools/README.md) | `services`, `foreign` (raw syscalls) | host | medium |
 | `os.user` | `pwd.h`, `grp.h`, UIDs, Go `os/user` | None | `services` | host | small |
 | `ffi` | `devctl.h`, Go `runtime/cgo` | Tool: [C boundary](../../tests/compiler/abi/README.md) | `foreign`, `pointers` | unsafe | large |
@@ -145,8 +145,8 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
-| `time` | `time.h` clocks/sleep, `sys/time.h`, Go `time` | Tool: [monotonic clock](../build/native_darwin.md#process-boundary). Next dialect: [instants/durations/RFC 3339](time/README.md#instants) | `services`, `integers` | clock | medium |
-| `time.calendar` | dates, `strftime`/`strptime`, Go `time` | Next dialect: [dates/weeks/ages/spans](time/README.md#the-calendar) | `integers`, `fmt`, `parse` | none | medium |
+| `time` | `time.h` clocks/sleep, `sys/time.h`, Go `time` | Tool: [monotonic clock](../build/native_darwin.md#process-boundary). Full dialect: [instants/durations/RFC 3339](time/README.md#instants) | `services`, `integers` | clock | medium |
+| `time.calendar` | dates, `strftime`/`strptime`, Go `time` | Full dialect: [dates/weeks/ages/spans](time/README.md#the-calendar) | `integers`, `fmt`, `parse` | none | medium |
 | `time.zone` | `tzset`, Go `time/tzdata` | None | `services`, `storage` | fs (or none if bundled) | medium |
 
 ### Concurrency
@@ -155,18 +155,18 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 | --- | --- | --- | --- | --- | --- |
 | `task` | `aio.h`, `poll.h`, `sys/select.h`, Go `context` | Prelude: [`future`, `.await`](../elaborate/fragment.md) | `tasks`, `parameters` | async | large |
 | `thread` | `threads.h`, `pthread.h`, `sched.h` | Library: [worker jobs](thread/README.md) | `tasks`, `services`, `closures` | thread | large |
-| `sync` | `threads.h`/`pthread.h` locks, `semaphore.h`, Go `sync` | Library: [word channel](sync/README.md#word-channels). Next dialect: [text channel](next/channel.md) | `tasks`, `pointers`, `destructors` | sync | large |
+| `sync` | `threads.h`/`pthread.h` locks, `semaphore.h`, Go `sync` | Library: [word channel](sync/README.md#word-channels). Full dialect: [text channel](src/channel.md) | `tasks`, `pointers`, `destructors` | sync | large |
 | `sync.atomic` | `stdatomic.h`, Go `sync/atomic` | Library: [order rules](sync/README.md#atomic-orders). Prelude: [`atomic`](../elaborate/atomics.md) (checker+eval) | `pointers`, `integers` | sync | medium |
 
 ### Networking
 
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
-| `net` | `socket.h`, `un.h`, `in.h`, `tcp.h`, `if.h`, Go `net` | Next dialect: [IPv4 TCP](next/tcp.md), [DNS](next/dns.md) | `services`, `destructors`, `tasks`, `io` | net | large |
-| `net.address` | `arpa/inet.h`, `netinet/in.h`, Go `net/netip` | Next dialect: [addresses](next/address.md), [blocks](next/address.md#blocks). Library: [S0](net/README.md#addresses) (no zones) | `integers`, `views` | none | small |
+| `net` | `socket.h`, `un.h`, `in.h`, `tcp.h`, `if.h`, Go `net` | Full dialect: [IPv4 TCP](src/tcp.md), [DNS](src/dns.md) | `services`, `destructors`, `tasks`, `io` | net | large |
+| `net.address` | `arpa/inet.h`, `netinet/in.h`, Go `net/netip` | Full dialect: [addresses](src/address.md), [blocks](src/address.md#blocks). Library: [S0](net/README.md#addresses) (no zones) | `integers`, `views` | none | small |
 | `net.resolve` | `netdb.h`, Go `net` | None | `services` | net | medium |
-| `net.url` | Go `net/url` | Next dialect: [URLs](next/url.md), [percent](next/encoding.md#texts-inside-of-a-url). Library: [S0](net/README.md#urls) | `views`, `text.builder` | none | small |
-| `net.http` | Go `net/http`, `httptrace`, `httputil` | Next dialect: [server](next/http.md) (no client). Library: [messages](net/http/README.md) | `net`, `task`, `net.tls` (HTTPS) | net | large |
+| `net.url` | Go `net/url` | Full dialect: [URLs](src/url.md), [percent](src/encoding.md#texts-inside-of-a-url). Library: [S0](net/README.md#urls) | `views`, `text.builder` | none | small |
+| `net.http` | Go `net/http`, `httptrace`, `httputil` | Full dialect: [server](src/http.md) (no client). Library: [messages](net/http/README.md) | `net`, `task`, `net.tls` (HTTPS) | net | large |
 | `net.http.cookie` | Go `net/http/cookiejar` | Library: [fields/host/path rules](net/http/README.md#cookies) (no store) | `map`, `time` | none | small |
 | `net.http.gateway` | Go `net/http/cgi`, `fcgi` | None | `net.http`, `process` | net, process | small |
 | `net.line` | Go `net/textproto` | None | `io` | caller's | small |
@@ -178,28 +178,28 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
 | `encoding` | Go `encoding` | None | `dictionaries`, `parameters` | caller's | small |
-| `encoding.binary` | `endian.h`, `htonl`, `swab`, Go `encoding/binary` | Next dialect: [16/32/64-bit](next/encoding.md#numbers-in-bytes). Library: [words](encoding/README.md#words) | `integers`, `storage` | none | small |
-| `encoding.hex` | Go `encoding/hex` | Next dialect: [hex](next/encoding.md#hexadecimal-digits). Library: [S0](encoding/README.md#texts) | `integers`, `storage` | none | small |
-| `encoding.base32` | Go `encoding/base32` | Next dialect: [Base32/Base32hex](next/base32.md) | `integers`, `storage` | alloc | small |
-| `encoding.base64` | `a64l`, Go `encoding/base64`, `ascii85` | Next dialect: [RFC 4648](next/encoding.md#base64). Library: [S0](encoding/README.md#texts) (no Ascii85) | `integers`, `storage` | none | small |
-| `encoding.json` | Go `encoding/json`, `jsontext`, `v2` | Next dialect: [JSON](next/json.md). Library: [S0](encoding/README.md#json) | `views`, `storage`; typed + `comptime` | alloc | large |
+| `encoding.binary` | `endian.h`, `htonl`, `swab`, Go `encoding/binary` | Full dialect: [16/32/64-bit](src/encoding.md#numbers-in-bytes). Library: [words](encoding/README.md#words) | `integers`, `storage` | none | small |
+| `encoding.hex` | Go `encoding/hex` | Full dialect: [hex](src/encoding.md#hexadecimal-digits). Library: [S0](encoding/README.md#texts) | `integers`, `storage` | none | small |
+| `encoding.base32` | Go `encoding/base32` | Full dialect: [Base32/Base32hex](src/base32.md) | `integers`, `storage` | alloc | small |
+| `encoding.base64` | `a64l`, Go `encoding/base64`, `ascii85` | Full dialect: [RFC 4648](src/encoding.md#base64). Library: [S0](encoding/README.md#texts) (no Ascii85) | `integers`, `storage` | none | small |
+| `encoding.json` | Go `encoding/json`, `jsontext`, `v2` | Full dialect: [JSON](src/json.md). Library: [S0](encoding/README.md#json) | `views`, `storage`; typed + `comptime` | alloc | large |
 | `encoding.csv` | Go `encoding/csv` | [Cells one after another and whole tables](encoding/csv/README.md) | `views`, `text.scan` | none | small |
 | `encoding.xml` | Go `encoding/xml` | Library: [trees](encoding/README.md#xml) (no custom decls) | `views`, `storage` | alloc | large |
-| `encoding.html` | Go `html` | Next dialect: [entities](next/encoding.md#texts-inside-of-html) (write only). Library: [S0](encoding/README.md#texts-inside-of-other-texts), [doc](doc/README.md) | `storage` | none | small |
-| `encoding.html.template` | Go `html/template` | Next dialect: [`env.std.html`](next/html.md) (context-aware escaping) | `text.template` | caller's | large |
+| `encoding.html` | Go `html` | Full dialect: [entities](src/encoding.md#texts-inside-of-html) (write only). Library: [S0](encoding/README.md#texts-inside-of-other-texts), [doc](doc/README.md) | `storage` | none | small |
+| `encoding.html.template` | Go `html/template` | Full dialect: [`env.std.html`](src/html.md) (context-aware escaping) | `text.template` | caller's | large |
 | `encoding.mime` | Go `mime`, `multipart`, `quotedprintable`, `net/mail` | Library: [fields/media/QP/parts](encoding/mime/README.md) (no addresses/encoded-words) | `views`, `net.line` | none | medium |
-| `encoding.pem` | Go `encoding/pem` | Next dialect: [RFC 7468](next/encoding.md#blocks-with-a-label) (no RFC 1421 headers) | `encoding.base64` | none | small |
+| `encoding.pem` | Go `encoding/pem` | Full dialect: [RFC 7468](src/encoding.md#blocks-with-a-label) (no RFC 1421 headers) | `encoding.base64` | none | small |
 | `encoding.asn1` | Go `encoding/asn1` | None | `integers`, `storage` | none | medium |
-| `encoding.charset` | `iconv.h`, multibyte `wchar.h`/`stdlib.h` | Next dialect: [ASCII/Latin-1/UTF-8/UTF-16/MIME](next/charset.md) | `storage`, `views` | alloc | large |
+| `encoding.charset` | `iconv.h`, multibyte `wchar.h`/`stdlib.h` | Full dialect: [ASCII/Latin-1/UTF-8/UTF-16/MIME](src/charset.md) | `storage`, `views` | alloc | large |
 
 ### Checksums, compression and archives
 
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
-| `checksum` | Go `hash/crc32`, `crc64`, `adler32` | Next dialect: [CRC-32, Adler-32](checksum/README.md) | `integers`, `storage` | none | small |
-| `compress.deflate` | Go `compress/flate`, `gzip`, `zlib` | Next dialect: [decompression](compress/README.md) | `integers`, `storage`, `io` | caller's | large |
+| `checksum` | Go `hash/crc32`, `crc64`, `adler32` | Full dialect: [CRC-32, Adler-32](checksum/README.md) | `integers`, `storage` | none | small |
+| `compress.deflate` | Go `compress/flate`, `gzip`, `zlib` | Full dialect: [decompression](compress/README.md) | `integers`, `storage`, `io` | caller's | large |
 | `compress.lzw` / `bzip2` | Go `compress/lzw`, `bzip2` (read only) | None | same as above | caller's | small / medium |
-| `zstd` | none | Next dialect: [reading and writing](zstd/README.md) | same as above | caller's | large |
+| `zstd` | none | Full dialect: [reading and writing](zstd/README.md) | same as above | caller's | large |
 | `archive.tar` | `tar.h`, `cpio.h`, Go `archive/tar` | None | `io`, `parse` | caller's | medium |
 | `archive.zip` | Go `archive/zip` | Tool: [stored entries only](../goals/README.md#package-a-vsix) | `checksum`, `compress.deflate` | caller's | medium |
 
@@ -215,8 +215,8 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
-| `testing` | `assert.h`, Go `testing`, `synctest` | Next dialect: [testing](next/testing.md). Tool: [runner](../test/README.md), [fuzzer](../fuzz/README.md) | `closures`, `dictionaries` | log | large |
-| `testing.bench` | Go `testing.B`, `Benchmark` | Next dialect: [benchmarks](next/bench.md) | `services` | clock | small |
+| `testing` | `assert.h`, Go `testing`, `synctest` | Full dialect: [testing](src/testing.md). Tool: [runner](../test/README.md), [fuzzer](../fuzz/README.md) | `closures`, `dictionaries` | log | large |
+| `testing.bench` | Go `testing.B`, `Benchmark` | Full dialect: [benchmarks](src/bench.md) | `services` | clock | small |
 | `testing.fake` | Go `fstest`, `iotest`, `slogtest`, `httptest` | None | `services`, `io`, `fs`, `net.http` | none | medium |
 | `log` | `syslog.h`, Go `log`, `slog`, `syslog` | Prelude: [`log`](../elaborate/fragment.md) | `dictionaries`, `services` (syslog) | log | medium |
 | `metrics` | Go `expvar`, `runtime/metrics` | None | `pointers`, `fmt` | sync | small |
@@ -235,12 +235,12 @@ See [functional.md](functional.md) and its [feature table](functional.md#modules
 | Module | Holds | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
 | `path` | Equality proofs & chaining | Library: [dependent checker](proof/README.md#proofs-about-paths) | `proofs` | none | small |
-| `algebra` | Laws, monoids, groups | Next dialect: [monoids/`gather`](next/algebra.md). Library: [laws](algebra/README.md#operations-with-laws) | `dictionaries`, `proofs` | none | medium |
+| `algebra` | Laws, monoids, groups | Full dialect: [monoids/`gather`](src/algebra.md). Library: [laws](algebra/README.md#operations-with-laws) | `dictionaries`, `proofs` | none | medium |
 | `fold` | Single-pass summaries | None | `dictionaries`, `closures` | caller's | small |
-| `state`, `reader`, `writer` | State/env/log effect requests | Next dialect: [handlers](next/handlers.md) | `effects` | caller's; alloc (`collect`) | small |
+| `state`, `reader`, `writer` | State/env/log effect requests | Full dialect: [handlers](src/handlers.md) | `effects` | caller's; alloc (`collect`) | small |
 | `focus` | Lenses/prisms/traversals | None | `effects`, `closures` | caller's | medium |
-| `parser` | Text/byte parsers | Tool: [next-dialect parser](../syntax/README.md) | `failure`, `views`, `closures` | caller's | medium |
-| `testing.sample` | Property sampling & shrinking (Go `testing/quick`) | Next dialect: [sample](next/sample.md). Tool: [fuzzer](../fuzz/README.md) | `proofs` (refutation) | none | medium |
+| `parser` | Text/byte parsers | Tool: [full-dialect parser](../syntax/README.md) | `failure`, `views`, `closures` | caller's | medium |
+| `testing.sample` | Property sampling & shrinking (Go `testing/quick`) | Full dialect: [sample](src/sample.md). Tool: [fuzzer](../fuzz/README.md) | `proofs` (refutation) | none | medium |
 | `text.layout` | Width-adaptive documents | Tool: [formatter](../fmt/README.md) | `storage`, `dictionaries` | caller's | medium |
 | `bag` | Unordered quotient collections | None | `quotients`, `proofs` | none | medium |
 
@@ -314,7 +314,7 @@ Steps unlock as bold features land (`base` in progress). Critical path is steps 
 
 ### When a module is done
 
-Follow [lyren-stdlib](../../.agents/skills/lyren-stdlib/SKILL.md): (1) publish signatures in [Ch. 43](../.x/spec/43-operations.md#publishing-an-operation); (2) ship as an importable next-dialect module; (3) add positive + negative tests (for 2 item types if generic; keep S0 suite for comparison until done); (4) verify checker, evaluator, and native code agree; (5) update its *Today* cell here.
+Follow [lyren-stdlib](../../.agents/skills/lyren-stdlib/SKILL.md): (1) publish signatures in [Ch. 43](../.x/spec/43-operations.md#publishing-an-operation); (2) ship as an importable full-dialect module; (3) add positive + negative tests (for 2 item types if generic; keep S0 suite for comparison until done); (4) verify checker, evaluator, and native code agree; (5) update its *Today* cell here.
 
 ## Open questions
 
@@ -327,7 +327,7 @@ Assumptions used in the tables until decided:
 | 3 | Module owning text operations | [14](../.x/spec/14-data.md#text-operations), [43](../.x/spec/43-operations.md#storage-text-and-services) | Decided ([#4502](https://github.com/lyren-lang/lyren/issues/4502)): `env.std.str` ([remaining](../.x/tests/operations/README.md#text-operations)) |
 | 4 | Growing array name (`vector` vs `vec`) | [19](../.x/spec/19-services.md#required-operation-contracts), [43](../.x/spec/43-operations.md#collection-storage), [vecs](../elaborate/vecs.md) | Decided: `vec` everywhere |
 | 5 | `map`: hashed vs sorted, and HashDoS resistance without implicit entropy | [43](../.x/spec/43-operations.md#storage-text-and-services) | One `map` with explicit policy |
-| 6 | Test root: `env.test` (S0 runner) vs `env.std` (Ch. 19) | [test](../test/README.md), [19](../.x/spec/19-services.md) | [`env.std.testing`](next/testing.md) in full dialect |
+| 6 | Test root: `env.test` (S0 runner) vs `env.std` (Ch. 19) | [test](../test/README.md), [19](../.x/spec/19-services.md) | [`env.std.testing`](src/testing.md) in full dialect |
 | 7 | Host effect names (checker knows `io`, `fs.read`, `fs.write`, `process`, `clock`, `random`, `sync`) | [21](../.x/spec/21-resources.md#effects-and-handlers) | `fs`, `net`, `clock`, `process`, `thread`, `host` |
 | 8 | Blocking vs suspending I/O (`io.read`/`net.accept` omit `async`) | [19](../.x/spec/19-services.md#required-operation-contracts), [28](../.x/spec/28-computation.md#suspension) | One op with reader's effects |
 | 9 | Are digests (SHA-256) crypto interface only (Ch. 32 yes except build tools)? | [32](../.x/spec/32-toolchain.md#cryptographic-providers) | Yes, interface only |
@@ -340,4 +340,4 @@ Assumptions used in the tables until decided:
 | 16 | Which PRNGs `random` ships (Ch. 19 forbids default) | [19](../.x/spec/19-services.md#required-operation-contracts) | Open |
 | 17 | `log` contract (checker has `log : string -> () / log`, accepts `str`, no levels/fields) | [checker](../elaborate/fragment.md) | `log` handles that effect |
 | 18 | Signature index beyond Rust-trait crosswalk in Ch. 20 | [20](../.x/spec/20-std-crosswalk.md), [43](../.x/spec/43-operations.md#publishing-an-operation) | Ch. 43 incrementally |
-| 19 | Program args/streams/exit | [19](../.x/spec/19-services.md#streams-of-a-program), [30](../.x/spec/30-execution.md#program-entry) | Decided: `io` [ops](../.x/spec/28-computation.md#operations) via [`env.std.host`](next/host.md), `main` returns `exit` |
+| 19 | Program args/streams/exit | [19](../.x/spec/19-services.md#streams-of-a-program), [30](../.x/spec/30-execution.md#program-entry) | Decided: `io` [ops](../.x/spec/28-computation.md#operations) via [`env.std.host`](src/host.md), `main` returns `exit` |

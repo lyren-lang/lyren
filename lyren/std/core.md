@@ -15,20 +15,20 @@ Read on 2026-12-26: the standard library of go1.27.5, `core`, `alloc` and `std` 
 
 | Step | Module | Go | Rust | MoonBit | Why it stands there | State |
 | ---: | --- | --- | --- | --- | --- | --- |
-| 1 | [`vec`](next/vec.md): search, sort, retain, remove | `slices`, `sort` | `slice`, `Vec` | `array` | Every program keeps items in a row, and the steps below are built on one | done |
-| 2 | [`hash_map` and `hash_set`](next/hash_map.md) that change in place | `map` | `HashMap`, `HashSet` | `hashmap`, `hashset` | The [map](next/map.md) is a tree, so each look takes a walk of comparisons and each change new nodes | done |
-| 3 | [`text.builder`](next/builder.md) | `strings.Builder`, `bytes.Buffer` | `String` | `StringBuilder`, `buffer` | A text of many parts copies the first ones again and again | done |
-| 4 | [`heap`](next/heap.md) | `container/heap` | `BinaryHeap` | `priority_queue` | Schedulers and searches for the shortest way need the least item over and over | done |
-| 5 | [`deque`](next/deque.md) | `container/ring` | `VecDeque` | `deque` | The [queue](next/queue.md) makes a cell for each item and takes from one end alone | done |
-| 6 | [`checksum`](checksum/README.md), [`encoding.base64`](next/encoding.md#base64), [`encoding.csv`](encoding/csv/README.md), [`encoding.json`](next/json.md) | `encoding/...`, `hash/crc32` | none | `encoding/...`, `json` | Programs trade data with others | done |
-| 7 | [`num.big`](next/big.md) | `math/big` | none | `bigint` | [Exact numbers](next/exact.md) stop at 128 bits | done |
-| 8 | [`testing.sample`](next/sample.md), [`testing.bench`](next/bench.md) | `testing/quick`, `testing.B` | none | `quickcheck`, `bench` | The programs that measure the steps above keep their own clocks | done |
-| 9 | Groups: a vec or a map of vecs, [`hash_map.push` and `change`](next/hash_map.md), [`look_chunks`, `look_runs` and `grow`](next/vec.md) | `slices.Chunk`, `slices.Grow` | `Entry`, `chunks`, `chunk_by` | `chunks`, `chunk_by`, `makei` of `array` | The neighbors of a place, the rows under a key and the cells of a row are lists in a list | done |
-| 10 | [`text.scan`](next/scan.md): the lines and words of a file and of the standard input, one after another, and [`fs.open`](fs/README.md#a-file-piece-by-piece) | `bufio.Scanner` | `BufRead::lines` | `lexbuf`, `async/io` | Most programs read their data by lines, and one that read a file went without the passes of Coda | done |
-| 11 | [`sorted_map` and `sorted_set`](next/sorted_map.md): a map in the order of its keys that changes in place, with the next key and all between two | none | `BTreeMap`, `BTreeSet` | `sorted_map`, `sorted_set` | `hash_map` has no order, and the [map](next/map.md) that has one makes new nodes for each change | done |
-| 12 | [`vec`](next/vec.md): `insert`, `split_off`, `extend` for items that move | `slices.Insert` | `Vec` | `insert`, `drain` of `array` | The rest of step 1 | done |
-| 13 | [`regex`](regex/README.md) | `regexp` | none | `Regex` in `string` | A search that `find` and `matches` of a [text](next/text.md) cannot say | done |
-| 14 | [`net.url`](next/url.md) | `net/url` | none | `net/url` | Programs need the parts of a link to follow it | done |
+| 1 | [`vec`](src/vec.md): search, sort, retain, remove | `slices`, `sort` | `slice`, `Vec` | `array` | Every program keeps items in a row, and the steps below are built on one | done |
+| 2 | [`hash_map` and `hash_set`](src/hash_map.md) that change in place | `map` | `HashMap`, `HashSet` | `hashmap`, `hashset` | The [map](src/map.md) is a tree, so each look takes a walk of comparisons and each change new nodes | done |
+| 3 | [`text.builder`](src/builder.md) | `strings.Builder`, `bytes.Buffer` | `String` | `StringBuilder`, `buffer` | A text of many parts copies the first ones again and again | done |
+| 4 | [`heap`](src/heap.md) | `container/heap` | `BinaryHeap` | `priority_queue` | Schedulers and searches for the shortest way need the least item over and over | done |
+| 5 | [`deque`](src/deque.md) | `container/ring` | `VecDeque` | `deque` | The [queue](src/queue.md) makes a cell for each item and takes from one end alone | done |
+| 6 | [`checksum`](checksum/README.md), [`encoding.base64`](src/encoding.md#base64), [`encoding.csv`](encoding/csv/README.md), [`encoding.json`](src/json.md) | `encoding/...`, `hash/crc32` | none | `encoding/...`, `json` | Programs trade data with others | done |
+| 7 | [`num.big`](src/big.md) | `math/big` | none | `bigint` | [Exact numbers](src/exact.md) stop at 128 bits | done |
+| 8 | [`testing.sample`](src/sample.md), [`testing.bench`](src/bench.md) | `testing/quick`, `testing.B` | none | `quickcheck`, `bench` | The programs that measure the steps above keep their own clocks | done |
+| 9 | Groups: a vec or a map of vecs, [`hash_map.push` and `change`](src/hash_map.md), [`look_chunks`, `look_runs` and `grow`](src/vec.md) | `slices.Chunk`, `slices.Grow` | `Entry`, `chunks`, `chunk_by` | `chunks`, `chunk_by`, `makei` of `array` | The neighbors of a place, the rows under a key and the cells of a row are lists in a list | done |
+| 10 | [`text.scan`](src/scan.md): the lines and words of a file and of the standard input, one after another, and [`fs.open`](fs/README.md#a-file-piece-by-piece) | `bufio.Scanner` | `BufRead::lines` | `lexbuf`, `async/io` | Most programs read their data by lines, and one that read a file went without the passes of Coda | done |
+| 11 | [`sorted_map` and `sorted_set`](src/sorted_map.md): a map in the order of its keys that changes in place, with the next key and all between two | none | `BTreeMap`, `BTreeSet` | `sorted_map`, `sorted_set` | `hash_map` has no order, and the [map](src/map.md) that has one makes new nodes for each change | done |
+| 12 | [`vec`](src/vec.md): `insert`, `split_off`, `extend` for items that move | `slices.Insert` | `Vec` | `insert`, `drain` of `array` | The rest of step 1 | done |
+| 13 | [`regex`](regex/README.md) | `regexp` | none | `Regex` in `string` | A search that `find` and `matches` of a [text](src/text.md) cannot say | done |
+| 14 | [`net.url`](src/url.md) | `net/url` | none | `net/url` | Programs need the parts of a link to follow it | done |
 | 15 | `compress.deflate` | `compress/gzip` | none | `compress/gzip` | Files and answers of servers come packed, and the [checksums](checksum/README.md) of both formats are here | unpacking, the frames of zlib and gzip, and packing with fixed or fitted codes or none, also into both frames, done |
 | 16 | `text.diff` | none for programs | none | `diff` | A test that misses could show the lines that differ | changes and unified done |
 
@@ -40,7 +40,7 @@ it.
 What the three have and `lyren/std` has too: options and results, orders, lists, sets and
 maps in order, queues, texts with `split`, `trim` and `replace`, reading and writing of
 numbers, bits, mathematics, random numbers, times, paths and files. The
-[index of the modules](next/README.md) names them.
+[index of the modules](src/README.md) names them.
 
 What stays out: a type of its own for shared cells (`Rc`, `Ref`), since a loan does most of
 that, and `lazy`, which [functional.md](functional.md) decides.
@@ -52,9 +52,9 @@ Steps 1 to 14 are on main. Steps 15 and 16 have begun. The
 
 | Step | In S0 | To decide or to write |
 | --- | --- | --- |
-| 14, `net.url` | [`url` and `query`](net/README.md#urls): `parse`, `join`, `resolve`, the target and the host of a request, and the pairs of a query | [`parse`](next/url.md) lends the parts from the text in a record with an `option str` for each, evaluated and native. `join` writes them as one text again, `resolve` follows a link, and three functions tell the target, the host and the port of a request. [`query`](next/url.md#query-pairs) reads and writes the pairs of a query |
+| 14, `net.url` | [`url` and `query`](net/README.md#urls): `parse`, `join`, `resolve`, the target and the host of a request, and the pairs of a query | [`parse`](src/url.md) lends the parts from the text in a record with an `option str` for each, evaluated and native. `join` writes them as one text again, `resolve` follows a link, and three functions tell the target, the host and the port of a request. [`query`](src/url.md#query-pairs) reads and writes the pairs of a query |
 | 15, `compress.deflate` | [Unpacking](compress/README.md) a stream of RFC 1951 with a limit for its size | [`zlib`](compress/README.md#the-frame-of-zlib) reads the frame of RFC 1950 and [`gzip`](compress/README.md#the-members-of-gzip) the members of RFC 1952, and both check the sums. [`pack`](compress/README.md#packing) writes a stream with the fixed codes, codes that fit the data, or blocks without codes, and `zlib.write` and `gzip.write` put the frames around it. A choice between copies is to write |
-| 16, `text.diff` | [`changes` and `unified`](text/diff.lyr), by the search of Myers | [`changes`](next/diff.md) gives a list of the lines that go and come and `unified` the format of `diff -u`, evaluated and native. `line_changes` does the same on slices of lines. Whether `expect` of [testing](next/testing.md) shows it is to decide |
+| 16, `text.diff` | [`changes` and `unified`](text/diff.lyr), by the search of Myers | [`changes`](src/diff.md) gives a list of the lines that go and come and `unified` the format of `diff -u`, evaluated and native. `line_changes` does the same on slices of lines. Whether `expect` of [testing](src/testing.md) shows it is to decide |
 
 Four repairs come next in Lyren itself, those that more programs would notice first:
 
@@ -235,10 +235,10 @@ What is left, in the order of what it costs:
   front. A `let` for `vec.view p.xs` gives it one.
 - **A row of its own.** A generic function that makes an arena and a vec in it cannot
   give that vec on to another generic function, which is an `unsupported region`. So
-  [json](next/encoding/json.lyr) makes the vec where the type of its items is known.
+  [json](src/encoding/json.lyr) makes the vec where the type of its items is known.
 - **`none` for the evaluator.** A generic function that pushes `none` into an empty vec
   gives the evaluator no size for the slot if the program names `attempt`. It answers
-  "Not evaluated yet", and [btree_edit](next/btree_edit.lyr) puts the first item in at once.
+  "Not evaluated yet", and [btree_edit](src/btree_edit.lyr) puts the first item in at once.
 - **A constructor as a function.** `f 3` with `round` for `f`, a constructor with a payload,
   runs in the evaluator alone. A native program needs `(| n -> round n)`.
 - **A text with a hole as a `str`.** `parse "${n}"` is unsupported where `parse` takes a

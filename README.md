@@ -220,7 +220,7 @@ printing `value 8386`. The last command checks [a call to
 [dispatch example](lyren/std/shader/teams.md#offload-an-ordinary-loop) shows how
 to run `vulkan --typed PROGRAM FILE` with the program and its matching shader.
 Without the [Vulkan host](lyren/std/shader/compute.md#a-vector-and-a-scalar),
-[dispatch fails](lyren/std/next/gpu.md#native-session).
+[dispatch fails](lyren/std/src/gpu.md#native-session).
 
 ## Dependent types and proofs
 

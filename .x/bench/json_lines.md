@@ -3,7 +3,7 @@
 [Benchmarks](README.md)
 
 [json_lines.lyr](json_lines.lyr) reads one UTF-8 line at a time from standard
-input. It passes each line through [the JSON reader](../../lyren/std/next/json.md)
+input. It passes each line through [the JSON reader](../../lyren/std/src/json.md)
 and looks up `/message/usage`. The two totals count the integer fields
 `input_tokens` and `output_tokens`. An absent or non-integer field contributes
 zero. A malformed record or a missing path adds one to the skipped count.
@@ -364,7 +364,7 @@ fewer cycles. Short runs varied with host load.
 
 ## Looking up JSON pointers
 
-For the [pointer scan](../../lyren/std/next/encoding/json/names.lyr)
+For the [pointer scan](../../lyren/std/src/encoding/json/names.lyr)
 compare `d3319904b4` with the change using the same packed compiler and
 `lyr build --dialect full`. The new loop tests slash and tilde together,
 then validates escapes from the first tilde. On M2 Max the two

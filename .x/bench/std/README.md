@@ -3,17 +3,17 @@
 [Benchmarks](../README.md) · [XML character validation](xml.md) · [Byte quoting](quote.md) · [Text blocks](text_blocks.md) · [HTTP heads](http.md)
 
 Each program here makes its input itself, does its work with
-[env.std.vec](../../../lyren/std/next/vec.md),
-[env.std.hash_map](../../../lyren/std/next/hash_map.md),
-[env.std.text.builder](../../../lyren/std/next/builder.md),
-[env.std.sorted_map](../../../lyren/std/next/sorted_map.md),
-[env.std.heap](../../../lyren/std/next/heap.md),
-[env.std.deque](../../../lyren/std/next/deque.md),
+[env.std.vec](../../../lyren/std/src/vec.md),
+[env.std.hash_map](../../../lyren/std/src/hash_map.md),
+[env.std.text.builder](../../../lyren/std/src/builder.md),
+[env.std.sorted_map](../../../lyren/std/src/sorted_map.md),
+[env.std.heap](../../../lyren/std/src/heap.md),
+[env.std.deque](../../../lyren/std/src/deque.md),
 [env.std.checksum](../../../lyren/std/checksum/README.md),
-[env.std.encoding](../../../lyren/std/next/encoding.md),
-[env.std.num.big](../../../lyren/std/next/big.md),
-[env.std.testing.sample](../../../lyren/std/next/sample.md),
-[env.std.text.scan](../../../lyren/std/next/scan.md) or
+[env.std.encoding](../../../lyren/std/src/encoding.md),
+[env.std.num.big](../../../lyren/std/src/big.md),
+[env.std.testing.sample](../../../lyren/std/src/sample.md),
+[env.std.text.scan](../../../lyren/std/src/scan.md) or
 [env.std.regex](../../../lyren/std/regex/README.md) and prints a line that depends
 on every item. The report times them, alone or beside the same programs in three other languages. It
 stops if two programs of one name print different lines. The numbers of `samples` are the ones that each library draws, so
@@ -218,7 +218,7 @@ check short tails, malformed bytes and the first error after a full block.
 ### Single-byte searches in directory listings
 
 A single byte can match at the very end of a slice. The [text
-library](../../../lyren/std/next/text.lyr) uses that one bound in
+library](../../../lyren/std/src/text.lyr) uses that one bound in
 `seek_byte` for a cut, the next field and a one-byte count. Longer
 needles keep their own last possible starting position. On AArch64
 the loop still uses a guarded vector load and `cmeq.16b`.
@@ -259,7 +259,7 @@ cover the last byte, NULs, empty fields and multibyte input.
 
 ### Counting Unicode scalars
 
-The [utf8.count](../../../lyren/std/next/text/utf8.lyr) loop marked continuation
+The [utf8.count](../../../lyren/std/src/text/utf8.lyr) loop marked continuation
 bytes of two eight-byte words, added corresponding byte lanes, then summed
 those lanes once. On Apple M2 Max the loop used two guarded 64-bit loads
 and one multiply per sixteen bytes. See [64-byte blocks](text_blocks.md)
@@ -270,7 +270,7 @@ an exact block multiple and an offset slice with a split character.
 Compare 084bd48c13 with this change using the same packed driver from
 808a2ea926 and `lyr build --dialect full`. Repeat each input as many
 whole times as fit in 850,000 bytes for a buffer or 16,000,000 bytes
-for lines. Use `lyren/std/next/text.lyr` from 084bd48c13 as source.
+for lines. Use `lyren/std/src/text.lyr` from 084bd48c13 as source.
 For mixed and ASCII use one line each, with a final LF.
 
 ```text
@@ -497,7 +497,7 @@ Use Python byte strings for the reference conversion.
 
 Run 300,000 conversions for a header (`Content-Transfer-Encoding`)
 or a short name (`From`), and 5,000 for the whole file
-`lyren/std/next/text/utf8.lyr` (8,798 bytes) or 1,024 copies of
+`lyren/std/src/text/utf8.lyr` (8,798 bytes) or 1,024 copies of
 `AbCdEfGh`. For MIME, call `media.parse` 300,000 times and check
 `name` against the lowercased bytes before the semicolon. The long
 type is `application/vnd.openxmlformats-officedocument.wordprocessingml.document; charset=UTF-8`.
@@ -568,7 +568,7 @@ Its median peak grew by 16 KiB and the executable stayed at 50,408 bytes.
 ## Comparing text prefixes and suffixes in words
 
 Use the Full library at 65248a2555 and with the change to
-[`text.starts` and `text.ends`](../../../lyren/std/next/text.lyr).
+[`text.starts` and `text.ends`](../../../lyren/std/src/text.lyr).
 On Apple M2 Max the scalar loop loads two bytes and checks both limits
 on each turn. The new loop compares four bytes with two `ldr w` loads.
 Its three-byte tail uses `ldrh` and `ldrb` per slice and a shifted `orr`.
@@ -615,7 +615,7 @@ The key decoder stayed at 33,896 bytes with median peak 1,130,808 bytes.
 
 The [goal feedback tool](../../../tests/experiments/goals/feedback.lyr)
 counts newlines to locate a goal. Compare the Full library at 9786f69def
-with the [packed count](../../../lyren/std/next/text.lyr) on Apple M2 Max.
+with the [packed count](../../../lyren/std/src/text.lyr) on Apple M2 Max.
 Build both with the same packed compiler and `lyr build --dialect full`.
 The original calls the byte search once per match. The new code seeks
 twice before counting blocks. A missing or unique delimiter therefore
@@ -629,7 +629,7 @@ by counting bytes equal to 10 and multiplying by 2,048. Include process
 startup and output. After two warmup pairs alternate order for 25 pairs.
 Report median elapsed milliseconds and median paired changes, with cycles
 from `/usr/bin/time -l`. The first two files are in `tests/experiments/goals`
-and the others in `lyren/std/next`.
+and the others in `lyren/std/src`.
 
 | Input | Before | After | Time | Cycles |
 | --- | ---: | ---: | ---: | ---: |
@@ -658,7 +658,7 @@ The median peak footprint for this driver fell by 16 KiB.
 ## Searching for HTML entities
 
 Compare the Full library at 14a8c021a2 with the fixed byte sets in
-[the encoder](../../../lyren/std/next/encoding/html.lyr) on Apple M2 Max.
+[the encoder](../../../lyren/std/src/encoding/html.lyr) on Apple M2 Max.
 The old scan combined four table lookups at a time. Now the content
 search checks for ampersands and both angle brackets. Attribute values
 also check for both quotes. After each entity in a chunk, check the next
@@ -680,7 +680,7 @@ with cycles from `/usr/bin/time -l`.
 | --- | ---: | ---: | ---: | ---: |
 | lyren/std/README.md | −27.0% | −45.1% | −24.9% | −40.1% |
 | lyren/syntax/lexer.lyr | −19.3% | −21.9% | −16.7% | −19.2% |
-| lyren/std/next/encoding/html.lyr | −18.4% | −23.2% | −15.7% | −19.9% |
+| lyren/std/src/encoding/html.lyr | −18.4% | −23.2% | −15.7% | −19.9% |
 | `class-identifier` | −15.2% | −23.4% | −13.2% | −22.0% |
 | 512 copies of `x` | −43.6% | −59.3% | −41.6% | −56.3% |
 | Eight copies of `<a x='y'>&"</a>` | −9.5% | −11.9% | −3.0% | −4.3% |

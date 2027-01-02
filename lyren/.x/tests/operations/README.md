@@ -183,8 +183,8 @@ for words in a caller's region, for push.lyr and split.lyr. Nothing in it
 allocates, and no vec grows. It was the module `storage` of the S0 package
 `//std/collections` until
 [#4409](https://github.com/lyren-lang/lyren/issues/4409). Programs of the
-language take [env.std.vec](../../../std/next/vec.md) and
-[env.std.slice](../../../std/next/slice.md) instead.
+language take [env.std.vec](../../../std/src/vec.md) and
+[env.std.slice](../../../std/src/slice.md) instead.
 
 | Operation | Contract | Result |
 | --- | --- | --- |
@@ -233,7 +233,7 @@ stage cases until their replacements observe the same behavior.
 | [037–048](unicode/ranges.lyr), [059](unicode/domains.lyr), [088](unicode/views.lyr) | Join `env.std.str` to the prelude slice operation, then compare both the borrowed result type and the exact success or error. Preserve subview origins. |
 | [073–084](unicode/proofs.lyr), [089–093 and 098](unicode/views.lyr) | Check `slice_at` evidence for this view, including invalidation. Check the actual `missing_boundary` diagnostic at the range. A missing import cannot satisfy it. Keep both separator cuts. |
 | [001–012](unicode/clusters.lyr), [019–024](unicode/units.lyr), [056–057](unicode/domains.lyr), [094–097](unicode/views.lyr) | Feed the scalar and cluster steps to [one pull protocol](../../spec/43-operations.md#one-traversal-protocol). Compare `nat`, the bound on prefixes, and which pull fails after a consumer stops. |
-| [049–054](unicode/domains.lyr) | Check the inferred function type including the module's [normalized result](../../../std/next/text.md) and effect row. The library already normalizes input. A checker that omits this type from its reply cannot discharge the claim. |
+| [049–054](unicode/domains.lyr) | Check the inferred function type including the module's [normalized result](../../../std/src/text.md) and effect row. The library already normalizes input. A checker that omits this type from its reply cannot discharge the claim. |
 | [099–106](unicode/line_views.lyr) | Check [lossless lines](../../spec/49-unicode.md#lines-and-their-endings), policy selection, the byte bound on count and short-circuiting. |
 | [107–115](unicode/word_views.lyr) | Check [fields and word segments](../../spec/49-unicode.md#fields-trimming-and-word-boundaries) separately. Preserve the empty trim position and reject evidence for a different view. Require the pinned word tests for full segmentation coverage. |
 | [116–128](unicode/regex_views.lyr) | Check [hit evidence](../../spec/50-regex.md#what-a-hit-proves) independently for projection and resumption. Check `check_hit` on invalid slices, valid misses and selected hits. |

@@ -1,6 +1,6 @@
 # HTTP heads on Apple M2 Max
 
-The [grammar](../../../lyren/std/next/http/grammar.lyr) scans a field value
+The [grammar](../../../lyren/std/src/http/grammar.lyr) scans a field value
 up to DEL or a byte below space. Only a tab may restart the scan. A target
 must consist of visible ASCII other than `#`. Below eight bytes it uses a
 single unsigned range test and the fragment check. Otherwise the scan
@@ -31,7 +31,7 @@ the expected totals are 1,417,920 fields and 59,013,184 bytes.
 For complete heads, call `reader.news_of 0` 50,000 times on the same bytes.
 Require `asked` and sum the consumed lengths. Use GET, HTTP/1.1, CRLF, a
 `Host: example.org` field and an empty final line. The short case requests
-`/`. The ordinary case requests `/lyren/std/next/encoding/json/names.lyr`
+`/`. The ordinary case requests `/lyren/std/src/encoding/json/names.lyr`
 and adds an Accept field with the MIME value below. For the long cases
 either replace that target with `/docs/guide/` and 128 copies of `example/`
 or append an `X-Example` field of 1,024 lowercase x bytes. Each colon is
@@ -59,7 +59,7 @@ All three driver executable sizes were unchanged.
 ## Plain path and query prefixes
 
 With the grammar change already on `ff5d0d5705`, repeat the complete-head
-measurement above with just the [reader](../../../lyren/std/next/http/reader.lyr)
+measurement above with just the [reader](../../../lyren/std/src/http/reader.lyr)
 changed. For a part of eight bytes or more it skips the initial span up to
 a percent sign, plus, DEL or byte below space. The original rules then
 resume at that byte. This keeps a path plus literal and turns a query plus

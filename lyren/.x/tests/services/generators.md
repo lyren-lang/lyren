@@ -3,7 +3,7 @@
 Two libraries of S0 that programs of [this directory](README.md) join: a generator with a
 seed, and the protocol of secure entropy. Programs of the language take
 [env.std.random](../../../std/random/README.md) and the
-[host](../../../std/next/host.md) instead.
+[host](../../../std/src/host.md) instead.
 
 ## Secure entropy
 

@@ -253,7 +253,7 @@ and run it with an empty environment (exit `0` + empty output, or exit `1` + one
 
 Use `lyr new demo` for a new directory or `lyr init demo` in an existing one.
 Both create a workspace and an `app` package and refuse to overwrite files.
-The default template adds a greeting module and a [suite](../std/next/testing.md).
+The default template adds a greeting module and a [suite](../std/src/testing.md).
 `--template minimal` gives you a single source file. Both use Lyren's default
 language without a dialect setting. Only `--template s0` selects the
 [bootstrap dialect](../.x/spec/s0/README.md).

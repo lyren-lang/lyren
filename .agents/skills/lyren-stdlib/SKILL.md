@@ -23,8 +23,8 @@ subset [actually ships](../../../lyren/std/). An inventory entry can be a plan.
    focused positive and negative case to
    [spec.lyr](../../../lyren/std/spec.lyr).
    Preserve the stage's syntax and explicit dependency boundaries.
-   A module of the next dialect goes to
-   [lyren/std/next](../../../lyren/std/next/README.md), with a run and a
+   A public standard library module goes to
+   [lyren/std/src](../../../lyren/std/src/README.md), with a run and a
    refused program in the [transcript](../../../tests/full/transcript.txt). A
    module with many runs gets a directory with a transcript of its own, as
    [num](../../../tests/full/num/transcript.txt), and a line in

@@ -49,7 +49,7 @@ at that position.
 A declaration is checked on its first use, so a use of a later
 declaration nests its check inside the user's. A module that puts each function below the
 one that calls it has such a chain as deep as its calls, and the reader of
-[JSON](../std/next/encoding/json.lyr) has ten. Each level nests 11 calls beside those of the
+[JSON](../std/src/encoding/json.lyr) has ten. Each level nests 11 calls beside those of the
 expression around the use, and a long chain of such uses trapped before the
 `nesting` limit existed. So every walk asks
 [`slack ()`](../.x/spec/s0/nested-calls.md#what-slack-answers) how many more calls can

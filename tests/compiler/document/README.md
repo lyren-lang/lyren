@@ -16,7 +16,7 @@ or `syntax` for the rest. The suite fails if a
 file of cases stands in no list of shards.
 
 The unit of a case is its source behind the modules of [the
-library](../../../lyren/std/next/README.md) that it imports, as
+library](../../../lyren/std/src/README.md) that it imports, as
 [library.lyr](../../../lyren/.x/runner/library.lyr) finds them and the code of the
 driver joins them. Only the names in use survive the join. When a module precedes
 the source, the joiner replaces a leading UTF-8 byte order mark with three spaces to

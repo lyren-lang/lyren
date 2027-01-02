@@ -56,7 +56,7 @@ value ()
 | `rows sep source` | All rows, each a list of its cells |
 | `under name names cells` | A loan of the cell of a row below a name in the row of names, or `none` |
 | `encode sep rows` | The text of such a table |
-| `add sep cell page` | Puts one more cell into the last row of a [builder](../../next/builder.md) |
+| `add sep cell page` | Puts one more cell into the last row of a [builder](../../src/builder.md) |
 | `end_row page` | Ends that row |
 | `message` | What a problem is in words |
 

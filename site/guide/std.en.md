@@ -6,7 +6,7 @@ Turn `Hé` into six hexadecimal digits and read it back. Then unpack compressed 
 
 Open [read.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/read.lyr). It says `let env.std.encoding.hex`. The definition of `hex.encode` depends on the dialect of the file that calls it.
 
-The directory of the file decides the dialect. The [configuration for tests/full](https://github.com/lyren-lang/lyren/blob/main/tests/full/.config.lyr) selects the full dialect. Its [hex module](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/encoding/hex.lyr) takes a choice of letter case followed by bytes. A program in S0 with the same import gets [another module](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/hex.lyr) until the library has moved.
+The directory of the file decides the dialect. The [configuration for tests/full](https://github.com/lyren-lang/lyren/blob/main/tests/full/.config.lyr) selects the full dialect. Its [hex module](https://github.com/lyren-lang/lyren/blob/main/lyren/std/src/encoding/hex.lyr) takes a choice of letter case followed by bytes. A program in S0 with the same import gets [another module](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/hex.lyr) until the library has moved.
 
 A module that has moved has one version. `env.std.compress.deflate` is [one of them](https://github.com/lyren-lang/lyren/blob/main/lyren/std/compress/deflate.lyr), and its [configuration](https://github.com/lyren-lang/lyren/blob/main/lyren/std/compress/.config.lyr) says `dialect := full`.
 
@@ -143,7 +143,7 @@ A vec already holds the byte `0a`. Append the digits `0b0` with `hex.into`. Ther
 
 The first pair adds `0b`. The last zero needs a digit at offset 3 of the new input. The vec now holds two bytes, so encoding it gives `0a0b`. If there is room, retrying the entire corrected input on this same vec will append a second copy of `0b`.
 
-Check the `vecs` function in [cases.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/cases.lyr) or run `"$lyr" run tests/full/encoding/hex/cases.lyr`. The [reader contract](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/encoding.md) explains which changes survive a failure. If the caller needs all or nothing, decode into a fresh vec and use it only on success.
+Check the `vecs` function in [cases.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/cases.lyr) or run `"$lyr" run tests/full/encoding/hex/cases.lyr`. The [reader contract](https://github.com/lyren-lang/lyren/blob/main/lyren/std/src/encoding.md) explains which changes survive a failure. If the caller needs all or nothing, decode into a fresh vec and use it only on success.
 
 ## Finish a pair on the next line {#fragments}
 

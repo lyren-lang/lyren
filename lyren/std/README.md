@@ -58,10 +58,14 @@ Where two answers stand in one module, one of them has names of its own, as
 
 ## Packages
 
-The library is split by subject. Each directory below has its own guide. The
-library [moves to the full language](next/README.md) step by step. A directory with
-`dialect := full` in its `.config.lyr`, as [flags](flags/README.md), has done so. The
-ones that the [configuration](.config.lyr) of `std` lists are
+The [standard modules](src/README.md) live in `src`. A program imports
+`env.std.cmp` from [cmp.lyr](src/cmp.lyr). The source root adds no name to the
+import. A separate package can still serve bootstrap callers, as
+[cmp](cmp/README.md) does. See [module lookup](../build/packages.md#modules).
+
+The packages below are split by subject. Packages such as [flags](flags/README.md)
+select `dialect := full` in their `.config.lyr`. The [configuration](.config.lyr)
+of `std` lists the
 [nested packages](build/README.md#nested-packages), so `//std/num:division` is
 a library that any package can name. The others hold sources that a program
 joins before its own code.
@@ -90,7 +94,7 @@ joins before its own code.
 | [ml](ml/README.md) | Tensors, preprocessing, dense layers and linear training |
 | [native](native/README.md) | Typed window layouts, native widgets and the desktop host |
 | [net](net/README.md) | Addresses of the Internet, URLs and [messages and cookies of HTTP](net/http/README.md), without connections |
-| [Lyren modules](next/README.md) | Standard modules written in the full language |
+| [Lyren modules](src/README.md) | Standard modules written in the full language |
 | [num](num/README.md) | Checked arithmetic, integer division, bits and numerals |
 | [pkg](pkg/README.md) | Release versions, ranges and the choice of a package graph |
 | [probe](probe/journeys.md) | Browser journeys, request fixtures and [pixel comparison](probe/pixels.md) |

@@ -2,7 +2,7 @@
 
 This page is about suites in [S0](../.x/spec/s0/README.md). A file in the
 [full dialect](../build/next.md#tests) is a suite with
-[env.std.testing](../std/next/testing.md). `lyr test` takes files of both, and so do
+[env.std.testing](../std/src/testing.md). `lyr test` takes files of both, and so do
 [branch coverage](#branch-coverage) and [mutation tests](#mutation-tests).
 
 The [reader](reader/reader.lyr) uses the full dialect to find the source mark,

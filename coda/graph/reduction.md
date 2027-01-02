@@ -199,7 +199,7 @@ last:       → ^1(i + lowest_bit(some))
 
 ### ASCII decoding on Apple M2 Max · 31 December 2026
 
-Build a Full driver with [charset.decode](../../lyren/std/next/encoding/charset.lyr)
+Build a Full driver with [charset.decode](../../lyren/std/src/encoding/charset.lyr)
 and the `us_ascii` argument. Read two copies of a source separated by
 NUL, validate UTF-8 and split once. In each iteration compare the string
 view returned by the decoder to the second copy and check the total number
@@ -208,7 +208,7 @@ through `wide bare lanes aarch64` with the optimizer at `56c6e5550c` and
 with the added test. Use the same native writer. Include startup, take
 two warmup pairs and 25 alternating AB/BA pairs with `/usr/bin/time -l`.
 Results are median process times and median paired changes for 512
-iterations per process on three ASCII files under `lyren/std/next/text`.
+iterations per process on three ASCII files under `lyren/std/src/text`.
 
 | Source | Before (ms) | After (ms) | Time | Cycles | Retired |
 | --- | ---: | ---: | ---: | ---: | ---: |

@@ -228,5 +228,5 @@ let told : option duration -> string / alloc, fail oom :=
 A program that measures how long something takes calls `env.std.host.now`. The library has no function for today's date yet.
 
 :::sources
-[Decimals and ratios](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/exact.md) · [Dates and times](https://github.com/lyren-lang/lyren/blob/main/lyren/std/time/README.md) · [env.std.math](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/math.md) · [Whole numbers](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/README.md)
+[Decimals and ratios](https://github.com/lyren-lang/lyren/blob/main/lyren/std/src/exact.md) · [Dates and times](https://github.com/lyren-lang/lyren/blob/main/lyren/std/time/README.md) · [env.std.math](https://github.com/lyren-lang/lyren/blob/main/lyren/std/src/math.md) · [Whole numbers](https://github.com/lyren-lang/lyren/blob/main/lyren/std/src/README.md)
 :::

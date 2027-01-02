@@ -1,6 +1,6 @@
 # Dense and sparse sets, reachability and source positions
 
-[Benchmarks](README.md) · [Source](succinct_indexes.lyr) · [Set API](../../lyren/std/next/succinct.md) · [Text API](../../lyren/std/next/text.md#indexed-places)
+[Benchmarks](README.md) · [Source](succinct_indexes.lyr) · [Set API](../../lyren/std/src/succinct.md) · [Text API](../../lyren/std/src/text.md#indexed-places)
 
 ## Reproduce
 

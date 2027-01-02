@@ -27,7 +27,7 @@ The divisor check still applies independently.
 
 No conversion leads from a rational to another number type or back. `f64 x` for a rational
 `x` is a type error, since a resolved rational needs an explicit approximation.
-[std](../std/next/num/rational.lyr) has a record of its own for approximations.
+[std](../std/src/num/rational.lyr) has a record of its own for approximations.
 
 ## The default
 

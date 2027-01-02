@@ -6,7 +6,7 @@ HTTP have [a package of their own](http/README.md).
 
 ## Addresses
 
-For new code use [blocks in the full dialect](../next/address.md#blocks).
+For new code use [blocks in the full dialect](../src/address.md#blocks).
 Its `block.parse` reads a `str` and fails with a `block.problem`. The
 [block cases](../../../tests/full/net/block/cases.lyr) run in the evaluator and
 as native code. A prefix length must use the shortest decimal spelling and fit

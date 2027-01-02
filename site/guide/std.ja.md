@@ -6,7 +6,7 @@
 
 [read.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/read.lyr) を開いてください．`let env.std.encoding.hex` とあります．`hex.encode` の定義は，呼び出し元のファイルの dialect によって違います．
 
-dialect は，ファイルを置いたディレクトリで決まります．[tests/full の設定](https://github.com/lyren-lang/lyren/blob/main/tests/full/.config.lyr) は dialect に `full` を指定しています．[full の hex](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/encoding/hex.lyr) では大文字か小文字かを選んでからバイト列を渡します．S0 のプログラムが同じ import を書くと，ライブラリの移行が済むまでは[別のモジュール](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/hex.lyr)が選ばれます．
+dialect は，ファイルを置いたディレクトリで決まります．[tests/full の設定](https://github.com/lyren-lang/lyren/blob/main/tests/full/.config.lyr) は dialect に `full` を指定しています．[full の hex](https://github.com/lyren-lang/lyren/blob/main/lyren/std/src/encoding/hex.lyr) では大文字か小文字かを選んでからバイト列を渡します．S0 のプログラムが同じ import を書くと，ライブラリの移行が済むまでは[別のモジュール](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/hex.lyr)が選ばれます．
 
 移行が済んだモジュールにはバージョンが一つしかありません．`env.std.compress.deflate` は[その例](https://github.com/lyren-lang/lyren/blob/main/lyren/std/compress/deflate.lyr)で，[設定](https://github.com/lyren-lang/lyren/blob/main/lyren/std/compress/.config.lyr)に `dialect := full` とあります．
 
@@ -143,7 +143,7 @@ let text_of : bytes -> string / alloc, fail oom :=
 
 最初の 2 桁で `0b` が加わります．最後の 0 と対になる桁が必要なのは，今回の入力の位置 3 です．ベクタには 2 バイトが残り，出力は `0a0b` になります．入力を直して先頭から同じベクタに追記すると，空きがあれば `0b` が重複します．
 
-[cases.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/cases.lyr) の `vecs` を読むか，`"$lyr" run tests/full/encoding/hex/cases.lyr` で確かめてください．[読み取りの仕様](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/encoding.md)には失敗後に残る変更が書かれています．全体を読めたときだけ結果を使いたい場合は，新しいベクタに読み込んで成功時にだけ採用します．
+[cases.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/cases.lyr) の `vecs` を読むか，`"$lyr" run tests/full/encoding/hex/cases.lyr` で確かめてください．[読み取りの仕様](https://github.com/lyren-lang/lyren/blob/main/lyren/std/src/encoding.md)には失敗後に残る変更が書かれています．全体を読めたときだけ結果を使いたい場合は，新しいベクタに読み込んで成功時にだけ採用します．
 
 ## 次の行で 1 バイトを完成させる {#fragments}
 

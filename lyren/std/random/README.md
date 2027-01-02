@@ -51,11 +51,11 @@ ownership error, so no program uses one number twice by mistake.
 - PCG32 gives 32 bits at a time. `next` takes two of them, the low half first.
 - **No secrets.** Whoever sees a few numbers can work out the others. A key or a
   token needs the random numbers of the system, which `random_bytes_into` of
-  [`env.std.host`](../next/host.md) gives.
+  [`env.std.host`](../src/host.md) gives.
 
 ## Items of a list
 
-`env.std.random.items` has one function for a [list](../next/list.md):
+`env.std.random.items` has one function for a [list](../src/list.md):
 
 ```text
 $ cat drawn.lyr

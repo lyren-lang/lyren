@@ -67,7 +67,7 @@ No lemma is missing: every entry, every step and every index is proved, the
 midpoint and the wrap of `i + 1` among them. `n` and `m` are the lengths of arrays, and
 the last loop writes to an array of 8 bytes, since a statement could not name the length
 of a slice when they were written. Now it can: `fill_u16_le` in
-[utf16.lyr](../std/next/encoding/utf16.lyr) asks for `limit ≤ slice.len buf` once, and no
+[utf16.lyr](../std/src/encoding/utf16.lyr) asks for `limit ≤ slice.len buf` once, and no
 round tests it.
 
 ## What a search would cost

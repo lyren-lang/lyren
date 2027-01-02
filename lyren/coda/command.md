@@ -101,7 +101,7 @@ first question of the program asks for that, see [arguments_rt.lyr](arguments_rt
 
 ## Timers
 
-With no other task to run, [`sleep`](../std/next/process.lyr) needs no event loop.
+With no other task to run, [`sleep`](../std/src/process.lyr) needs no event loop.
 [figures.lyr](figures.lyr) takes the seconds and nanoseconds of `pass_time` and waits
 once. Preview 1 takes a relative timeout in a single `poll_oneoff` subscription. A
 [component](../../coda/component/README.md#time-and-random-bits) adds that duration to
@@ -153,7 +153,7 @@ the same turn. A write can make another timer due for the next
 [batch](../.x/spec/29-concurrency.md#commitment).
 
 [spread_shape.lyr](spread_shape.lyr) checks the shared counter and the recursive
-join in the [library](../std/next/process.lyr) by following the calls and binders.
+join in the [library](../std/src/process.lyr) by following the calls and binders.
 The limit and count must be literals. Zero lanes means one and zero jobs means
 no calls. Both paths accept up to 127 active lanes. A lambda without
 captures can sleep and print text with the index, directly or through a helper
@@ -215,12 +215,12 @@ connect closes its handle in the host. A successful one lends the stream
 to the callback under the same cleanup as a listener. For a direct connect,
 [the shared parser](../generate/socket_literals.lyr) checks every call site.
 Only literal IP addresses and local names such as `localhost` can skip
-the lookup in [dial](../std/next/net/tcp.lyr). If one call has any other host, all
+the lookup in [dial](../std/src/net/tcp.lyr). If one call has any other host, all
 of them get the [lookup](#names-of-hosts).
 
 The same loop waits for bytes or room to send. [A read](files.lyr) reserves
 space for up to 262,144 bytes before calling the host. A failed reservation
-leaves the input alone. The [library](../std/next/net/tcp.lyr) retries short
+leaves the input alone. The [library](../std/src/net/tcp.lyr) retries short
 writes. See [octets.lyr](../../tests/full/commands/octets.lyr).
 
 [Two immediate children](socket_tasks.lyr) can join calls of `accept` and

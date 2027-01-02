@@ -114,7 +114,7 @@ keyword checks and dash substitution for both directions. The driver keeps
 the directory probes and copies non-ASCII characters with the lexer.
 
 The installed standard library combines two source roots. As in a workspace,
-a module from `std/next` takes precedence over a separate library package.
+a module from `std/src` takes precedence over a separate library package.
 For example, `env.std.cmp` loads the installed `cmp.lyr`, even though the
 package also ships `cmp/cmp.lyr`.
 

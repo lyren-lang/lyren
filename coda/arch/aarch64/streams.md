@@ -42,8 +42,8 @@ the [syntax limit generator](../../../.x/bench/syntax_limits.md).
 | under | 26.41 → 23.29 | −11.9% | −13.5% | +0.7% |
 | fit | 26.32 → 23.39 | −11.5% | −13.6% | +0.7% |
 | fit padded to 524,287 bytes | 29.60 → 24.92 | −15.7% | −17.8% | +0.9% |
-| lyren/std/next/num/f64_bytes.lyr | 7.63 → 7.23 | −4.7% | −7.8% | +0.5% |
-| lyren/std/next/text.lyr | 7.62 → 7.41 | −2.6% | −7.9% | +0.6% |
+| lyren/std/src/num/f64_bytes.lyr | 7.63 → 7.23 | −4.7% | −7.8% | +0.5% |
+| lyren/std/src/text.lyr | 7.62 → 7.41 | −2.6% | −7.9% | +0.6% |
 | lyren/syntax/lexer.lyr | 6.16 → 5.94 | −3.2% | −8.1% | +0.5% |
 
 Median peak footprint was unchanged. Each byte routine adds one
@@ -97,6 +97,6 @@ after two warm-up pairs, the median paired changes were as follows.
 | under | 23.77 → 22.99 | −2.6% | −4.0% | −4.8% |
 | fit | 23.84 → 23.12 | −3.5% | −4.1% | −4.8% |
 | fit padded to 524,287 bytes | 25.31 → 24.21 | −4.2% | −5.4% | −5.7% |
-| lyren/std/next/num/f64_bytes.lyr | 7.49 → 7.34 | −1.9% | −2.2% | −3.3% |
-| lyren/std/next/text.lyr | 7.52 → 7.48 | −0.4% | −2.0% | −3.5% |
+| lyren/std/src/num/f64_bytes.lyr | 7.49 → 7.34 | −1.9% | −2.2% | −3.3% |
+| lyren/std/src/text.lyr | 7.52 → 7.48 | −0.4% | −2.0% | −3.5% |
 | lyren/syntax/lexer.lyr | 6.05 → 5.99 | −0.6% | −1.7% | −3.4% |

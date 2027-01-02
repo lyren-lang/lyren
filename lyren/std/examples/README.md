@@ -9,18 +9,18 @@ lyr run lyren/std/examples/photos.lyr
 
 | Program | What it does | Modules |
 | --- | --- | --- |
-| [feed](feed.lyr) | Turns an RSS feed into HTML, resolving relative links and keeping HTTP and HTTPS links | [html](../next/encoding.md#texts-inside-of-html), [url](../next/url.md), [xml](../next/xml.md) |
-| [guest_book](guest_book.lyr) | Answers an HTTP form using a cookie and escapes both inputs for HTML | [http](../next/http.md), [percent](../next/encoding.md#texts-inside-of-a-url), [html](../next/encoding.md#texts-inside-of-html) |
-| [login](login.lyr) | Follows a relative redirect after login and sends the cookies for the new path | [url](../next/url.md), [text](../next/text.md) |
-| [letter](letter.lyr) | Lists the parts of a mail with their names, types and decoded sizes | [base64](../next/encoding.md#base64), [MIME](../next/mime.md), [table](../next/table.md) |
-| [strangers](strangers.lyr) | Finds the addresses in a log that are in no allowed network | [regex](../regex/README.md), [address and block](../next/address.md) |
-| [expenses](expenses.lyr) | Adds up the rows of a CSV file by one of its columns | [csv](../encoding/csv/README.md), [u32](../next/num/u32.lyr), [fmt](../next/fmt.md) |
-| [notes](notes.lyr) | Turns lines of JSON into a table of Markdown and into CSV | [json](../next/json.md), [csv](../encoding/csv/README.md), [fmt](../next/fmt.md) |
+| [feed](feed.lyr) | Turns an RSS feed into HTML, resolving relative links and keeping HTTP and HTTPS links | [html](../src/encoding.md#texts-inside-of-html), [url](../src/url.md), [xml](../src/xml.md) |
+| [guest_book](guest_book.lyr) | Answers an HTTP form using a cookie and escapes both inputs for HTML | [http](../src/http.md), [percent](../src/encoding.md#texts-inside-of-a-url), [html](../src/encoding.md#texts-inside-of-html) |
+| [login](login.lyr) | Follows a relative redirect after login and sends the cookies for the new path | [url](../src/url.md), [text](../src/text.md) |
+| [letter](letter.lyr) | Lists the parts of a mail with their names, types and decoded sizes | [base64](../src/encoding.md#base64), [MIME](../src/mime.md), [table](../src/table.md) |
+| [strangers](strangers.lyr) | Finds the addresses in a log that are in no allowed network | [regex](../regex/README.md), [address and block](../src/address.md) |
+| [expenses](expenses.lyr) | Adds up the rows of a CSV file by one of its columns | [csv](../encoding/csv/README.md), [u32](../src/num/u32.lyr), [fmt](../src/fmt.md) |
+| [notes](notes.lyr) | Turns lines of JSON into a table of Markdown and into CSV | [json](../src/json.md), [csv](../encoding/csv/README.md), [fmt](../src/fmt.md) |
 | [appointments](appointments.lyr) | Confirms daily appointments that have a single UTC time | [calendar](../time/README.md#the-calendar), [clock](../time/README.md), [zone](../time/zone.md) |
 | [photos](photos.lyr) | Gives files a name that starts with their date, and tells of dates that do not exist | [regex](../regex/README.md), [calendar](../time/README.md#the-calendar), [path](../fs/path.md) |
-| [ignored](ignored.lyr) | Applies the last matching ignore rule, as in the [S0 example](s0/ignored.lyr) | [pattern](../next/text.md#globs), [text](../next/text.md) |
-| [setting](setting.lyr) | Changes the first matching setting or adds it, then shows a unified diff with one line of context | [diff](../next/diff.md), [text](../next/text.md) |
-| [proposals](proposals.lyr) | Tries a series of edits on a newer copy and undoes them in reverse order | [diff and patch](../next/diff.md#applying-a-unified-diff), [list](../next/list.md) |
+| [ignored](ignored.lyr) | Applies the last matching ignore rule, as in the [S0 example](s0/ignored.lyr) | [pattern](../src/text.md#globs), [text](../src/text.md) |
+| [setting](setting.lyr) | Changes the first matching setting or adds it, then shows a unified diff with one line of context | [diff](../src/diff.md), [text](../src/text.md) |
+| [proposals](proposals.lyr) | Tries a series of edits on a newer copy and undoes them in reverse order | [diff and patch](../src/diff.md#applying-a-unified-diff), [list](../src/list.md) |
 
 [feed](feed.lyr) reads the simple channel and item elements of the
 [original feed](s0/feed.lyr). A field can mix text and CDATA sections.
@@ -28,7 +28,7 @@ Only ordinary text uses the five predefined XML entities and decimal or
 hexadecimal character references. The example escapes titles for text and
 links for quoted attributes. A malformed link or a scheme other than
 HTTP or HTTPS gives `#`. Both examples use a general
-[XML reader](../next/xml.md).
+[XML reader](../src/xml.md).
 
 Move the channel's title and link below its last item. The heading and
 resolved links stay the same. An item's title and link belong to that
@@ -76,7 +76,7 @@ A reference such as `&#13;` still gives a CR. In `A` followed by a CR,
 [guest_book](guest_book.lyr) passes the same request bytes as the
 [S0 guest book](s0/guest_book.lyr) to `http.talk`. The example reads a simple
 name cookie and splits the form before decoding it, so `%26` in a message stays
-part of the message. A [template](../next/template.md) inserts the escaped
+part of the message. A [template](../src/template.md) inserts the escaped
 name and message as text. The HTTP writer counts the escaped body, including its
 last newline. The two versions print the same 137 bytes.
 
@@ -105,7 +105,7 @@ sent, and the [S0 writer](../net/http/cookie.lyr) requires every selected
 pair to fit. With `admin=Earl%20Grey`, both pairs go through.
 
 [letter](letter.lyr) adds a folded
-[extended filename](../next/mime.md#extended-parameters)
+[extended filename](../src/mime.md#extended-parameters)
 to the [original mail](s0/letter.lyr). The report shows `茶の葉.csv`.
 Replace the starred value with `utf-8''%FF` or `utf-8''%0A`. Both give
 `?`, one for invalid UTF-8 and one for a line break in a cell.
@@ -114,11 +114,11 @@ Remove the starred parameter, leaving the empty line before the body.
 Now the name is `menu.csv`. Try `filename="menu;2.csv"` in the attachment
 header. The semicolon belongs to the name. If two parameters have the same
 name, the first one counts, even when its value is empty.
-The [media reader](../next/mime.md#media-types) checks the whole field.
+The [media reader](../src/mime.md#media-types) checks the whole field.
 Append `; broken` to the CSV type or disposition. A malformed type gives
 `?` and a malformed disposition gives an empty name.
 
-Try `filename="茶茶茶.csv"`. The [table](../next/table.md) measures its
+Try `filename="茶茶茶.csv"`. The [table](../src/table.md) measures its
 ten display cells and keeps both file types below the type heading.
 
 Empty parameters are skipped. With `attachment; ; filename="menu;;2.csv"`,
@@ -137,7 +137,7 @@ The two hex escapes in `Caf=C3=A9` contribute
 two bytes and the soft line break contributes none. The text has 14 bytes.
 The CSV attachment has six, including its newline. The example counts Base64
 output as bytes so that an attachment need not be text. See the
-[multipart reader](../next/mime.md#multipart-mail) for the byte ranges of parts.
+[multipart reader](../src/mime.md#multipart-mail) for the byte ranges of parts.
 
 The full example reads boundary lines with CRLF or LF. Spaces and tabs may
 follow the opening or closing marker. Try `--b 1\t\r\n` before the CSV
@@ -193,7 +193,7 @@ The [full example](setting.lyr) folds over the lines once. Each step
 writes one line and keeps a flag that records whether it changed a key.
 After the first match, later definitions pass through unchanged. A file
 ending in a bare return gets an extra CRLF before the fold so that
-[`text.lines`](../next/text.md) removes only the added line ending.
+[`text.lines`](../src/text.md) removes only the added line ending.
 [Whole-file checks](setting_spec.lyr) cover blank lines, missing keys,
 duplicate definitions and returns both with and without a line feed.
 
@@ -217,7 +217,7 @@ depends on the value written by the first. Undo starts at the last edit.
 [The checks](proposals_spec.lyr) compare whole texts, including a final
 line without a line break. The last five numbers are the steps that fail,
 counted from 1 in the direction of the operation. A stored
-[`patch.problem`](../next/diff.md#applying-a-unified-diff) also gives
+[`patch.problem`](../src/diff.md#applying-a-unified-diff) also gives
 the byte offset within that step's diff.
 
 ## Keep an appointment at the same local time

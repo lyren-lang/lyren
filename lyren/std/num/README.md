@@ -19,13 +19,13 @@ A count of 32 or more gives `invalid_shift`, even when the word is zero.
 
 The joined programs of `//std:spec` and `//std/iter` take `operations`
 directly so all names stay in one scope. Run `lyr test //std/num:spec` to
-check the S0 exports. The [next profile](../next/num/arithmetic.lyr) has
+check the S0 exports. The [full dialect](../src/num/arithmetic.lyr) has
 its own arithmetic module with named failures.
 
 ## Bits of a word
 
 [bits.lyr](bits.lyr) has the operations of C's `stdbit.h` and Go's `math/bits`
-that need one word. The next dialect has its [own module](../next/bits.md)
+that need one word. The full dialect has its [own module](../src/bits.md)
 of this name. A module imports it and writes `bits.count`.
 
 ```lyren

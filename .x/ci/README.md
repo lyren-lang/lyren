@@ -19,12 +19,12 @@ here the tests of the command line:
 ```
 
 [pages.lyr](pages.lyr) checks the examples in Markdown pages, and the step `page_examples`
-runs it on the [pages of the library](../../lyren/std/next/README.md). Each block that
+runs it on the [pages of the library](../../lyren/std/src/README.md). Each block that
 starts with ` ```lyren ` has to pass `lyr check` as a file of its own. Start a block that
 only shows a part of a program with ` ```lyren part `.
 
 ```bash
-"$(cat .work/boot-path)" exec --native .x/ci/pages.lyr -- 'lyren/std/next/*.md'
+"$(cat .work/boot-path)" exec --native .x/ci/pages.lyr -- 'lyren/std/src/*.md'
 ```
 
 [derivatives.lyr](derivatives.lyr) is the step `derivatives`. It builds the filters of
