@@ -137,6 +137,7 @@ must fail in its last line:
 | `reject/baby_giant` | E38 at the logarithm `i * m + j` from a match, although modulo 7 the match i = 2, j = 1 of `3 ^ 6` and `5 * 3` gives `3 ^ 7`, which leaves 3, not 5 (`not_plus`) |
 | `reject/p_minus_one` | E38 at a gcd below n from the prime k + 1 alone, although with a = 2 and m = 4 the gcd of `2 ^ 4 - 1` and 15 is 15 itself (`whole`) |
 | `reject/fiat_shamir` | E38 at a square root of v from one answer, although modulo 77 the answer 45 to the commitment 25 and the challenge 1 passes with v = 4 and `45 * 45` leaves 23, not 4 (`not_alone`) |
+| `reject/guillou_quisquater` | E38 at a root of v of the degree e from one answer, although modulo 55 the answer 6 to the commitment 27 and the challenge 1 passes with e = 3 and v = 8 and `6 ^ 3` leaves 51, not 8 (`not_alone`) |
 | `reject/elgamal` | E38 at decryption for any g, although modulo 5 the power 1 of 2 is not 1 and the decryption of 1 is 2 |
 | `reject/dsa` | E38 at a signature of one hash that verifies each other hash, although modulo 23 with q = 11 the signature (5, 6) of 9 does not verify 8 |
 | `reject/paillier` | E38 at a product of two ciphertexts that encrypts the product of their messages, although with n = 3 the ciphertext of 1 is 4 and 4 * 4 leaves 7 modulo 9, the ciphertext of 2 |
