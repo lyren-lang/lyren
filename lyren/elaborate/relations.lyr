@@ -21,8 +21,11 @@ let same_witness : bytes -> u32 -> u32 -> bool :=
       same_index e (type_effects e left) (type_effects e right)
     | _                                                              -> false
 
+// An argument for a relation input only needs its carrier. Whatever names the input
+// behind it stays unsupported, see symbol_behind.
 let unify_witness : bytes -> u32 -> u32 -> bool :=
   | e left right -> match type_kind e left with
+    | 97 -> same_type e (type_second e left) (type_second e right)
     | 99 when type_first e left = type_first e right ->
       match ends_agree e (type_second e left) (type_second e right) with
         | true  -> ends_agree e (type_effects e left) (type_effects e right)
@@ -40,6 +43,69 @@ let used_instance : bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> t
       | false -> new_type e type_instance (type_first e t) x y at
   )
+
+// The rigid name that an explicit type or relation input binds, or zero.
+let explicit_symbol : bytes -> u32 -> u32 :=
+  | e domain -> (
+    let t := resolve e domain;
+    match t with
+      | 0 -> 0
+      | _ -> match type_kind e t with
+        | 84 -> type_second e t
+        | 97 -> t
+        | _  -> 0
+  )
+
+// That name, if what stands behind the input uses it. No argument replaces it yet, so
+// nothing may apply such an arrow. Nor may it stand for an arrow that binds another
+// name or none, since a call of that one would forget which argument it had.
+let symbol_behind : bytes -> u32 -> u32 :=
+  | e arrow -> match explicit_symbol e (type_first e arrow) with
+    | 0      -> 0
+    | symbol -> named_behind e arrow symbol
+
+let symbols_agree : bytes -> u32 -> u32 -> bool :=
+  | e left right -> (
+    let one := type_kind e (resolve e (type_first e left));
+    let two := type_kind e (resolve e (type_first e right));
+    match true with
+      | _ when symbol_behind e left = symbol_behind e right -> true
+      | _ when one = two       -> 0 < unsupported e missing_generic nowhere
+      | _ when one = type_meta -> 0 < unsupported e missing_generic nowhere
+      | _ when two = type_meta -> 0 < unsupported e missing_generic nowhere
+      // The inputs themselves differ, which is a type error.
+      | _                      -> true
+  )
+
+// The same for a goal, whose inputs the clause names again.
+let refuse_symbol : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e accepted given at -> match explicit_symbol e accepted with
+    | 0 -> 0
+    | symbol -> match holds e given symbol with
+      | true  -> unsupported e missing_generic at
+      | false -> 0
+
+// A relation and its laws are functions that nothing here applies or builds yet. Any
+// other value takes no input.
+let refuse_callee : bytes -> u32 -> u32 -> u32 :=
+  | e value at -> match type_kind e (resolve e value) - type_relation < 2 with
+    | true  -> unsupported e missing_expression at
+    | false -> reject_because e reason_applied value rule_type at
+
+// Whether one type is a law and the other a function that speaks of its relation.
+let law_as_function : bytes -> u32 -> u32 -> bool :=
+  | e law arrow -> match type_kind e law = type_law with
+    | false -> false
+    | true  -> match type_kind e arrow = type_arrow with
+      | true  -> holds e arrow (type_first e law)
+      | false -> false
+
+// Whether a local is the very input that made its type. A value of the same type may be
+// another type or relation, as c is in let c := match p with | true -> a | false -> b.
+let names_itself : bytes -> u32 -> u32 -> bool :=
+  | e local symbol -> match symbol with
+    | 0 -> false
+    | _ -> type_first e symbol = binding_name e (local - 1)
 
 // Only a domain binds the type. The universe still compares by level, while each use of
 // the name in a later domain refers to the same abstract type.
@@ -71,6 +137,11 @@ let explicit_domain : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
       | _                               -> domain_type b e written
   )
+
+let writes_symbol : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match zero_universe b node with
+    | true  -> prelude_head b e (first_child b node) word_type
+    | false -> relation_domain b e node
 
 let relation_domain : bytes -> bytes -> u32 -> bool :=
   | b e node -> match node_with b node tree_infix 10 with
@@ -118,9 +189,9 @@ let relation_of : bytes -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let t := binding_type e (local - 1);
-      match type_kind e t = type_relation with
-        | true  -> t
-        | false -> 0
+      match type_kind e t with
+        | 97 when names_itself e local t -> t
+        | _                              -> 0
     )
 
 let law_type : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -131,9 +202,24 @@ let law_type : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when 0 < next_sibling b argument         -> reject_rule e rule_type at
       | _ when opposite (node_is b name tree_name) -> reject_rule e rule_type at
       | _ -> match relation_of e (find_local b e name) with
-        | 0 -> reject_rule e rule_type at
+        | 0 -> refuse_relation b e name at
         | r -> expand_law e law r at
   )
+
+let refuse_relation : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name at -> match find_local b e name with
+    | 0     -> (
+      let known := find_declaration b e name + scalar_named b e name + word_code b name;
+      match true with
+        | _ when 0 < known               -> reject_rule e rule_type at
+        | _ when unresolved b name       -> unknown_type_path b e name
+        | _ when parameter_letter b name -> unsupported e missing_generic at
+        | _                              -> unknown_name b e name at
+    )
+    | local -> match type_kind e (resolve e (binding_type e (local - 1))) with
+      | 11 -> unsupported e missing_generic at
+      | 97 -> unsupported e missing_generic at
+      | _  -> reject_rule e rule_type at
 
 // Products deliberately use the ordinary component checker, including for projections.
 let expand_law : bytes -> u32 -> u32 -> u32 -> u32 :=
