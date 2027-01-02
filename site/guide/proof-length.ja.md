@@ -84,9 +84,9 @@ let append :
 ```
 
 ```text
-lost.lyr:19:7  error[E37] Argument type mismatch. Expected ∀ {k : nat} -> (a, vec a k) -> vec a (k + n) -> vec a (k + n + 1), found ∀ {k : nat} -> ∀ (x : (a, vec a k)) -> ∀ (rest : vec a (k + n)) -> vec a (k + n).
-  |       | {k : nat} (x : (a, vec a k)) (rest : vec a (k + n)) -> rest
-  |       ^
+lost.lyr:18:58  error[E37] Argument type mismatch. Expected ∀ {k : nat} -> (a, vec a k) -> vec a (k + n) -> vec a (k + n + 1), found ∀ {k : nat} -> ∀ (x : (a, vec a k)) -> ∀ (rest : vec a (k + n)) -> vec a (k + n).
+  |     elim (| (k : nat) (x : vec a k) -> vec a (k + n)) ys (
+  |                                                          ^
   = help: Check the argument against the domain after substituting earlier inputs.
 ```
 
