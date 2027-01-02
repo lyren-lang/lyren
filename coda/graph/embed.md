@@ -121,7 +121,7 @@ for small cross-module and loop helpers:
 
 - Small leaf functions (no calls, up to 8 blocks and weight 28) count at a third of their
   weight so bounds-guarded `vec` and table accessors still inline everywhere when their fanout
-  fits within a tenth of the pass budget, and take priority in tight budgets.
+  fits within a third of the pass budget, and take priority in tight budgets.
 - A function that only counts the bits of a word weighs 3, in `embed` too.
   [tally.lyr](tally.lyr) knows it by its last operations, the product and the shift that add
   up the bytes. A lowerer makes one or two instructions of it, so no copy is dear, and a
