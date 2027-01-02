@@ -185,3 +185,72 @@ struct coda_point { double x, y; };
 struct coda_point coda_swap(double x, double y) {
   return (struct coda_point){y, x + 1};
 }
+
+// Up to four floats of one type, for which arm64 takes a register each.
+struct coda_tone { float level; };
+struct coda_spot { float x, y; };
+struct coda_color { float red, green, blue; };
+struct coda_line { struct coda_spot from, to; };
+struct coda_space { double x, y, z; };
+struct coda_box { struct coda_point at, size; };
+
+// The records and b fill all eight float registers, so the last two floats find none.
+double coda_shade(struct coda_tone a, float b, struct coda_color c, int8_t d,
+                  struct coda_color e, float f, int64_t g, double h) {
+  return a.level + 2 * b + 3 * c.red + 5 * c.green + 7 * c.blue + 11 * d + 13 * e.red +
+         17 * e.green + 19 * e.blue + 23 * f + 29 * g + 31 * h;
+}
+
+float coda_slope(struct coda_spot a, struct coda_line b, float c) {
+  return a.x + 2 * a.y + 3 * b.from.x + 5 * b.from.y + 7 * b.to.x + 11 * b.to.y + 13 * c;
+}
+
+double coda_reach(int32_t a, struct coda_space b, double c, struct coda_box d, double e) {
+  return a + 2 * b.x + 3 * b.y + 5 * b.z + 7 * c + 11 * d.at.x + 13 * d.at.y +
+         17 * d.size.x + 19 * d.size.y + 23 * e;
+}
+
+// Above 16 bytes any other record comes as an address, and the copy there belongs to the
+// function.
+struct coda_three { int64_t a, b, c; };
+struct coda_five { float a, b, c, d, e; };
+struct coda_plane { double a, b, c, d, x, y; };
+struct coda_mixed { uint8_t a; double b; int16_t c; };
+struct coda_small { int16_t a; float b; };
+struct coda_nested { struct coda_small a; struct coda_three b; int8_t c; };
+
+static int64_t of_three(struct coda_three x) { return x.a + 10 * x.b + 100 * x.c; }
+
+int64_t coda_spoil(struct coda_three x) {
+  int64_t sum = of_three(x);
+  volatile struct coda_three *own = &x;
+  own->a = own->b = own->c = -1;
+  return sum;
+}
+
+double coda_bend(int32_t a, struct coda_five b, struct coda_plane c, double d) {
+  return a + 2 * b.a + 3 * b.b + 5 * b.c + 7 * b.d + 11 * b.e + 13 * c.a + 17 * c.b +
+         19 * c.c + 23 * c.d + 29 * c.x + 31 * c.y + 37 * d;
+}
+
+// The first address is in the last register, and the others stand between narrow inputs.
+int64_t coda_pile(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f,
+                  int64_t g, struct coda_three h, int8_t i, struct coda_three j, int16_t k,
+                  struct coda_nested l, int32_t m) {
+  return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 11 * of_three(h) + 13 * i +
+         17 * of_three(j) + 19 * k + 23 * l.a.a + 29 * (int64_t)l.a.b +
+         31 * of_three(l.b) + 37 * l.c + 41 * m;
+}
+
+// The bytes between the numbers and behind them.
+int64_t coda_gaps(struct coda_mixed x) {
+  const volatile uint8_t *from = (const volatile uint8_t *)&x;
+  int64_t sum = 0;
+  for (size_t i = 1; i < 8; i++) sum += from[i];
+  for (size_t i = 18; i < sizeof x; i++) sum += from[i];
+  return 1000 * sum + x.a + 2 * (int64_t)x.b + 3 * x.c;
+}
+
+struct coda_words coda_ends(struct coda_three x) {
+  return (struct coda_words){x.c, x.a - x.b};
+}

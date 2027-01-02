@@ -118,7 +118,7 @@ address that is used again finds no old bounds.
 
 | Subject | Lowering |
 | --- | --- |
-| Numbers | One type of the [boundary](../../coda/graph/imports.md) for one. A Boolean of C is compared with 0 and 1. Floats wait for the lowerers, which refuse them |
+| Numbers | One type of the [boundary](../../coda/graph/imports.md) for one. A Boolean of C is compared with 0 and 1. Floats keep all of their bits |
 | Slices | The address as a range, and the length in elements. An address of 0 with the length 0 becomes the empty view |
 | Texts of C | An address, the length with the zero at the end, and a test for a zero inside, which is a failure that the library names |
 | An owned buffer to C | Address, length, context, and a function that releases it. That needs a [callback](#callbacks) |
@@ -138,19 +138,26 @@ in registers that stay unused:
 | Convention | Record of at most 16 bytes | Larger |
 | --- | --- | --- |
 | System V, x86-64 | One or two words in registers. If not all of them fit, the whole record goes on the stack, and later inputs still take the free registers. So those stand before it in the import, then zeros, then the record | Always on the stack: zeros for the registers that are left, then its words |
-| AAPCS64 | The same, but later inputs do not take the free registers | The address of a copy, as a range. Up to four equal floats are floats |
+| AAPCS64 | The same, but later inputs do not take the free registers | The address of a copy, as a range |
+| AAPCS64, up to four floats of one type | Each float in a register of its own. If not all of them fit, the whole record goes on the stack | The same |
 | AAPCS32 | Words, in registers and then on the stack | The same |
 
-[c_records.lyr](c_records.lyr) does what the first row says and refuses the larger records on
-AAPCS64. [c_programs.txt](../../tests/compiler/coda/next/c_programs.txt) runs against functions
-that a C compiler made.
+[c_records.lyr](c_records.lyr) does what the rows for System V and AAPCS64 say. On Apple
+silicon a record that goes in registers has to find all of them, or it is refused, since the
+stack there has no room of eight bytes for each input. The address of a copy can go on the
+stack. C may write into its copy, so each call makes one.
+[c_programs.txt](../../tests/compiler/coda/next/c_programs.txt) for Linux and
+[float_records.lyr](../../tests/compiler/coda/linked/float_records.lyr) and
+[copied_records.lyr](../../tests/compiler/coda/linked/copied_records.lyr) for Apple silicon
+run against functions that a C compiler made.
 
 | Result | Lowering |
 | --- | --- |
 | At most 8 bytes | One word |
 | 9 to 16 bytes | [Two results](../../coda/graph/imports.md#records-of-c) of the import, *built* |
 | Larger than 16 bytes, System V | The address of the place as the first input, a range, *built* |
-| Larger ones on AAPCS64 | Refused: their address goes in a register that no import reaches. A function of C with an output address helps |
+| Up to four floats of one type on AAPCS64 | Each float in a register of its own. One float and two `f64` are *built*, the others are refused |
+| Other larger ones on AAPCS64 | Refused: their address goes in a register that no import reaches. A function of C with an output address helps |
 
 ### Exports
 
