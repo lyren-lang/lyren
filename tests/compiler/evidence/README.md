@@ -173,6 +173,12 @@ For a match at the very end, `x + (a + 3*b + x)` must keep all three
 copies of b after combining the two copies of x. A middle match must
 keep both a multi-limb coefficient before it and the remaining suffix.
 
+The [trailing calls](places.lyr) append 48 copies of `call 1` after the
+fourth power. The first extends a sum ending in a bare product. The rest
+increase the final coefficient. Claiming 49 copies must give `E38` at
+`refl`. A middle match for `call (1+m)` after `999999999 * call (m+1)`
+keeps the position and suffix when the count grows to a second limb.
+
 The library rows check
 [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
 for hidden constants and coefficients, swaps, rotations and neutral applications.

@@ -377,11 +377,11 @@ If absent, put x in front of the original sum. Otherwise copy that prefix
 onto the suffix after the match and put x first with the increased count.
 This keeps the order of first occurrence, including the factors of x.
 
-Adding a term on the right keeps a matching product in place. Short walks
-use the call stack. When the free space drops below twice the
-[arena](arena.lyr) reserve of 40 calls, save the remaining steps as links.
-This leaves space for conversion and avoids allocating a link for every
-step of every insertion.
+Adding a term on the right keeps a matching product in place. Count the
+preceding sum cells and build the new tail before stacking any addresses.
+If the search ends at a bare product, that product has no sum cell to
+copy. Increase its count on a match or put it before the new term.
+Copy the prefix onto this tail with the same space check as for a numeral.
 
 The kernel checks every product and coefficient of a sum. It can check
 the next sum in a tail call when the link goes to an older record. The
