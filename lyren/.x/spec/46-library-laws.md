@@ -97,6 +97,12 @@ Sinks consume sources ignoring skips (effects include pulls, callbacks, cleanup,
 - `reduce join` (see [left reduction](#fold-consumers)) and `last` (picks later item): `none` on empty.
 - `min_by order` / `max_by order`: reduce with `smaller`/`larger` using pure `order` (first min / last max; `none` on empty).
 - `is_sorted_by order`: compares adjacent pairs once (earlier first), stops `false` on `greater`, propagates comparison failure, `true` on `<= 1` items.
+- [`sum`](../../std/iter/sum_ops.lyr) on a pull source of `u32` is
+  `fold 0 plus` with [checked addition](../../std/num/arithmetic.lyr).
+  Start at zero. A skip preserves the accumulator. An emission adds the item
+  or raises `fail too_large` before the next pull. On exhaustion return the
+  accumulator. Preserve source failures and drop the successor once on overflow.
+  The sum itself needs no allocation.
 - `for_each visit`: moves each item to `visit` in order, returning `()`.
 
 ## Items in place

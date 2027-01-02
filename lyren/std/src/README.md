@@ -56,6 +56,7 @@ package supplies a module only if it is absent here. S0 callers use their
 | [channel.lyr](channel.lyr) | `env.std.channel`, see [texts between tasks](channel.md) |
 | [cmp.lyr](cmp.lyr), [algebra.lyr](algebra.lyr) | `env.std.cmp`, `env.std.algebra` ([monoids](algebra.md)) |
 | [iter.lyr](iter.lyr), [iter/pull.lyr](../iter/pull.lyr) | `env.std.iter` ([fold/slice consumers](iter.md)), `env.std.iter.pull` ([pulling one step at a time](iter.md#pulling-one-step-at-a-time)) |
+| [iter/sum_ops.lyr](../iter/sum_ops.lyr) | `env.std.iter.sum_ops` ([checked sum of a pull source](iter.md#summing-a-pull-source)) |
 | [num/f64.lyr](../num/f64.lyr), [num/f64_bytes.lyr](../num/f64_bytes.lyr), [num/shortest.lyr](../num/shortest.lyr), [num/lemire.lyr](../num/lemire.lyr), [num/exact_f64.lyr](../num/exact_f64.lyr) | `env.std.num.f64` ([floating numbers](floats.md)) and helpers `f64_bytes`, `shortest`, `lemire`, `exact_f64` |
 | [math/powers.lyr](math/powers.lyr) | `env.std.math.powers`, [products and roots](math.md#powers) for `math.power` |
 | [math.lyr](math.lyr), [math/angle.lyr](math/angle.lyr), [math/single.lyr](math/single.lyr), [math/wave.lyr](math/wave.lyr) | `env.std.math`, `env.std.math.angle` ([mathematics](math.md)), plus fast-path `single` and `wave` ([single numbers first](math.md#single-numbers-first)) |

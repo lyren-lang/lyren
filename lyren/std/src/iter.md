@@ -139,6 +139,24 @@ It never asks for 2. A [visitor failure](../../../tests/full/iter/owned_steps.ly
 stops the pull. Its [effects](../../../tests/full/iter/inspect_effect.lyr)
 belong to the consumer.
 
+## Summing a pull source
+
+Import [`sum`](../iter/sum_ops.lyr) to add the emitted `u32` values as they
+arrive. For the [range from 2 up to 7](../../.x/spec/19-services.md#traversal-and-transfer),
+this gives `4 + 16 + 36 = 56`.
+
+```text
+let env.std.(iter.pull.(filter, map), iter.sum_ops.(sum))
+
+let total := items |> filter even |> map square |> sum
+```
+
+The item type selects the input of an overloaded `square`. Its result must
+be `u32`. The [checked sum](../../.x/spec/46-library-laws.md#pull-operations)
+returns zero for an empty source. Admit `fail overflow` alongside the pull
+effects and `diverge`, or handle overflow with `with attempt`. The first
+addition that exceeds 4294967295 stops the traversal without another pull.
+
 ## Consuming a pull source
 
 Use these [consumers](../../../tests/full/iter/consumers.lyr) when no vec is needed.
