@@ -17,6 +17,8 @@ still stops a tensor operation even if the other operand is zero.
 intercept. The two training calls update the same weight matrix.
 
 ~~~lyren
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.std.ml.tensor.(ml_get, ml_tensor)
 let env.std.ml.train.(ml_predict, ml_train)
 
