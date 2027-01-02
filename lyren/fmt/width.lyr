@@ -6,9 +6,7 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-// The columns that a line may have, 88 unless main reads another number. The alignment
-// pass runs later and never makes a line pass that limit, so lines are measured without
-// it.
+// Measure before alignment, which preserves the width limit.
 let fmt_columns : bytes -> u32 :=
   | b -> load_word b fmt_page
 
@@ -41,7 +39,7 @@ let fmt_column_after : bytes -> u32 -> u32 -> u32 :=
     let start := token_start b i;
     let end   := token_end   b i;
     let len   := end - start;
-    match true with
+    match len with
       | _ when len = 0 -> column
       | _ when len = 1 -> column + 1
       | _              -> fmt_long_column b i start end len column
@@ -50,7 +48,7 @@ let fmt_column_after : bytes -> u32 -> u32 -> u32 :=
 let fmt_long_column : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b i start end len column -> (
     let kind := token_kind b i;
-    match true with
+    match kind with
       | _ when kind = token_name   -> (
         let s := syntax_source_base;
         fmt_measure_ascii b (s + start) (s + end) column
@@ -82,7 +80,7 @@ let fmt_string_column : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | false -> column + (end - start)
     | true  -> (
       let x := get (b, i);
-      match true with
+      match x with
         | _ when x = 10  -> fmt_string_slow b start end column
         | _ when x < 128 -> fmt_string_column b start end (i + 1) stop column
         | _              -> fmt_string_slow b start end column
@@ -97,7 +95,7 @@ let fmt_string_slow : bytes -> u32 -> u32 -> u32 -> u32 :=
         let quotes  := lex_indent_end b resume;
         let opening := lex_text_end b start end;
         let limit   := fmt_columns b;
-        match true with
+        match limit with
           | _ when limit < fmt_measure b start opening column -> limit + 1
           | _ when lex_quotes_end b quotes = end ->
             fmt_measure b quotes end (load_word b fmt_indent + 2)
@@ -247,7 +245,7 @@ let fmt_items : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
           | false -> first_token b next - 1;
         let first   := first_token b item;
         let inline  := fmt_through b first end column;
-        let reached := match true with
+        let reached := match inline with
           | _ when opposite (fmt_columns b < inline) -> inline
           | _ when fmt_opens b item level -> fmt_open_item b item end level column
           | _ when fresh -> inline
@@ -266,7 +264,7 @@ let fmt_items : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
 let fmt_drop_body : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b body arrow after -> (
     let first := first_token b body;
-    match true with
+    match body with
       | _ when fmt_grouped b body                 -> 0
       | _ when starts_line (token_layout b first) -> 0
       | _ when opposite (fmt_too_wide b arrow)    -> 0
@@ -278,16 +276,16 @@ let fmt_drop_body : bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// A clause breaks its header when the line of its arrow passes the limit, and
-// moves its body if that line still does. In a complete clause the arrow is the
-// token right before the body. A bar deeper than 63 levels has no column left
-// to gain.
+// A deeper bar has no column left to gain.
+let fmt_max_bar_indent := 63
+
+// Break the header first, then move the body if its arrow still overflows.
 let fmt_clause : bytes -> u32 -> u32 -> u32 :=
   | b clause body -> (
     let arrow := first_token b body - 1;
-    match true with
-      | _ when 63 < token_indent b (first_token b clause) -> 0
-      | _ when opposite (fmt_too_wide b arrow)            -> 0
+    match arrow with
+      | _ when fmt_max_bar_indent < token_indent b (first_token b clause) -> 0
+      | _ when opposite (fmt_too_wide b arrow) -> 0
       | _ -> (
         // The token after the last of the body.
         let after := token_at b (node_end b body) 0 (token_count b);
@@ -339,7 +337,7 @@ let fmt_lines : bytes -> u32 -> u32 -> u32 :=
 let fmt_group : bytes -> u32 -> u32 :=
   | b node -> (
     let content := first_child b node;
-    let _       := match true with
+    let _       := match content with
       | _ when content = 0             -> 0
       | _ when fmt_number_group b node -> 0
       | _                              -> fmt_group_break b node;
@@ -353,7 +351,7 @@ let fmt_group_break : bytes -> u32 -> u32 :=
       | true  -> 0
       | false -> (
         let close := token_at b (node_end b node - 1) 0 (token_count b);
-        match true with
+        match close with
           | _ when starts_line (token_layout b close) -> 0
           | _ when fmt_too_wide b open                -> fmt_open_at b node open close
           | _                                         -> 0
@@ -405,14 +403,11 @@ let fmt_deep_steps : bytes -> u32 -> u32 -> u32 -> u32 :=
       let right := next_sibling b left;
       let start := fmt_line_start b (first_token b left);
       let next  := first_token b right;
-      match true with
+      match start with
         | _ when opposite (fmt_passes b start last) -> 0
         | _ when fmt_quantified b left              -> fmt_steps_of b node level last
         | _ -> (
-          let breaks := match fmt_quantified b right with
-            | true  -> true
-            | false -> fmt_passes b start (fmt_step_end b right last);
-          let _ := match breaks with
+          let _ := match fmt_step_breaks b start right last with
             | true  -> fmt_break b next level
             | false -> 0;
           let deeper := match fmt_starts b next with
@@ -495,10 +490,13 @@ let fmt_binders : bytes -> u32 -> u32 -> u32 -> u32 :=
         )
   )
 
-// The steps of a type that passes the limit fill lines at level. The line
-// ends after the arrow of a quantifier and before one that follows a
-// premise, so each quantifier starts a line, unless all that follows it
-// fits there too. The type ends its line with token last.
+let fmt_step_breaks : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b start right last -> match fmt_quantified b right with
+    | true  -> true
+    | false -> fmt_passes b start (fmt_step_end b right last)
+
+// Once a type overflows, break after a quantifier's arrow and before a
+// following quantifier. Otherwise fill the current line up to the next step.
 let fmt_steps_of : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b node level last -> match fmt_function b node with
     | false -> 0
@@ -510,13 +508,12 @@ let fmt_steps_of : bytes -> u32 -> u32 -> u32 -> u32 :=
       match fmt_passes b start last with
         | false -> 0
         | true  -> (
-          let _ := match fmt_quantified b left with
-            | true  -> fmt_binders b left (next - 1) level
-            | false -> 0;
-          let breaks := match true with
-            | _ when fmt_quantified b left  -> true
-            | _ when fmt_quantified b right -> true
-            | _ -> fmt_passes b start (fmt_step_end b right last);
+          let breaks := match fmt_quantified b left with
+            | true  -> (
+              let _ := fmt_binders b left (next - 1) level;
+              true
+            )
+            | false -> fmt_step_breaks b start right last;
           let _ := match breaks with
             | true  -> fmt_break b next level
             | false -> 0;
@@ -528,7 +525,7 @@ let fmt_steps_of : bytes -> u32 -> u32 -> u32 -> u32 :=
 // it: the first one that opens a group, which can break, or the last one
 // before end or before a token that starts a line.
 let fmt_shared_end : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match true with
+  | b i end -> match i with
     | _ when i = end        -> end - 1
     | _ when fmt_starts b i -> i - 1
     | _ -> match token_kind b i with
@@ -582,14 +579,14 @@ let fmt_value : bytes -> u32 -> u32 :=
   | b value -> (
     let start := first_token b value;
     let sign  := start - 1;
-    match true with
+    match start with
       | _ when fmt_starts b start -> 0
       | _ when opposite (token_kind b sign = token_define) -> 0
       | _ -> (
         let after  := token_at b (node_end b value) 0 (token_count b);
-        let shared := match true with
-          | _ when fmt_function b value -> after - 1
-          | _                           -> fmt_shared_part b value start after;
+        let shared := match fmt_function b value with
+          | true  -> after - 1
+          | false -> fmt_shared_part b value start after;
         let line := fmt_line_start b sign;
         match fmt_passes b line shared with
           | false -> fmt_shift_by b (start + 1) after (fmt_level b line)
@@ -647,7 +644,7 @@ let fmt_wrap : bytes -> u32 -> u32 :=
     | _ -> (
       let kind  := node_kind b node;
       let first := first_child b node;
-      match true with
+      match kind with
         | _ when kind = tree_string      -> 0
         | _ when kind = tree_clauses     -> fmt_clauses     b first
         | _ when kind = tree_alternative -> fmt_constructor b node
