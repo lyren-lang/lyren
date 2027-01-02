@@ -28,6 +28,9 @@ has its low word first, so `first 8 2` reads at 8,589,934,600.
   For example, [slice_guard.coda](modules/slice_guard.coda) exercises range
   checks in [slot_actions.txt](slot_actions.txt). The C entries used by
   [suite 55](../machine/README.md) reject actions throughout the module.
+  [around_calls](modules/around_calls.coda) belongs in the same table.
+  Its `notes` function stores two words. Even a request for `words`, which
+  never calls `notes`, must [fail as a C entry](../machine/runs.txt).
   This is why [divrem](modules/divrem.coda) keeps its arithmetic separate from
   [divrem_trap](modules/divrem_trap.coda). The latter must write only `A` before
   trapping, even after [sharing the quotient](modules/divrem_trap_less.coda).
