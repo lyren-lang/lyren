@@ -150,7 +150,7 @@ Leaves keep source spelling; other nodes print as S-expressions (node records st
 
 ## Layout
 
-Preserves every comment and token (except canonical glyphs), changing only whitespace so output re-parses to the same tree. Broken declarations in a unit stay verbatim (adding one space if a newline would open a multiline string, e.g. `"""let g`); recovered standalone expressions stay unchanged.
+Preserves every comment and token (except canonical glyphs), changing only whitespace so output re-parses to the same tree. Broken declarations in a unit stay verbatim, with each indented `let` that recovery split from them (adding one space if a newline would open a multiline string, e.g. `"""let g`); recovered standalone expressions stay unchanged.
 
 - **Indentation (2 spaces/level):** Clause bars indent 1 level below `:=`/`with` (or align at group/margin level; single inline clauses like `path {| i -> a} x y` stay inline). Block steps indent 1 level below `->`/`:=` (keeping trailing comments inside). Comment-split bodies indent further. Chains of `>= 2` `|>` align 1 level below input ([canonical layout](../.x/spec/02-language.md#canonical-layout)); groups containing chains, clauses, matches, sequences, sums, or comments break 1 level in.
 - **Spacing:** Single space between tokens (including before `->`/`:=`), none inside delimiters, before `,`/`;`, around member `.`, or before index `[` / `?`—except space after multiline string closing quotes before `.`/`?`, and space disambiguating numeric `.` (`x.0 .1`) or projection `.` (`0x1 . f`, `map .name`).

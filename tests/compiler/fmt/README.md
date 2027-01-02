@@ -11,7 +11,7 @@ Standard next-dialect fixtures test `<name>.in`, its layout (idempotence), and a
 | --- | --- | --- |
 | Tabbed string | Multiline string with tab-indented closing line, then its layout | Spaces replace the tab; idempotent |
 | Attachment | [attached.in](attached.in) and its layout | [attached.out](attached.out), idempotent, identical `lyr docs` page |
-| Recovery | [recovered.in](recovered.in), its layout, plus broken group, stray `)`, broken last decl | [recovered.out](recovered.out) and written layouts, idempotent: broken decls unchanged, others formatted, exit 0 |
+| Recovery | [recovered.in](recovered.in), its layout, plus broken group, stray `)`, broken last decl, header without `:=` above indented locals | [recovered.out](recovered.out) and written layouts, idempotent: broken decls unchanged, others formatted, exit 0 |
 | Kept | Unit with 1 broken decl, 3 broken expressions, and an S0 fixture | Every byte unchanged, exit 0 |
 | Source / depth limits | 262,144 then 262,143 spaces; 20 nested groups | `lyr: FILE: Source limit at byte 262143` then spaces; `lyr: FILE: Depth limit at byte 16` |
 | Layout / moved string limits | 8,441 seq elements in 14 groups (22 then 23 `ab;`); 65,531 then 65,532 top-level multiline string lines | 262,143-byte idempotent layout, then `lyr: FILE: The layout exceeds 262143 bytes` |
