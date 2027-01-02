@@ -344,3 +344,289 @@ let main : () -> u32 / log, alloc, state, async, fail oom :=
     log "done";
     a + b + c
   )
+
+=== wrapper_subfield_write
+// Overwriting an owning subfield inside a nested destructor-bearing leaf
+// after a static partial move, refill, branch join, or in a loop must only
+// overwrite that inner field without dropping the enclosing leaf early.
+// An intact `mut` record with its own destructor must also stay whole.
+let file := (at : box u32, n : u32)
+
+let close : u32 -> () / log :=
+  | 1 -> log "close 1"
+  | 2 -> log "close 2"
+  | 3 -> log "close 3"
+  | 4 -> log "close 4"
+  | _ -> log "close other"
+
+let drop : file -> () / log :=
+  | f -> close f.n
+
+let open : u32 -> file / alloc, fail oom :=
+  | n -> file (at := box n, n := n)
+
+let pair := (l : file, r : file)
+
+let trio := (a : file, b : file, c : file)
+
+let eat : file -> () / log :=
+  | _ -> log "eat"
+
+let get : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let run_static_and_trio : () -> () / log, alloc, state, fail oom :=
+  | () -> (
+    let src : vec file := mut (vec.empty ());
+    let _ := vec.push (open 1) src;
+    let _ := vec.push (open 2) src;
+    match (vec.pop src, vec.pop src) with
+      | (some b, some a) -> (
+        let p := mut (pair (l := a, r := b));
+        eat p.r;
+        p.l.at := box 9;
+        (p.l).at := box 10;
+        log "static"
+      )
+      | _ -> ();
+    let _ := vec.push (open 1) src;
+    let _ := vec.push (open 2) src;
+    let _ := vec.push (open 3) src;
+    let _ := vec.push (open 4) src;
+    match (vec.pop src, vec.pop src, vec.pop src, vec.pop src) with
+      | (some d, some c, some b, some a) -> (
+        let t := mut (trio (a := a, b := b, c := c));
+        eat t.a;
+        eat t.b;
+        t.b := d;
+        t.b.at := box 9;
+        log "trio_refill"
+      )
+      | _ -> ()
+  )
+
+let run_branch_and_loop : bool -> u32 / log, alloc, state, fail oom, diverge :=
+  | flag -> (
+    let src : vec file := mut (vec.empty ());
+    let _ := vec.push (open 1) src;
+    let _ := vec.push (open 2) src;
+    let _ := vec.push (open 3) src;
+    match (vec.pop src, vec.pop src, vec.pop src) with
+      | (some c, some b, some a) -> (
+        let p := mut (pair (l := a, r := b));
+        match flag with
+          | true  -> eat p.r
+          | false -> ();
+        let v := loop (u32 0) with
+          | i when i < 3 -> (
+            p.l.at := box (i + 10);
+            next (i + 1)
+          )
+          | _ -> get p.l.at;
+        p.r := c;
+        p.r.at := box 99;
+        log "branch_loop";
+        v + get p.r.at
+      )
+      | _ -> 0
+  )
+
+let run_intact : bool -> () / log, alloc, state, fail oom :=
+  | flag -> (
+    let f := mut (file (at := box 1, n := 1));
+    match flag with
+      | true  -> log "keep"
+      | false -> (
+        f.at := box 9;
+        log "mutated"
+      );
+    log "intact"
+  )
+
+let main : () -> u32 / log, alloc, state, fail oom, diverge :=
+  | () -> (
+    run_static_and_trio ();
+    run_intact false;
+    run_intact true;
+    run_branch_and_loop false + run_branch_and_loop true
+  )
+
+=== wrapper_subfield_two_boxes
+// Overwriting the first box of a two-box destructor leaf after a partial move
+// must not run `drop` early or free the sibling box (which `drop` reads).
+let file := (a : box u32, b : box u32)
+
+let get : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let show_n : u32 -> () / log :=
+  | 20 -> log "b=20"
+  | 22 -> log "b=22"
+  | _  -> log "b=other"
+
+let drop : file -> () / log :=
+  | f -> show_n (get f.b)
+
+let pair := (l : file, r : file)
+
+let eat : file -> () / log :=
+  | _ -> log "eat"
+
+let main : () -> () / log, alloc, state, fail oom :=
+  | () -> (
+    let src : vec file := mut (vec.empty ());
+    let _ := vec.push (file (a := box 10, b := box 20)) src;
+    let _ := vec.push (file (a := box 11, b := box 22)) src;
+    match (vec.pop src, vec.pop src) with
+      | (some b, some a) -> (
+        let p := mut (pair (l := a, r := b));
+        eat p.r;
+        p.l.a := box 99;
+        let _ := box (u32 777);
+        log "done"
+      )
+      | _ -> ()
+  )
+
+=== wrapper_subfield_offset
+// Overwriting a non-zero-offset owning field or array field inside a nested
+// destructor leaf after a partial move must succeed without early drops.
+let file := (n : u32, at : box u32, arr : array (box u32) 2)
+
+let close : u32 -> () / log :=
+  | 1 -> log "close 1"
+  | 2 -> log "close 2"
+  | _ -> log "close other"
+
+let drop : file -> () / log :=
+  | f -> close f.n
+
+let open : u32 -> file / alloc, fail oom :=
+  | n -> file (n := n, at := box n, arr := [box n, box (n + 10)])
+
+let pair := (l : file, r : file)
+
+let eat : file -> () / log :=
+  | _ -> log "eat"
+
+let main : () -> () / log, alloc, state, fail oom :=
+  | () -> (
+    let src : vec file := mut (vec.empty ());
+    let _ := vec.push (open 1) src;
+    let _ := vec.push (open 2) src;
+    match (vec.pop src, vec.pop src) with
+      | (some b, some a) -> (
+        let p := mut (pair (l := a, r := b));
+        eat p.r;
+        p.l.at := box 9;
+        p.l.arr[0] := box 8;
+        p.l.arr := [box 6, box 7];
+        log "done"
+      )
+      | _ -> ()
+  )
+
+=== wrapper_subfield_new
+// Overwriting an owning subfield of a `new` wrapper over a labeled product
+// with its own destructor after a partial move must not drop it early.
+let file := new (at : box u32, n : u32)
+
+let close : u32 -> () / log :=
+  | 1 -> log "close 1"
+  | 2 -> log "close 2"
+  | _ -> log "close other"
+
+let drop : file -> () / log :=
+  | f -> close f.n
+
+let pair := (l : file, r : file)
+
+let eat : file -> () / log :=
+  | _ -> log "eat"
+
+let main : () -> () / log, alloc, state, fail oom :=
+  | () -> (
+    let src : vec file := mut (vec.empty ());
+    let _ := vec.push (file (at := box 1, n := 1)) src;
+    let _ := vec.push (file (at := box 2, n := 2)) src;
+    match (vec.pop src, vec.pop src) with
+      | (some b, some a) -> (
+        let p := mut (pair (l := a, r := b));
+        eat p.r;
+        p.l.at := box 9;
+        log "done"
+      )
+      | _ -> ()
+  )
+
+=== wrapper_subfield_generic_and_unwind
+// Subfield writes inside a generic destructor leaf through a labeled tuple
+// or nested generic wrapper, including unwinding on failure, must overwrite
+// only the target subfield and drop remaining leaves once in reverse order.
+let inner := (at : box u32, k : u32)
+
+let stream :=
+  | a -> (sub : inner, extra : box a, n : u32)
+
+let close : u32 -> () / log :=
+  | 1 -> log "close 1"
+  | 2 -> log "close 2"
+  | 3 -> log "close 3"
+  | _ -> log "close other"
+
+let drop : stream a -> () / log :=
+  | s -> close s.n
+
+let wrap :=
+  | a -> (l : a, r : a)
+
+let outer :=
+  | a -> (w : wrap a, extra : a)
+
+let eat : stream u32 -> () / log :=
+  | _ -> log "eat"
+
+let make : u32 -> stream u32 / alloc, fail oom :=
+  | n -> stream (sub := inner (at := box n, k := n), extra := box (n * 10), n := n)
+
+let run_tuple : () -> () / log, alloc, state, fail oom :=
+  | () -> (
+    let src : vec (stream u32) := mut (vec.empty ());
+    let _ := vec.push (make 1) src;
+    let _ := vec.push (make 2) src;
+    match (vec.pop src, vec.pop src) with
+      | (some b, some a) -> (
+        let t := mut (l := a, r := b);
+        eat t.r;
+        t.l.sub.at := box 55;
+        t.l.extra := box 66;
+        log "tuple"
+      )
+      | _ -> ()
+  )
+
+let run_unwind : () -> u32 / log, alloc, state, fail oom, fail u32 :=
+  | () -> (
+    let src : vec (stream u32) := mut (vec.empty ());
+    let _ := vec.push (make 1) src;
+    let _ := vec.push (make 2) src;
+    let _ := vec.push (make 3) src;
+    match (vec.pop src, vec.pop src, vec.pop src) with
+      | (some c, some b, some a) -> (
+        let o := mut (outer (w := wrap (l := a, r := b), extra := c));
+        eat o.w.r;
+        o.w.l.sub.at := box 99;
+        o.w.l.extra := box 88;
+        log "failing";
+        fail (u32 7)
+      )
+      | _ -> 0
+  )
+
+let main : () -> u32 / log, alloc, state, fail oom :=
+  | () -> (
+    run_tuple ();
+    match with (attempt u32) (run_unwind ()) with
+      | ok n  -> n
+      | err n -> (log "caught"; n)
+  )

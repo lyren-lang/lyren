@@ -14,7 +14,13 @@ even if a nested field move took the last box. That table also checks
 remaining field destructors after partial moves, field overwrites, nested
 wrappers and failure unwinding (`wrapper_partial_move`,
 `wrapper_new_partial_move`, `wrapper_field_overwrite`,
-`wrapper_nested_and_unwind`, `wrapper_generic_partial_move`), as well as empty
+`wrapper_nested_and_unwind`, `wrapper_generic_partial_move`), subfield writes
+inside nested destructor leaves after partial moves, refills, branch joins,
+loops, non-zero field offsets, `new` wrappers, generic wrappers and failure
+unwinding (`wrapper_subfield_write`, `wrapper_subfield_two_boxes`,
+`wrapper_subfield_offset`, `wrapper_subfield_new`,
+`wrapper_subfield_generic_and_unwind`, plus `wrapper_subfield_move` in
+[program_refusals.txt](program_refusals.txt)), as well as empty
 `vec`, `channel` and `option` containers of an unconstructed generic record
 with a destructor (`unmade_generic_destructor`).
 [Suite 93](limits.lyr) runs the
