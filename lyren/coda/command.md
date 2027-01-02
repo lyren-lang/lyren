@@ -220,12 +220,12 @@ connect closes its handle in the host. A successful one lends the stream
 to the callback under the same cleanup as a listener. For a direct connect,
 [the shared parser](../generate/socket_literals.lyr) checks every call site.
 Only literal IP addresses and local names such as `localhost` can skip
-the lookup in [dial](../std/src/net/tcp.lyr). If one call has any other host, all
+the lookup in [dial](../std/net/tcp.lyr). If one call has any other host, all
 of them get the [lookup](#names-of-hosts).
 
 The same loop waits for bytes or room to send. [A read](files.lyr) reserves
 space for up to 262,144 bytes before calling the host. A failed reservation
-leaves the input alone. The [library](../std/src/net/tcp.lyr) retries short
+leaves the input alone. The [library](../std/net/tcp.lyr) retries short
 writes. See [octets.lyr](../../tests/full/commands/octets.lyr).
 
 [Two immediate children](socket_tasks.lyr) can join calls of `accept` and

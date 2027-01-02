@@ -2,7 +2,7 @@
 
 These programs run the traversal and transfer rows of
 [services.jsonl](../services.jsonl) through the
-[traversal library](../../../std/iter/) and the
+[traversal library](../../../std/traversal/) and the
 [exact transfers](../../../std/io/io.lyr). Each one is joined after
 [operations.lyr](../../../std/num/shifts/operations.lyr), the library and
 [io.lyr](io.lyr), compiled with C0 and run natively. Its output must match the
@@ -182,9 +182,9 @@ lowerer and `C0` to the native compiler it makes from
 
 ```
 work=$(mktemp -d)
-lib="lyren/std/num/shifts/operations.lyr lyren/std/iter/stages.lyr"
-lib="$lib lyren/std/iter/stateful.lyr lyren/std/iter/traversal.lyr"
-lib="$lib lyren/std/iter/sinks.lyr"
+lib="lyren/std/num/shifts/operations.lyr lyren/std/traversal/stages.lyr"
+lib="$lib lyren/std/traversal/stateful.lyr lyren/std/traversal/traversal.lyr"
+lib="$lib lyren/std/traversal/sinks.lyr"
 lib="$lib lyren/.x/tests/services/io.lyr"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 for name in span sink bounded zero arena differential space; do

@@ -357,7 +357,7 @@ Eliminating a `bag` requires respecting `swap` (`gather` requires `commutative m
 | `fold` | `gather`, `fold`, `both`, `run`, `count` | `dictionaries`, `closures` | 6 | None |
 | `focus` | `focus`, `lens` | `effects`, `closures` | 6 | None |
 | `container` | `container`, `both`, `via`, `map` laws | `effects`, `dictionaries`, `proofs` | 6 | [Full-dialect functions](src/README.md#containers) taking `map` |
-| `iter` | sources, stages, sinks | see [plan](surface.md#collections-iteration-and-sorting) | 6 | [S0 word traversals](iter/README.md) |
+| `iter` | sources, stages, sinks | see [plan](surface.md#collections-iteration-and-sorting) | 6 | [S0 word traversals](traversal/README.md) |
 | `parser` | `parser`, tokens, `many`, `chain`, `within` | `failure`, `views`, `closures` | 8 | None |
 | `testing.sample` | `sample`, `check`, `outcome` | `proofs` (for refutation) | 9 | [Full-dialect draws and shrinking](src/sample.md) without proof |
 | `text.layout` | width-fitting documents joined by a monoid | `storage`, `dictionaries` | 9 | Tool: [formatter](../fmt/README.md) |

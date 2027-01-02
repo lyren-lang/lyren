@@ -21,7 +21,7 @@ of the text or a byte other than a continuation byte, and slicing never
 rescans or copies. Cutting the two bytes `c3 a9` at byte one reports 1,
 the operations_utf row, which the [std suite](../spec.lyr) checks with ten
 adjacent cases. text.chars is the traversal `text_chars` in
-[chars.lyr](../iter/chars.lyr), which yields the scalars of a
+[chars.lyr](../traversal/chars.lyr), which yields the scalars of a
 view as words without copying. text.graphemes is not provided.
 
 ## Modules
@@ -109,7 +109,7 @@ second case says so with `or_value`:
 ```lyren
 let env.core.num.(u32)
 let env.std.io.print
-let env.std.net.query
+let env.std.wire.query
 let env.std.text.maybe
 
 let main : u32 -> u32 :=

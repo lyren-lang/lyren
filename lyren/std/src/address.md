@@ -69,7 +69,7 @@ same text for what it reads again, and three laws of `unmapped` and `kind_of`.
 
 Python's `ipaddress` gives the texts of the
 [cases](../../../tests/full/net/address/cases.lyr). The wrong texts with their offsets
-and the kinds are those of the [S0 library](../net/address_spec.lyr). The
+and the kinds are those of the [S0 library](../wire/address_spec.lyr). The
 [transcript](../../../tests/full/net/address/transcript.txt) runs them with the
 evaluator and as a native program, and ends with the error for bytes in the place of a
 text.

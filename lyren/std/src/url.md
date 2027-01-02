@@ -201,7 +201,7 @@ of dots shows that the time of `resolve` grows with the length.
 The [cases](../../../tests/full/net/url/cases.lyr) have the examples of the RFC, with all
 links of its section 5.4. The regular expression of its appendix B, run by Python, gives
 their parts. The texts that are wrong, with their offsets, include those of the
-[library in S0](../net/README.md#urls). The
+[library in S0](../wire/README.md#urls). The
 [transcript](../../../tests/full/net/url/transcript.txt) runs them with the evaluator
 and as a native program, and ends with the errors for bytes in the place of a text and
 for parts that outlive their text.
@@ -213,7 +213,7 @@ host and 7 for records that no text gives.
 ## Query pairs
 
 Pass the text of a present query, without the leading `?`, to
-[`env.std.net.query`](net/query.lyr). A form body uses the same spelling.
+[`env.std.net.query`](../net/query.lyr). A form body uses the same spelling.
 
 ```lyren full
 let env.core.mem.(ref)
@@ -243,6 +243,6 @@ empty list. Names match exactly after decoding.
 Parsing an encoded list gives the original pairs, including repeated names and
 empty strings. Parsing and writing `a&&b=x%20y` gives `a=&b=x+y`. The
 [tests](../../../tests/full/net/url/query.lyr) include the
-[S0 cases](../net/url_spec.lyr). An S0 value can also hold invalid bytes directly.
+[S0 cases](../wire/url_spec.lyr). An S0 value can also hold invalid bytes directly.
 Here the result is text. Parsing and collecting values allocate and can fail with
 `oom`.

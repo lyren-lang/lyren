@@ -1,7 +1,7 @@
 # Operation programs
 
 These programs run rows of [operations.jsonl](../operations.jsonl)
-through the [traversal library](../../../std/iter/) and
+through the [traversal library](../../../std/traversal/) and
 [fixed storage](#fixed-storage). Like the
 [services programs](../services/README.md) each one is joined after
 [operations.lyr](../../../std/num/shifts/operations.lyr), the traversal library and
@@ -60,7 +60,7 @@ filtered input skips before switching, and an input that fails stops
 the chain before the other is pulled. A chain that pulls the other
 first collects 0 to 8 from the other and never pulls the input.
 
-enumerate.lyr joins [enumerate.lyr](../../../std/iter/enumerate.lyr)
+enumerate.lyr joins [enumerate.lyr](../../../std/traversal/enumerate.lyr)
 after the library and prints every pull of an enumeration, with a
 counted stage under it. Skips keep the index, an empty span ends at its
 first pull, an overflow stops at its word after numbering the item
@@ -72,8 +72,8 @@ and 4.
 
 chars.lyr joins [utf8.lyr](../../../std/text/utf8.lyr),
 [text.lyr](../../../std/text/text.lyr),
-[chars.lyr](../../../std/iter/chars.lyr) and
-[reverse.lyr](../../../std/iter/reverse.lyr) after the library. Each line
+[chars.lyr](../../../std/traversal/chars.lyr) and
+[reverse.lyr](../../../std/traversal/reverse.lyr) after the library. Each line
 checks a region with from_utf8 and collects the scalars of the view
 under a counted stage, so the pulls are one per scalar and one for the
 end. Besides "héllo" it reads a scalar of each width (97, 233, 8364,
@@ -93,8 +93,8 @@ adapters: reverse.lyr, skips.lyr, peek.lyr, parts.lyr, scans.lyr, flat.lyr,
 partial.lyr, cycle.lyr, compare.lyr, picks.lyr, ends.lyr, rposition.lyr and
 hint.lyr.
 
-exact.lyr joins [zip.lyr](../../../std/iter/zip.lyr) and
-[exact.lyr](../../../std/iter/exact.lyr) after the library. Its zips
+exact.lyr joins [zip.lyr](../../../std/traversal/zip.lyr) and
+[exact.lyr](../../../std/traversal/exact.lyr) after the library. Its zips
 count each side's pulls. Besides the two rows it reads the evidence of a
 span and a transform of it (4), an empty span (0), a span after two
 pulls (2), takes of 2 and 20 of ten items (2 and 10), take 0 and take 3
@@ -141,7 +141,7 @@ refused, a suffix split again from its own start, a get inside and past
 it, and an empty slice split at 0. zip: an empty left ends without
 polling right, an overflow on the left stops before right, and two
 sides of equal length pair up before left ends. The zip program joins
-[zip.lyr](../../../std/iter/zip.lyr) after the library and prints one
+[zip.lyr](../../../std/traversal/zip.lyr) after the library and prints one
 line per pull of the zip.
 
 [region.lyr](region.lyr) imports the
@@ -166,7 +166,7 @@ send is full, and an 11-byte region holds no channel. A send that
 ignores the closed flag queues the row's item instead.
 
 Each row's expectation was derived by hand from the pull rules in the
-[traversal README](../../../std/iter/README.md) before the first
+[traversal README](../../../std/traversal/README.md) before the first
 run. Controls: a take that still polls its source when the budget is
 spent prints one source pull and the overflow for the operations_zero
 case; a count that stops at the first skip counts 1 of the filtered

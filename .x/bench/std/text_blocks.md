@@ -372,7 +372,7 @@ in ms including startup and input. Changes are paired medians.
 
 | File | Before | After | Time | Cycles | Instructions |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| lyren/std/iter/README.md | 11.01 | 6.47 | -40.9% | -60.9% | -77.1% |
+| lyren/std/traversal/README.md | 11.01 | 6.47 | -40.9% | -60.9% | -77.1% |
 | lyren/generate/program.md | 9.64 | 6.34 | -34.7% | -55.3% | -74.0% |
 | lyren/.x/tests/operations/adapters.md | 10.71 | 6.58 | -38.2% | -58.6% | -76.4% |
 | lyren/lsp/clauses.lyr | 7.79 | 5.89 | -24.5% | -45.9% | -67.0% |

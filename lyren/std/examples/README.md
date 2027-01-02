@@ -101,7 +101,7 @@ The request to `/home` has an empty Cookie field. Change the link from
 Change `admin=0` to `admin=Earl Grey` and leave its path at `/admin`.
 The request to `/home` still carries the session. Set the admin path to
 `/` and the Cookie field is empty. The space keeps the pair from being
-sent, and the [S0 writer](../net/http/cookie.lyr) requires every selected
+sent, and the [S0 writer](../wire/http/cookie.lyr) requires every selected
 pair to fit. With `admin=Earl%20Grey`, both pairs go through.
 
 [letter](letter.lyr) adds a folded

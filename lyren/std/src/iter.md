@@ -53,7 +53,7 @@ The private vec and any uninserted item are dropped on failure.
 
 ## Pulling one step at a time
 
-Use [env.std.iter.pull](iter/pull.lyr) when the consumer decides how far to
+Use [env.std.iter.pull](../iter/pull.lyr) when the consumer decides how far to
 read. Supply the initial state and one function `advance : s -> step s a / e`.
 A call to `next` consumes the source and gives one of three answers.
 

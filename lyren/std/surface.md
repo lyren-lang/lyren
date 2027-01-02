@@ -53,7 +53,7 @@ Verdicts observed on 2026-12-25 from checker (or `eval` / `gen` where noted):
 | `text.builder` | `open_memstream`, `strcat`, Go `strings.Builder` | Full dialect: [builder](src/builder.md) | `storage`, `destructors`, `failure` | alloc | medium |
 | `bytes` | `memchr`/`memcmp`/`memmem`, Go `bytes` | Library: [text modules](text/README.md#modules) (arbitrary bytes) | `storage`, `views` | none | small |
 | `text.ascii` | `ctype.h` | Full dialect: [classes/case/same](src/text.md#ascii). Library: [classes](text/README.md#modules) | `integers` | none | small |
-| `text.utf8` | `uchar.h`, `wchar.h`, Go `unicode/utf8` | Full dialect: [scalars](src/text.md#characters). Library: [prefix](README.md), [iter](iter/README.md), [bytes](text/README.md#modules) | `views`, `storage` | none | small |
+| `text.utf8` | `uchar.h`, `wchar.h`, Go `unicode/utf8` | Full dialect: [scalars](src/text.md#characters). Library: [prefix](README.md), [traversal](traversal/README.md), [bytes](text/README.md#modules) | `views`, `storage` | none | small |
 | `text.utf16` | `uchar.h`, Go `unicode/utf16` | Full dialect: [units/pairs/place](src/text.md#units-of-utf-16). Library: [units](text/README.md#modules). Tool: [doc](../document/README.md) | `integers`, `storage` | none | small |
 | `text.unicode` | `wctype.h`, Go `unicode`, [Ch. 14](../.x/spec/14-data.md#text-operations) | Full dialect: [NFC/canonical eq](src/text.md#canonical-equivalence). Library: [classes/clusters/case/NFC/NFD](text/unicode/README.md) | `views`, `storage` | alloc (NFC) | large |
 | `text.scan` | `strtok`, `getdelim`, Go `text/scanner`, `bufio.Scanner` | Full dialect: [lines/words](src/scan.md). Library: [runs](text/README.md#modules). Tool: [lexer](../syntax/README.md) | `views`, `closures` | caller's | medium |
@@ -90,7 +90,7 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
-| `iter` | Go `iter` | Library: [word traversals](iter/README.md) | `parameters`, `dictionaries`, `closures`, `storage` | caller's | large |
+| `iter` | Go `iter` | Library: [word traversals](traversal/README.md) | `parameters`, `dictionaries`, `closures`, `storage` | caller's | large |
 | `slice` | `bsearch`, `lfind`, Go `slices` | Full dialect: [queries](src/slice.md), `vec` `sort`/`search` ([vec.md](src/vec.md)) | `storage`, `views`, `closures` | none | medium |
 | `slice.sort` | `qsort`, Go `sort`, `slices` | Full dialect: `vec` [`sort`/`sort_unstable`](src/vec.md). Library: [sorted words](collections/README.md#words-in-order) | `storage`, `dictionaries` | caller's | medium |
 | `vec` | `realloc`, Go `append` | Full dialect: [`search`, `sort`, `retain`, `remove`, +24](src/vec.md) | `parameters`, `storage`, `views`; growth + `destructors`, `failure` | alloc (growth) | large |
@@ -163,11 +163,11 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
 | `net` | `socket.h`, `un.h`, `in.h`, `tcp.h`, `if.h`, Go `net` | Full dialect: [IPv4 TCP](src/tcp.md), [DNS](src/dns.md) | `services`, `destructors`, `tasks`, `io` | net | large |
-| `net.address` | `arpa/inet.h`, `netinet/in.h`, Go `net/netip` | Full dialect: [addresses](src/address.md), [blocks](src/address.md#blocks). Library: [S0](net/README.md#addresses) (no zones) | `integers`, `views` | none | small |
+| `net.address` | `arpa/inet.h`, `netinet/in.h`, Go `net/netip` | Full dialect: [addresses](src/address.md), [blocks](src/address.md#blocks). Library: [S0](wire/README.md#addresses) (no zones) | `integers`, `views` | none | small |
 | `net.resolve` | `netdb.h`, Go `net` | None | `services` | net | medium |
-| `net.url` | Go `net/url` | Full dialect: [URLs](src/url.md), [percent](src/encoding.md#texts-inside-of-a-url). Library: [S0](net/README.md#urls) | `views`, `text.builder` | none | small |
-| `net.http` | Go `net/http`, `httptrace`, `httputil` | Full dialect: [server](src/http.md) (no client). Library: [messages](net/http/README.md) | `net`, `task`, `net.tls` (HTTPS) | net | large |
-| `net.http.cookie` | Go `net/http/cookiejar` | Library: [fields/host/path rules](net/http/README.md#cookies) (no store) | `map`, `time` | none | small |
+| `net.url` | Go `net/url` | Full dialect: [URLs](src/url.md), [percent](src/encoding.md#texts-inside-of-a-url). Library: [S0](wire/README.md#urls) | `views`, `text.builder` | none | small |
+| `net.http` | Go `net/http`, `httptrace`, `httputil` | Full dialect: [server](src/http.md) (no client). Library: [messages](wire/http/README.md) | `net`, `task`, `net.tls` (HTTPS) | net | large |
+| `net.http.cookie` | Go `net/http/cookiejar` | Library: [fields/host/path rules](wire/http/README.md#cookies) (no store) | `map`, `time` | none | small |
 | `net.http.gateway` | Go `net/http/cgi`, `fcgi` | None | `net.http`, `process` | net, process | small |
 | `net.line` | Go `net/textproto` | None | `io` | caller's | small |
 | `net.smtp` | Go `net/smtp` | None | `net.line`, `net.tls` | net | small |

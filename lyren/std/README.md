@@ -89,12 +89,12 @@ joins before its own code.
 | [fs](fs/README.md) | Files, directories and links, and [paths](fs/path.md) as texts |
 | [infra](infra/README.md) | Typed resources, local plans and Cloudflare configuration |
 | [io](io/README.md) | Exact transfers, a buffered writer, printing and reading |
-| [iter](iter/README.md) | Traversals, their stages and sinks |
+| [traversal](traversal/README.md) | Traversals, their stages and sinks |
 | [linalg](linalg/README.md) | Products of `f32` matrices and command lists for the CPU and the GPU |
 | [mem](mem/README.md) | Counted sharing |
 | [ml](ml/README.md) | Tensors, preprocessing, dense layers and linear training |
 | [native](native/README.md) | Typed window layouts, native widgets and the desktop host |
-| [net](net/README.md) | Addresses of the Internet, URLs and [messages and cookies of HTTP](net/http/README.md), without connections |
+| [wire](wire/README.md) | Addresses of the Internet, URLs and [messages and cookies of HTTP](wire/http/README.md), without connections |
 | [Lyren modules](src/README.md) | Standard modules written in the full language |
 | [num](num/README.md) | Checked arithmetic, integer division, bits and numerals |
 | [pkg](pkg/README.md) | Release versions, ranges and the choice of a package graph |

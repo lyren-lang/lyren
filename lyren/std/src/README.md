@@ -45,8 +45,8 @@ package supplies a module only if it is absent here. S0 callers use their
 | [fmt.lyr](fmt.lyr) | `env.std.fmt`, see [numbers as texts](fmt.md) |
 | [host/input.lyr](host/input.lyr) | `env.std.host.input`, the [standard input](host.md) for a task |
 | [process.lyr](process.lyr) | `env.std.process`, see [programs beside the tasks](process.md) |
-| [net/query.lyr](net/query.lyr), [net/url.lyr](net/url.lyr) | `env.std.net.query` ([query pairs](url.md#query-pairs)), `env.std.net.url` ([URLs](url.md)) |
-| [net/tcp.lyr](net/tcp.lyr), [net/dns.lyr](net/dns.lyr), [net/address.lyr](net/address.lyr), [net/block.lyr](net/block.lyr) | `env.std.net.tcp` ([TCP](tcp.md)), `dns` ([hosts](dns.md)), `address` ([IPs](address.md)), `block` ([blocks](address.md#blocks)) |
+| [net/query.lyr](../net/query.lyr), [net/url.lyr](../net/url.lyr) | `env.std.net.query` ([query pairs](url.md#query-pairs)), `env.std.net.url` ([URLs](url.md)) |
+| [net/tcp.lyr](../net/tcp.lyr), [net/dns.lyr](../net/dns.lyr), [net/address.lyr](../net/address.lyr), [net/block.lyr](../net/block.lyr) | `env.std.net.tcp` ([TCP](tcp.md)), `dns` ([hosts](dns.md)), `address` ([IPs](address.md)), `block` ([blocks](address.md#blocks)) |
 | [http.lyr](http.lyr) and [its modules](http/) | `env.std.http` ([server](http.md)), `env.std.http.cookie` ([request cookies](http.md#request-cookies)) |
 | [html.lyr](html.lyr) and [eleven below it](html/) | `env.std.html`, see [pages as programs](html.md) |
 | [pin.lyr](pin.lyr) | `env.std.pin`, see [values that stay in place](pin.md) |
@@ -55,7 +55,7 @@ package supplies a module only if it is absent here. S0 callers use their
 | [terminal.lyr](terminal.lyr) | `env.std.terminal`, see [terminals](terminal.md) |
 | [channel.lyr](channel.lyr) | `env.std.channel`, see [texts between tasks](channel.md) |
 | [cmp.lyr](cmp.lyr), [algebra.lyr](algebra.lyr) | `env.std.cmp`, `env.std.algebra` ([monoids](algebra.md)) |
-| [iter.lyr](iter.lyr), [iter/pull.lyr](iter/pull.lyr) | `env.std.iter` ([fold/slice consumers](iter.md)), `env.std.iter.pull` ([pulling one step at a time](iter.md#pulling-one-step-at-a-time)) |
+| [iter.lyr](iter.lyr), [iter/pull.lyr](../iter/pull.lyr) | `env.std.iter` ([fold/slice consumers](iter.md)), `env.std.iter.pull` ([pulling one step at a time](iter.md#pulling-one-step-at-a-time)) |
 | [num/f64.lyr](num/f64.lyr), [num/f64_bytes.lyr](num/f64_bytes.lyr), [num/shortest.lyr](num/shortest.lyr), [num/lemire.lyr](num/lemire.lyr), [num/exact_f64.lyr](num/exact_f64.lyr) | `env.std.num.f64` ([floating numbers](floats.md)) and helpers `f64_bytes`, `shortest`, `lemire`, `exact_f64` |
 | [math/powers.lyr](math/powers.lyr) | `env.std.math.powers`, [products and roots](math.md#powers) for `math.power` |
 | [math.lyr](math.lyr), [math/angle.lyr](math/angle.lyr), [math/single.lyr](math/single.lyr), [math/wave.lyr](math/wave.lyr) | `env.std.math`, `env.std.math.angle` ([mathematics](math.md)), plus fast-path `single` and `wave` ([single numbers first](math.md#single-numbers-first)) |

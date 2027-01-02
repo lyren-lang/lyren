@@ -1,6 +1,6 @@
 # HTTP messages
 
-This package is `//std/net/http`. It turns the messages of HTTP/1.0 and HTTP/1.1 into
+This package is `//std/wire/http`. It turns the messages of HTTP/1.0 and HTTP/1.1 into
 values and back, by the rules of RFC 9110 and RFC 9112. A program brings the bytes
 itself, since nothing here opens a connection.
 
@@ -9,7 +9,7 @@ let env.core.num.(u32)
 let env.s0.mem.(size)
 let env.std.encoding.mime.fields
 let env.std.io.print
-let env.std.net.http
+let env.std.wire.http
 
 let text := "GET /tea HTTP/1.1\r\nHost: example.org\r\nAccept-Language: en\r\n\r\n"
 
@@ -104,7 +104,7 @@ server starts a session and reads what the browser sends later:
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.std.io.print
-let env.std.net.http.cookie
+let env.std.wire.http.cookie
 
 // A session that lasts for a day, which no script of the page can read.
 let session : bytes -> cookie.writing :=

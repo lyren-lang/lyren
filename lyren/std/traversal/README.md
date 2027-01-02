@@ -1,6 +1,6 @@
 # Traversals
 
-This package is `//std/iter`. It implements the traversal part of the
+This package is `//std/traversal`. It implements the traversal part of the
 [required operation contracts](../../.x/spec/19-services.md#required-operation-contracts)
 for words. Each library uses those above it, and most of them the checked
 operations of [operations.lyr](../num/shifts/operations.lyr).
@@ -33,7 +33,7 @@ This program writes byte 56, the sum of 4, 16 and 36.
 
 ## Suites
 
-Run `lyr test //std/iter:spec` for an overview of the package, and one of the
+Run `lyr test //std/traversal:spec` for an overview of the package, and one of the
 others for the libraries that you change.
 
 | Suite | What it checks |

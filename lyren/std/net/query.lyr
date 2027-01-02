@@ -1,109 +1,156 @@
-// The names and values in the query of a URL, as in q=blue+whale&page=2. A form on
-// a web page sends its fields in the same way, and this is the format
-// application/x-www-form-urlencoded of the URL standard of the WHATWG. A query is
-// a list of pairs in the order of the text, and a name can come more than once.
-// The names and values are new texts.
-let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put, size)
-let env.package.encoding.hex
+// env.std.net.query: the ordered pairs in a URL query or a form body.
+// Split before decoding. A %26 in a value belongs to that value.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(encoding.hex, encoding.percent, list, list.(cons, list, nil), text)
 
-let env.package.num.digits
+let {pub} parse : str -> list (string, string) / alloc, fail oom :=
+  | source -> parse_with decoded source
 
-let env.package.text.ascii
-let env.package.text.copy
-let env.package.text.scan
+// HTTP refuses a malformed escape or a control. Give its reader the same
+// boundaries but let it decide what the names and values may contain.
+let {pub} parse_with :
+  (str -> string / e) -> str -> list (string, string) / e, alloc, fail oom :=
+  | read source -> text.split "&" (paired read) nil source |> list.reverse
 
-let {pub} env.package.text.maybe.(found, maybe, missing)
+let paired :
+  (str -> string / e) -> list (string, string) -> str ->
+    list (string, string) / e, alloc, fail oom :=
+  | _ made "" -> made
+  | read made part -> match text.cut "=" part with
+    | none               -> cons ((read part, ""), made)
+    | some (name, value) -> cons ((read name, read value), made)
 
-// The value of the first pair with a name, and those of all pairs with it.
-let {pub} env.package.text.pairs.(value_of, values_of)
+let {pub} value_of :
+  str -> ref (list (string, string)) -> option string / alloc, fail oom :=
+  | _ nil -> none
+  | name (cons ((key, value), _)) when string.view key = name -> some "${value}"
+  | name (cons (_, later)) -> value_of name later
 
-let env.package.text.pairs.(reversed)
+let {pub} values_of :
+  str -> ref (list (string, string)) -> list string / alloc, fail oom :=
+  | name pairs -> matching name nil pairs |> list.reverse
 
-// Every text has pairs, so nothing can be wrong. A + is a space, and a percent sign
-// without two digits behind it stands for itself. Nothing between two & is no
-// pair, and one without = has an empty value.
-let {pub} parse : bytes -> [(bytes, bytes)] :=
-  | text -> pairs_from text 0 [] |> reversed
+let matching :
+  str -> list string -> ref (list (string, string)) -> list string / alloc, fail oom :=
+  | _ made nil -> made
+  | name made (cons ((key, value), later)) when string.view key = name ->
+    matching name (cons ("${value}", made)) later
+  | name made (cons (_, later)) -> matching name made later
 
-let pairs_from : bytes -> u32 -> [(bytes, bytes)] -> [(bytes, bytes)] :=
-  | text at done -> match at with
-      | _ when size text < at + 1 -> done
-      | _ ->
-        let stop := scan.until 38 text at
-        match stop with
-          | _ when stop = at -> pairs_from text (stop + 1) done
-          | _ -> pairs_from text (stop + 1) [pair_in text at stop, ..done]
+let {pub} encode : ref (list (string, string)) -> string / alloc, fail oom :=
+  | pairs -> list.look added "" pairs
 
-let pair_in : bytes -> u32 -> u32 -> (bytes, bytes) :=
-  | text at stop ->
-    let sign := scan.until_either 61 38 text at
-    (meaning text at sign, meaning text (sign + 1) stop)
+let added : string -> ref (string, string) -> string / alloc, fail oom :=
+  | made (name, value) -> (
+    let key := escaped (string.view name);
+    let it  := escaped (string.view value);
+    match str.len (string.view made) with
+      | 0 -> "${key}=${it}"
+      | _ -> "${made}&${key}=${it}"
+  )
 
-let meaning : bytes -> u32 -> u32 -> bytes :=
-  | text at stop ->
-    let part := copy.slice at stop text
-    let end  := decode_into part 0 0
-    copy.take end part
+// Only these three spellings differ from those of a URI component.
+// The percent writer has already escaped every literal percent and plus.
+let escaped : str -> string / alloc, fail oom :=
+  | part -> (
+    let written := percent.encode part;
+    let shown   := string.view written;
+    match text.has "%" shown with
+      | false -> text.replace "~" "%7E" shown
+      | true  -> (
+        let spaces := text.replace "%20" "+" shown;
+        let stars  := text.replace "%2A" "*" (string.view spaces);
+        text.replace "~" "%7E" (string.view stars)
+      )
+  )
 
-// The meaning is never longer than the text, so it can take the same place.
-let decode_into : bytes -> u32 -> u32 -> u32 :=
-  | text from at -> match from with
-    | _ when from = size text -> at
-    | _ ->
-      let (code, next) := sign_at text from
-      let _ := put (text, at, code)
-      decode_into text next (at + 1)
+let decoded : str -> string / alloc, fail oom :=
+  | part -> match text.has "%" part with
+    | false -> text.replace "+" " " part
+    | true  -> (
+      let room := arena 4294967295;
+      let data := mut (vec.empty_in room ());
+      read_bytes (str.len part) 0 part data;
+      repaired (vec.len data) "" (vec.view data)
+    )
 
-let sign_at : bytes -> u32 -> (u32, u32) :=
-  | text at -> match get (text, at) with
-    | 43 -> (32, at + 1)
-    | 37 -> match hex.byte_at text (at + 1) with
-      | hex.stands byte -> (byte, at + 3)
-      | hex.fails  _    -> (37,   at + 1)
-    | _  -> (get (text, at), at + 1)
+let read_bytes :
+  u32 -> u32 -> str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | left at part data when 0 < left ∧ at < str.len part -> (
+    let (byte, width) := next at part;
+    match vec.push byte data with
+      | err _ -> fail (oom ())
+      | ok _  -> read_bytes (left - 1) (at + width) part data
+  )
+  | _ _ _ _ -> ()
 
-// The text of some pairs, which parse reads back. It has letters, digits and
-// * - . _ as they are, so it can stand in a URL and in quotes on a page.
-let {pub} encode : [(bytes, bytes)] -> bytes :=
-  | pairs ->
-    let region := alloc (width_of pairs 0)
-    let stop   := put_pairs region pairs 0
-    copy.take stop region
+// A broken escape consumes just the percent sign. A plus from %2B never
+// passes through this function a second time.
+let next : u32 -> str -> (u8, u32) :=
+  | at part -> match str.get at part with
+    | some 37 -> (
+      match with (attempt hex.problem) (hex.byte_at (at + 1) part) with
+        | ok b  -> (b, 3)
+        | err _ -> (37, 1)
+    )
+    | some 43 -> (32, 1)
+    | some b  -> (b,  1)
+    | none    -> (0,  1)
 
-let width_of : [(bytes, bytes)] -> u32 -> u32 :=
-  | pairs sum -> match pairs with
-    | [] -> sum
-    | [(name, text), ..rest] -> width_of rest (sum + 3 * (size name + size text) + 2)
+// Replace one maximal broken prefix at a time, keeping the byte that
+// interrupted it for the next character.
+let repaired : u32 -> string -> bytes -> string / alloc, fail oom :=
+  | left made data when 0 < left -> (
+    match str.from_utf8 data with
+      | ok it  -> "${made}${it}"
+      | err at -> (
+        let prefix := before at data;
+        let rest   := after (after_bad at data) data;
+        repaired (left - 1) "${made}${prefix}�" rest
+      )
+  )
+  | _ made _ -> made
 
-let put_pairs : bytes -> [(bytes, bytes)] -> u32 -> u32 :=
-  | region pairs at -> match pairs with
-    | [] -> at
-    | [(name, text), ..rest] ->
-      let start := match at with
-        | 0 -> 0
-        | _ -> put_code region 38 at
-      let sign := put_text region name 0 start |> put_code region 61
-      put_text region text 0 sign |> put_pairs region rest
+let before : u32 -> bytes -> str :=
+  | at data when at ≤ slice.len data -> (
+    match str.from_utf8 data[0..at] with
+      | ok it -> it
+      | err _ -> ""
+  )
+  | _ _ -> ""
 
-let put_code : bytes -> u32 -> u32 -> u32 :=
-  | region code at ->
-    let _ := put (region, at, code)
-    at + 1
+let after : u32 -> bytes -> bytes :=
+  | at data when at ≤ slice.len data -> data[at..slice.len data]
+  | _ data -> data
 
-let put_text : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | region text from at -> match from with
-    | _ when from = size text -> at
-    | _ -> put_sign region (get (text, from)) at |> put_text region text (from + 1)
+let after_bad : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data ∧ 1 < slice.len data - at -> (
+    let first := data[at];
+    let next  := data[at + 1];
+    match first with
+      | _ when first < 224 ∨ 244 < first -> at + 1
+      | 224 when next < 160              -> at + 1
+      | 237 when 159 < next              -> at + 1
+      | 240 when next < 144              -> at + 1
+      | 244 when 143 < next              -> at + 1
+      | _ when next - 128 ≥ 64           -> at + 1
+      | _ when 240 ≤ first ∧ 2 < slice.len data - at -> (
+        match data[at + 2] - 128 < 64 with
+          | true  -> at + 3
+          | false -> at + 2
+      )
+      | _                                            -> at + 2
+  )
+  | at _ -> at + 1
 
-let put_sign : bytes -> u32 -> u32 -> u32 :=
-  | region code at -> match code with
-    | 32 -> put_code region 43   at
-    | 42 -> put_code region code at
-    | 45 -> put_code region code at
-    | 46 -> put_code region code at
-    | 95 -> put_code region code at
-    | _ when ascii.alphanumeric code -> put_code region code at
-    | _ -> put_code region 37 at
-      |> put_code region (digits.symbol (code / 16) |> ascii.to_upper)
-      |> put_code region (digits.symbol (code % 16) |> ascii.to_upper)
+let env.module := env.std.net.query

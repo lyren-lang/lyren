@@ -1,7 +1,7 @@
 # Networks
 
 What programs on a network write to each other, as values. Each source is a
-module, as `env.std.net.address`. Nothing here opens a connection. The messages of
+module, as `env.std.wire.address`. Nothing here opens a connection. The messages of
 HTTP have [a package of their own](http/README.md).
 
 ## Addresses
@@ -21,8 +21,8 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.std.io.print
-let env.std.net.address
-let env.std.net.block
+let env.std.wire.address
+let env.std.wire.block
 
 let admit : block.block -> bytes -> u32 :=
   | local text -> match address.parse text with
@@ -81,8 +81,8 @@ that forms and queries hold. This program follows the links on a page:
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.std.io.print
-let env.std.net.query
-let env.std.net.url
+let env.std.wire.query
+let env.std.wire.url
 
 // Print where the links on a page lead to.
 let follow : url.parts -> [bytes] -> u32 :=
