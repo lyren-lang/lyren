@@ -1,0 +1,713 @@
+// Specialize a multi-way loop-header state dispatch (DFA) so each state gets its
+// own header and dispatch body, turning constant state back-edges into direct
+// jumps and letting `thread` fold single-param state joins away.
+//
+// Recognizes:
+//   ^h(p_0, ..., p_s, ..., p_{P-1}):
+//     <guard>; ? cond { exit -> ^exit, body -> ^d }
+//   ^d:
+//     <load/step>; ? p_s { k_0 -> ^t_0, ..., _ -> ^t_{M-1} }
+//
+// Rewrites ^h into an entry-only dispatch `? p_s { k_j -> ^head_j(...) }`,
+// clones (^h, ^exit, ^d) into (^head_j, ^exit_j, ^body_j) per arm `j`, and
+// rewrites every back-edge `-> ^h(..., a_s, ...)` into either a direct jump
+// `-> ^head_{arm(a_s)}` (when `a_s` is constant) or `? a_s { k_j -> ^head_j }`
+// (which `thread` subsequently threads across acyclic state-select joins).
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+let env.package.graph.cells
+let env.package.graph.words
+let env.package.graph.code
+let env.package.graph.flow
+let env.package.graph.stand
+let env.package.graph.arms
+let env.package.graph.regroup
+let env.package.graph.pen
+
+// Scratch layout inside places.notes (262,144 bytes), unused by states.lyr.
+let val_map_at  := places.notes
+
+let owner_at    := val_map_at + 2 * places.value_room
+
+let blk_map_at  := owner_at + places.block_room
+
+let head_blk_at := blk_map_at + 2 * places.block_room
+
+let arm_tgt_at  := head_blk_at + 64
+
+let meta_at     := arm_tgt_at + 64
+
+// Metadata slots (2 bytes each at meta_at).
+let meta_h        := meta_at
+
+let meta_d        := meta_at + 2
+
+let meta_s        := meta_at + 4
+
+let meta_exit     := meta_at + 6
+
+let meta_arms     := meta_at + 8
+
+let meta_count    := meta_at + 10
+
+let meta_params   := meta_at + 12
+
+let meta_exit_1st := meta_at + 14
+
+let max_arms      := 16
+
+let max_params    := 8
+
+let max_body_ops  := 8
+
+// Search for one multi-way DFA loop header to specialize. Return 1 if found.
+let {pub} find : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match true with
+    | _ when count < 5       -> 0
+    | _ when reached < count -> 0
+    | _ when places.block_room < count + 3 * max_arms   -> 0
+    | _ when places.value_room < values + max_arms * 24 -> 0
+    | _ -> (
+      let _ := arms.count_arrivals b reached count;
+      let _ := regroup.forget b;
+      scan_headers b reached 0 count
+    )
+
+// Rewrite the function marked with `stand.mark_loops b 17`.
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
+    let _      := pen.start b;
+    let count  := cells.load b meta_count;
+    let arms_n := cells.load b meta_arms;
+    let total  := assign_blocks b count arms_n;
+    let list   := code.blocks b at;
+    let start  := pen.copy b at list to |> pen.cell b total;
+    let (mid, v1) := emit_outside b 0 count start 0;
+    emit_states b 0 arms_n count mid v1
+  )
+
+let scan_headers : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k count -> match k = reached with
+    | true  -> 0
+    | false -> (
+      let h := flow.nth b reached k;
+      match try_header b h count with
+        | 1 -> (
+          let _ := stand.mark_loops b 17;
+          1
+        )
+        | _ -> scan_headers b reached (k + 1) count
+    )
+
+let try_header : bytes -> u32 -> u32 -> u32 :=
+  | b h count -> (
+    let list   := flow.start b h;
+    let params := cells.load b list;
+    let end_h  := flow.ending b h;
+    let body   := code.after_list b list;
+    match true with
+      | _ when h = 0               -> 0
+      | _ when params = 0          -> 0
+      | _ when max_params < params -> 0
+      | _ when 0 < code.operation b end_h - 24         -> 0
+      | _ when 0 < cells.load b (end_h + 4) - 1        -> 0
+      | _ when max_body_ops < count_ops b body end_h 0 -> 0
+      | _ -> try_header_arms b h end_h params count
+  )
+
+let try_header_arms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h end_h params count -> (
+    let e1 := end_h + 10;
+    let e2 := code.after_edge b e1;
+    match true with
+      | _ when 0 < cells.load b (e1 + 2) -> 0
+      | _ when 0 < cells.load b (e2 + 2) -> 0
+      | _ -> (
+        let b1 := cells.load b e1;
+        let b2 := cells.load b e2;
+        match try_pair b h b1 b2 true params count with
+          | 1 -> 1
+          | _ -> try_pair b h b2 b1 false params count
+      )
+  )
+
+let try_pair : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b h exit_blk d exit_is_first params count -> match valid_exit b h exit_blk with
+    | false -> 0
+    | true  -> match valid_dispatch b h d exit_blk with
+      | false -> 0
+      | true  -> try_dispatch_key b h exit_blk d exit_is_first params count
+
+let try_dispatch_key : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b h exit_blk d exit_is_first params count -> (
+    let end_d  := flow.ending b d;
+    let key    := cells.load b (end_d + 2);
+    let first  := flow.first_value b h;
+    let cases  := cells.load b (end_d + 4);
+    let arms_n := cases + 1;
+    match true with
+      | _ when key < first              -> 0
+      | _ when first + params < key + 1 -> 0
+      | _ when cases < 2                -> 0
+      | _ when max_arms < arms_n        -> 0
+      | _ when 0 < regroup.read_count b key - 1 -> 0
+      | _ -> verify_states b h d (key - first) exit_blk exit_is_first params
+        arms_n count
+  )
+
+let valid_exit : bytes -> u32 -> u32 -> bool :=
+  | b h exit_blk -> match true with
+    | _ when exit_blk = 0 -> false
+    | _ when exit_blk = h -> false
+    | _ when 0 < cells.load b (arms.arrivals exit_blk) - 1 -> false
+    | _ when 0 < cells.load b (flow.start b exit_blk)      -> false
+    | _ -> (
+      let end_e := flow.ending b exit_blk;
+      match true with
+        | _ when 0 < end_e - (flow.start b exit_blk + 2) -> false
+        | _                                              -> code.operation b end_e = 22
+    )
+
+let valid_dispatch : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h d exit_blk -> match true with
+    | _ when d = 0        -> false
+    | _ when d = h        -> false
+    | _ when d = exit_blk -> false
+    | _ when 0 < cells.load b (arms.arrivals d) - 1 -> false
+    | _ when 0 < cells.load b (flow.start b d)      -> false
+    | _ -> (
+      let end_d := flow.ending b d;
+      match code.operation b end_d = 24 with
+        | false -> false
+        | true  ->
+          count_ops b (flow.start b d + 2) end_d 0 < max_body_ops + 1
+    )
+
+let count_ops : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop n -> match at = stop with
+    | true  -> n
+    | false -> match code.operation b at with
+      | 0 -> count_ops b (code.after b at) stop n
+      | _ -> count_ops b (code.after b at) stop (n + 1)
+
+let verify_states :
+  bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b h d s exit_blk exit_is_first params arms_n count -> (
+    let _     := cells.clear b owner_at (owner_at + count + count % 2);
+    let end_d := flow.ending b d;
+    let (way, left) := code.first_edge b end_d;
+    match collect_arms b h d exit_blk way left 0 with
+      | false -> 0
+      | true  -> match mark_all_states b h d exit_blk 0 arms_n with
+        | false -> 0
+        | true  -> match check_closed b h d s 0 count false with
+          | false -> 0
+          | true  -> (
+            let _ := cells.store b meta_h      h;
+            let _ := cells.store b meta_d      d;
+            let _ := cells.store b meta_s      s;
+            let _ := cells.store b meta_exit   exit_blk;
+            let _ := cells.store b meta_arms   arms_n;
+            let _ := cells.store b meta_count  count;
+            let _ := cells.store b meta_params params;
+            let _ := cells.store b meta_exit_1st (bool_u32 exit_is_first);
+            1
+          )
+  )
+
+let collect_arms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h d exit_blk way left idx -> match left with
+    | 0 -> true
+    | _ -> (
+      let tgt := cells.load b way;
+      match true with
+        | _ when 0 < cells.load b (way + 2) -> false
+        | _ when tgt = 0        -> false
+        | _ when tgt = h        -> false
+        | _ when tgt = d        -> false
+        | _ when tgt = exit_blk -> false
+        | _ when 0 < cells.load b (arms.arrivals tgt) - 1 -> false
+        | _ when 0 < get (b, owner_at + tgt)              -> false
+        | _ -> (
+          let _ := put (b, owner_at + tgt, idx + 1);
+          let _ := cells.store b (arm_tgt_at + 2 * idx) tgt;
+          let (next, rest) := code.next_edge b way left;
+          collect_arms b h d exit_blk next rest (idx + 1)
+        )
+    )
+
+// Propagate state ownership from each arm target until fixed point.
+let mark_all_states : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h d exit_blk j arms_n -> match j = arms_n with
+    | true  -> true
+    | false -> (
+      let tgt := cells.load b (arm_tgt_at + 2 * j);
+      match dfs_state b h d exit_blk tgt (j + 1) 0 with
+        | false -> false
+        | true  -> mark_all_states b h d exit_blk (j + 1) arms_n
+    )
+
+let dfs_state : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h d exit_blk u tag depth -> match 64 < depth with
+    | true  -> false
+    | false -> (
+      let last := flow.ending b u;
+      let (way, left) := code.first_edge b last;
+      dfs_edges b h d exit_blk way left tag (depth + 1)
+    )
+
+let dfs_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h d exit_blk way left tag depth -> match left with
+    | 0 -> true
+    | _ -> (
+      let t := cells.load b way;
+      let (next, rest) := code.next_edge b way left;
+      match true with
+        | _ when t = h        -> dfs_edges b h d exit_blk next rest tag depth
+        | _ when t = d        -> false
+        | _ when t = exit_blk -> false
+        | _ when t = 0        -> false
+        | _ -> match dfs_visit b h d exit_blk t tag depth with
+          | false -> false
+          | true  -> dfs_edges b h d exit_blk next rest tag depth
+    )
+
+let dfs_visit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h d exit_blk t tag depth -> match get (b, owner_at + t) with
+    | 0 -> (
+      let _ := put (b, owner_at + t, tag);
+      dfs_state b h d exit_blk t tag depth
+    )
+    | k when k = tag -> true
+    | _              -> false
+
+// Verify:
+// 1. No outside block (owner == 0, != d) has an edge into any state block.
+// 2. Every edge from a state block to `h` comes from a `jump` terminator.
+// 3. At least one back-edge passes a constant or 1-param join value for `s`.
+let check_closed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b h d s u count has_good -> match u = count with
+    | true  -> has_good
+    | false -> (
+      let tag  := get (b, owner_at + u);
+      let last := flow.ending b u;
+      match tag with
+        | 0 when u = d -> check_closed b h d s (u + 1) count has_good
+        | 0 -> (
+          let (way, left) := code.first_edge b last;
+          match outside_edges_ok b way left with
+            | false -> false
+            | true  -> check_closed b h d s (u + 1) count has_good
+        )
+        | _ -> check_state_block b h d s u last count has_good
+    )
+
+let check_state_block :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b h d s u last count has_good -> match code.operation b last with
+    | 23 when cells.load b (last + 2) = h -> (
+      let arg_s := cells.load b (last + 6 + 2 * s);
+      let good  := match has_good with
+        | true  -> true
+        | false -> is_good_state_arg b u arg_s;
+      check_closed b h d s (u + 1) count good
+    )
+    | _ -> (
+      let (way, left) := code.first_edge b last;
+      match no_edge_to_h b h way left with
+        | false -> false
+        | true  -> check_closed b h d s (u + 1) count has_good
+    )
+
+let outside_edges_ok : bytes -> u32 -> u32 -> bool :=
+  | b way left -> match left with
+    | 0 -> true
+    | _ -> match get (b, owner_at + cells.load b way) with
+      | 0 -> (
+        let (next, rest) := code.next_edge b way left;
+        outside_edges_ok b next rest
+      )
+      | _ -> false
+
+let no_edge_to_h : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h way left -> match left with
+    | 0 -> true
+    | _ -> match cells.load b way = h with
+      | true  -> false
+      | false -> (
+        let (next, rest) := code.next_edge b way left;
+        no_edge_to_h b h next rest
+      )
+
+let is_good_state_arg : bytes -> u32 -> u32 -> bool :=
+  | b u arg_s -> match stand.is_i32_literal b arg_s with
+    | true  -> true
+    | false -> match cells.load b (flow.start b u) = 1 with
+      | true  -> arg_s = flow.first_value b u
+      | false -> false
+
+// Pre-assign new block indices for outside blocks and per-state clusters.
+let assign_blocks : bytes -> u32 -> u32 -> u32 :=
+  | b count arms_n -> (
+    let d        := cells.load b meta_d;
+    let exit_blk := cells.load b meta_exit;
+    let after_o  := assign_outside b 0 count d exit_blk 0;
+    assign_states b 0 arms_n count after_o
+  )
+
+let assign_outside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b u count d exit_blk cur -> match u = count with
+    | true  -> cur
+    | false -> match true with
+      | _ when u = d        -> assign_outside b (u + 1) count d exit_blk cur
+      | _ when u = exit_blk -> assign_outside b (u + 1) count d exit_blk cur
+      | _ when 0 < get (b, owner_at + u) ->
+        assign_outside b (u + 1) count d exit_blk cur
+      | _ -> (
+        let _ := cells.store b (blk_map_at + 2 * u) cur;
+        assign_outside b (u + 1) count d exit_blk (cur + 1)
+      )
+
+let assign_states : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b j arms_n count cur -> match j = arms_n with
+    | true  -> cur
+    | false -> (
+      let _    := cells.store b (head_blk_at + 2 * j) cur;
+      let next := assign_state_blocks b 0 count (j + 1) (cur + 3);
+      assign_states b (j + 1) arms_n count next
+    )
+
+let assign_state_blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b u count tag cur -> match u = count with
+    | true  -> cur
+    | false -> match get (b, owner_at + u) = tag with
+      | false -> assign_state_blocks b (u + 1) count tag cur
+      | true  -> (
+        let _ := cells.store b (blk_map_at + 2 * u) cur;
+        assign_state_blocks b (u + 1) count tag (cur + 1)
+      )
+
+// Emit all outside blocks (including the entry-only dispatch at `h`).
+let emit_outside : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b u count to v -> match u = count with
+    | true  -> (to, v)
+    | false -> (
+      let h        := cells.load b meta_h;
+      let d        := cells.load b meta_d;
+      let exit_blk := cells.load b meta_exit;
+      match true with
+        | _ when u = d        -> emit_outside b (u + 1) count to v
+        | _ when u = exit_blk -> emit_outside b (u + 1) count to v
+        | _ when 0 < get (b, owner_at + u) -> emit_outside b (u + 1) count to v
+        | _ when u = h -> (
+          let (next_to, next_v) := emit_entry_dispatch b h d to v;
+          emit_outside b (u + 1) count next_to next_v
+        )
+        | _ -> (
+          let (next_to, next_v) := emit_plain_block b u to v;
+          emit_outside b (u + 1) count next_to next_v
+        )
+    )
+
+// Emit `h` as a pure dispatch block: keep its P parameters, 0 instructions,
+// switch on p_s to head_0 .. head_{M-1} passing all params except p_s.
+let emit_entry_dispatch : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b h d to v -> (
+    let list   := flow.start b h;
+    let params := cells.load b list;
+    let first  := flow.first_value b h;
+    let s      := cells.load b meta_s;
+    let end_d  := flow.ending b d;
+    let cases  := cells.load b (end_d + 4);
+    let p_to   := pen.copy b list (code.after_list b list) to;
+    let _      := map_seq b first params v;
+    let key_v  := v + s;
+    let sw_to  := pen.cell b 24 p_to |> pen.cell b key_v |> pen.cell b cases;
+    let (way, left) := code.first_edge b end_d;
+    let end_to := emit_dispatch_arms b way left 0 (params - 1) v s sw_to;
+    (end_to, v + params)
+  )
+
+let emit_dispatch_arms :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b way left idx out_params base_v s to -> match left with
+    | 1 -> (
+      let tgt := cells.load b (head_blk_at + 2 * idx);
+      let e1  := pen.cell b tgt to |> pen.cell b out_params;
+      emit_skip_seq b 0 (out_params + 1) base_v s e1
+    )
+    | _ -> (
+      let k   := cells.load4 b (way - 4);
+      let tgt := cells.load b (head_blk_at + 2 * idx);
+      let e1  := pen.word b k to |> pen.cell b tgt |> pen.cell b out_params;
+      let e2  := emit_skip_seq b 0 (out_params + 1) base_v s e1;
+      let (next, rest) := code.next_edge b way left;
+      emit_dispatch_arms b next rest (idx + 1) out_params base_v s e2
+    )
+
+let emit_skip_seq : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i total base_v s to -> match i = total with
+    | true  -> to
+    | false -> match i = s with
+      | true  -> emit_skip_seq b (i + 1) total base_v s to
+      | false -> pen.cell b (base_v + i) to
+        |> emit_skip_seq b (i + 1) total base_v s
+
+// Emit all state clusters j = 0 .. arms_n - 1.
+let emit_states : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b j arms_n count to v -> match j = arms_n with
+    | true  -> to
+    | false -> (
+      let (t1, v1) := emit_state_head b j to v;
+      let (t2, v2) := emit_state_exit b t1 v1;
+      let (t3, v3) := emit_state_body b j t2 v2;
+      let (t4, v4) := emit_state_blocks b 0 count (j + 1) t3 v3;
+      emit_states b (j + 1) arms_n count t4 v4
+    )
+
+let emit_state_head : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b j to v -> (
+    let h      := cells.load b meta_h;
+    let s      := cells.load b meta_s;
+    let params := cells.load b meta_params;
+    let list   := flow.start b h;
+    let first  := flow.first_value b h;
+    let head_b := cells.load b (head_blk_at + 2 * j);
+    let p_to   := pen.cell b (params - 1) to
+      |> copy_param_types b (list + 2) 0 params s;
+    let _     := map_skip_seq b first 0 params s v;
+    let end_h := flow.ending b h;
+    let (i_to, next_v) := emit_insns b (code.after_list b list) end_h
+      (first + params) p_to (v + params - 1);
+    let key_v := cells.load b (val_map_at + 2 * cells.load b (end_h + 2));
+    let k     := cells.load4 b (end_h + 6);
+    let (t1, t2) := match cells.load b meta_exit_1st = 1 with
+      | true  -> (head_b + 1, head_b + 2)
+      | false -> (head_b + 2, head_b + 1);
+    let sw_to := pen.cell b 24 i_to |> pen.cell b key_v |> pen.cell b 1
+      |> pen.word b k
+      |> pen.cell b t1 |> pen.cell b 0
+      |> pen.cell b t2 |> pen.cell b 0;
+    (sw_to, next_v)
+  )
+
+let copy_param_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at i total s to -> match i = total with
+    | true  -> to
+    | false -> match i = s with
+      | true  -> copy_param_types b (at + 2) (i + 1) total s to
+      | false -> pen.cell b (cells.load b at) to
+        |> copy_param_types b (at + 2) (i + 1) total s
+
+let map_skip_seq : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b orig i total s cur_v -> match i = total with
+    | true  -> 0
+    | false -> match i = s with
+      | true  -> map_skip_seq b (orig + 1) (i + 1) total s cur_v
+      | false -> (
+        let _ := cells.store b (val_map_at + 2 * orig) cur_v;
+        map_skip_seq b (orig + 1) (i + 1) total s (cur_v + 1)
+      )
+
+let emit_state_exit : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b to v -> (
+    let exit_blk := cells.load b meta_exit;
+    let end_e    := flow.ending b exit_blk;
+    let p_to     := pen.cell b 0 to;
+    let next_to  := emit_ending_plain b end_e p_to;
+    (next_to, v)
+  )
+
+let emit_state_body : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b j to v -> (
+    let d     := cells.load b meta_d;
+    let first := flow.first_value b d;
+    let end_d := flow.ending b d;
+    let p_to  := pen.cell b 0 to;
+    let (i_to, next_v) := emit_insns b (flow.start b d + 2) end_d first p_to v;
+    let orig_t := cells.load b (arm_tgt_at + 2 * j);
+    let new_t  := cells.load b (blk_map_at + 2 * orig_t);
+    let jmp_to := pen.cell b 23 i_to |> pen.cell b new_t |> pen.cell b 0;
+    (jmp_to, next_v)
+  )
+
+let emit_state_blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b u count tag to v -> match u = count with
+    | true  -> (to, v)
+    | false -> match get (b, owner_at + u) = tag with
+      | false -> emit_state_blocks b (u + 1) count tag to v
+      | true  -> (
+        let (next_to, next_v) := emit_state_block b u to v;
+        emit_state_blocks b (u + 1) count tag next_to next_v
+      )
+
+let emit_state_block : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b u to v -> (
+    let list   := flow.start b u;
+    let params := cells.load b list;
+    let first  := flow.first_value b u;
+    let p_to   := pen.copy b list (code.after_list b list) to;
+    let _      := map_seq b first params v;
+    let end_u  := flow.ending b u;
+    let (i_to, next_v) := emit_insns b (code.after_list b list) end_u
+      (first + params) p_to (v + params);
+    let h      := cells.load b meta_h;
+    let fin_to := match code.operation b end_u with
+      | 23 when cells.load b (end_u + 2) = h -> emit_back_edge    b end_u i_to
+      | _                                    -> emit_ending_plain b end_u i_to;
+    (fin_to, next_v)
+  )
+
+// Rewrite a back-edge `-> ^h(a_0, ..., a_s, ..., a_{P-1})`.
+let emit_back_edge : bytes -> u32 -> u32 -> u32 :=
+  | b end_u to -> (
+    let d      := cells.load b meta_d;
+    let s      := cells.load b meta_s;
+    let params := cells.load b meta_params;
+    let end_d  := flow.ending b d;
+    let arg_s  := cells.load b (end_u + 6 + 2 * s);
+    match stand.is_i32_literal b arg_s with
+      | true  -> (
+        let arm := find_arm b end_d (stand.word_of b arg_s);
+        let tgt := cells.load b (head_blk_at + 2 * arm);
+        pen.cell b 23 to |> pen.cell b tgt |> pen.cell b (params - 1)
+          |> emit_edge_args_skip b (end_u + 6) 0 params s
+      )
+      | false -> (
+        let cases := cells.load b (end_d + 4);
+        let key_v := cells.load b (val_map_at + 2 * arg_s);
+        let sw_to := pen.cell b 24 to |> pen.cell b key_v |> pen.cell b cases;
+        let (way, left) := code.first_edge b end_d;
+        emit_back_switch b way left 0 (end_u + 6) params s sw_to
+      )
+  )
+
+let find_arm : bytes -> u32 -> u32 -> u32 :=
+  | b end_d k -> (
+    let (way, left) := code.first_edge b end_d;
+    find_arm_loop b way left k 0
+  )
+
+let find_arm_loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b way left k idx -> match left with
+    | 1 -> idx
+    | _ when cells.load4 b (way - 4) = k -> idx
+    | _ -> (
+      let (next, rest) := code.next_edge b way left;
+      find_arm_loop b next rest k (idx + 1)
+    )
+
+let emit_back_switch :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b way left idx args_at params s to -> match left with
+    | 1 -> (
+      let tgt := cells.load b (head_blk_at + 2 * idx);
+      pen.cell b tgt to |> pen.cell b (params - 1)
+        |> emit_edge_args_skip b args_at 0 params s
+    )
+    | _ -> (
+      let k   := cells.load4 b (way - 4);
+      let tgt := cells.load b (head_blk_at + 2 * idx);
+      let e1  := pen.word b k to |> pen.cell b tgt |> pen.cell b (params - 1);
+      let e2  := emit_edge_args_skip b args_at 0 params s e1;
+      let (next, rest) := code.next_edge b way left;
+      emit_back_switch b next rest (idx + 1) args_at params s e2
+    )
+
+let emit_edge_args_skip : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at i total s to -> match i = total with
+    | true  -> to
+    | false -> match i = s with
+      | true  -> emit_edge_args_skip b (at + 2) (i + 1) total s to
+      | false -> pen.cell b (cells.load b (val_map_at + 2 * cells.load b at)) to
+        |> emit_edge_args_skip b (at + 2) (i + 1) total s
+
+// Emit an unchanged outside block with remapped operands and block targets.
+let emit_plain_block : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b u to v -> (
+    let list   := flow.start b u;
+    let params := cells.load b list;
+    let first  := flow.first_value b u;
+    let p_to   := pen.copy b list (code.after_list b list) to;
+    let _      := map_seq b first params v;
+    let end_u  := flow.ending b u;
+    let (i_to, next_v) := emit_insns b (code.after_list b list) end_u
+      (first + params) p_to (v + params);
+    let fin_to := emit_ending_plain b end_u i_to;
+    (fin_to, next_v)
+  )
+
+let emit_insns : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at stop orig_v to v -> match at = stop with
+    | true  -> (to, v)
+    | false -> (
+      let next  := code.after   b at;
+      let count := code.defined b at;
+      let _     := map_seq b orig_v count v;
+      let (single, first, end_op) := code.operands_to b at next;
+      let i_to := match single with
+        | 0 -> pen.copy b at first to
+          |> remap_range b first end_op
+          |> pen.copy b end_op next
+        | _ -> pen.copy b at single to
+          |> pen.cell b (cells.load b (val_map_at + 2 * cells.load b single))
+          |> pen.copy b (single + 2) first
+          |> remap_range b first end_op;
+      emit_insns b next stop (orig_v + count) i_to (v + count)
+    )
+
+let emit_ending_plain : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> match code.finish b at with
+    | words.return   -> pen.copy b at (at + 4) to
+      |> remap_range b (at + 4) (code.after_ending b at)
+    | words.jump     -> pen.cell b 23 to |> emit_mapped_edge b (at + 2)
+    | words.switch   -> (
+      let count := cells.load b (at + 4);
+      let key_v := cells.load b (val_map_at + 2 * cells.load b (at + 2));
+      let head  := pen.cell b 24 to |> pen.cell b key_v |> pen.cell b count;
+      emit_switch_cases b (at + 6) count head
+    )
+    | words.tail     -> pen.copy b at (at + 6) to
+      |> remap_range b (at + 6) (code.after_ending b at)
+    | words.trap     -> pen.cell b 26 to
+    | words.tail_ref -> pen.cell b (cells.load b at) to
+      |> pen.cell b (cells.load b (val_map_at + 2 * cells.load b (at + 2)))
+      |> pen.copy b (at + 4) (at + 8)
+      |> remap_range b (at + 8) (code.after_ending b at)
+    | words.endless  -> to
+
+let emit_switch_cases : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left to -> match left with
+    | 0 -> emit_mapped_edge b at to
+    | _ -> pen.copy b at (at + 4) to
+      |> emit_mapped_edge b (at + 4)
+      |> emit_switch_cases b (code.after_edge b (at + 4)) (left - 1)
+
+let emit_mapped_edge : bytes -> u32 -> u32 -> u32 :=
+  | b edge_at to -> (
+    let tgt   := cells.load b (blk_map_at + 2 * cells.load b edge_at);
+    let count := cells.load b (edge_at + 2);
+    pen.cell b tgt to |> pen.cell b count
+      |> remap_range b (edge_at + 4) (edge_at + 4 + 2 * count)
+  )
+
+let remap_range : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop to -> match at = stop with
+    | true  -> to
+    | false -> pen.cell b (cells.load b (val_map_at + 2 * cells.load b at)) to
+      |> remap_range b (at + 2) stop
+
+let map_seq : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b orig count cur_v -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.store b (val_map_at + 2 * orig) cur_v;
+      map_seq b (orig + 1) (count - 1) (cur_v + 1)
+    )
+
+let bool_u32 : bool -> u32 :=
+  | x -> match x with
+    | true  -> 1
+    | false -> 0
