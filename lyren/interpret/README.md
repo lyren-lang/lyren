@@ -314,8 +314,7 @@ steps/turn (30 steps/turn hits limit at 66,000 turns).
   leading-dot projections; unsupported [program handlers](../elaborate/handlers.md);
   destructors after partial moves or constructor clauses.
 - Overload selection between same-class heads (`u8` vs `u32`) for untyped numerals or
-  other integer widths; comparison chains; [scaled integers](floats.md#literals) `> 64`
-  bits.
+  other integer widths; [scaled integers](floats.md#literals) `> 64` bits.
 - Liveness-based loan conflicts for bound closure values and post-mutation view reads
   (`let v := view x; bump x; size v`), which the [checker
   rejects](../elaborate/loans.md) while the evaluator completes.
