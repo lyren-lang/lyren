@@ -1,0 +1,179 @@
+// The fields that a destructor moves out of its value where the type of that leads back to
+// itself. The function with only its body leaves the value to its caller, see
+// des_lower_body. So that the caller ends just what is still there, and in the usual
+// order, the function also gets the address of the value and clears what it takes: the
+// drop of an empty field does nothing. A way through the body that takes nothing leaves
+// all fields.
+//
+// The caller is the loop of trail_emit.lyr, whose value lies in a block, or the whole
+// destructor, which puts its value into its frame for the call. A destructor that moves
+// no field gets no address.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Whether a tree has a field that moves.
+let moves_field : bytes -> u32 -> bool :=
+  | b node -> match true with
+    | _ when node = 0 -> false
+    | _ when opposite (node_kind b node = tree_select) ->
+      moves_field_below b (written_child b node)
+    | _ when checked_move b node -> true
+    | _                          -> moves_field_below b (first_child b node)
+
+let moves_field_below : bytes -> u32 -> bool :=
+  | b node -> match node with
+    | 0 -> false
+    | _ -> match moves_field b node with
+      | true  -> true
+      | false -> moves_field_below b (next_sibling b node)
+
+// Add the address to the inputs of a function that gets one. Return how many words it has.
+let receiver_words : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f fn_id at -> match gets_address f fn_id with
+    | false -> 0
+    | true  -> ir_push_ptr e f at
+
+let gets_address : bytes -> u32 -> bool :=
+  | f fn_id -> match des_has_body_only f fn_id with
+    | false -> false
+    | true  -> des_takes_fields f (inst_decl_of_fn f fn_id)
+
+let des_takes_fields : bytes -> u32 -> bool :=
+  | f decl -> load_word f (des_row_of f decl des_rows_base + 8) % 2 = 1
+
+// What des_leaves_off has for a destructor. With an address that is its register and, in
+// the lowest bit, whether the input has come.
+let body_mark : bytes -> u32 -> u32 -> u32 :=
+  | f fn_id address -> match true with
+    | _ when gets_address f fn_id      -> 2 * address + 2
+    | _ when des_has_body_only f fn_id -> 1
+    | _                                -> 0
+
+// Own a value of the type `ty` by what des_open makes of it. In the function with only
+// the body, that is nothing for the input, which the caller ends. Another value of this
+// type would need the whole destructor.
+let des_push_open : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f held binder vs vc at -> (
+    let mark := load_word f des_leaves_off;
+    match true with
+      | _ when mark < 2     -> dr_push_val e f held binder vs vc at
+      | _ when mark % 2 = 1 -> unsupported e missing_memory at
+      | _ -> (
+        let _ := store_word f des_leaves_off (mark + 1);
+        0
+      )
+  )
+
+// Take a field out of the input of such a function. Its words are in registers.
+let take_receiver_part : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node at -> match true with
+    | _ when load_word f des_leaves_off < 2 -> 0
+    | _ when opposite (is_receiver b e f (receiver_name b node)) -> 0
+    | _ when part_inside b e f node -> 0
+    | _ when opposite (clears_well e f (coda_node_type b e node) at) -> 0
+    | _ -> (
+      let ty   := coda_node_type b e (receiver_name b node);
+      let base := (receiver_at f, ty);
+      clear_part b e f node base at
+    )
+
+let receiver_at : bytes -> u32 :=
+  | f -> (load_word f des_leaves_off - 2) / 2
+
+// The name that a path of fields starts with.
+let receiver_name : bytes -> u32 -> u32 :=
+  | b node -> (
+    let place := unwrapped b node;
+    match node_kind b place = tree_select with
+      | true  -> receiver_name b (first_child b place)
+      | false -> place
+  )
+
+let is_receiver : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f name -> (
+    let owner  := load_word f des_now_off;
+    let decl   := des_find_row f owner (load_word f des_count_off) - 1;
+    let clause := first_child b (declaration_value e decl);
+    let input  := coda_explicit_from b (first_child b (first_child b clause));
+    let (head, _) := pattern_parts b input;
+    match marked_meaning e name with
+      | means_local binder -> binder = head
+      | _                  -> false
+  )
+
+// Whether the drop of an empty value of this type does nothing. A destructor would run,
+// and a counted handle or a node has no form for it.
+let clears_well : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty at -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | _ when opposite (dr_type_owns e f t at) -> true
+      | _ when 0 < des_find e f t               -> false
+      | 3  -> true
+      | 7  -> true
+      | 29 -> true
+      | 30 -> true
+      | 33 -> match clears_well e f (type_first e t) at with
+        | false -> false
+        | true  -> clears_well e f (type_second e t) at
+      | 44 -> match clears_well e f (type_first e t) at with
+        | false -> false
+        | true  -> match type_second e t with
+          | 0    -> true
+          | rest -> clears_well e f rest at
+      | _  -> match coda_fields_of e t with
+        | 0      -> false
+        | fields -> fields_clear_well e f fields at
+  )
+
+let fields_clear_well : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f field at -> match field with
+    | 0 -> true
+    | _ -> match clears_well e f (field_type e field) at with
+      | false -> false
+      | true  -> fields_clear_well e f (next_field e field) at
+
+// Call the function with only the body from the whole destructor, whose input has the
+// words from `vs` on. What is left then takes the place of these words.
+let des_call_apart :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f body ty input vs count at -> (
+    let decl := inst_decl_of_fn f body;
+    match des_takes_fields f decl with
+      | false -> des_give e f body ty vs count at
+      | true  -> (
+        let size  := coda_layout_size  e input at;
+        let align := coda_layout_align e input at;
+        let place := fr_alloc_slot e f size align at;
+        let _     := coda_layout_store e f input place 0 vs at;
+        let _     := des_give_at e f body ty vs count place at;
+        let (left, _) := coda_layout_load e f input place 0 false at;
+        own_left f vs left (load_word f dr_count_off)
+      )
+  )
+
+// Let the entry of the input own the words from `left` on.
+let own_left : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f vs left n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let words := dr_entry_row (n - 1) + 12;
+      match load_word f words = vs with
+        | true  -> store_word f words left
+        | false -> own_left f vs left (n - 1)
+    )
+
+// Call a destructor as des_give does, with the address of its value if there is one.
+let des_give_at :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f id ty vs vc place at -> match place with
+    | 0 -> des_give e f id ty vs vc at
+    | _ -> (
+      let (gs, gc) := fr_prepare_call_args e f ty 1 vs vc false at;
+      let given := ir_vlist_start f;
+      let _     := ir_vlist_push_range e f gs gc at;
+      let _     := ir_vlist_push e f place at;
+      let _     := emit_call e f id given (gc + 1) 0 at;
+      0
+    )
