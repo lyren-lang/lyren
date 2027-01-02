@@ -563,26 +563,41 @@ let {pub} mark : bytes -> u32 -> u32 :=
     to
   )
 
-// Copy the table behind the code. The last addresses come first.
+// Copy the table behind the code, highest address first. A debt fits in the low
+// half of a word. The high half says how far back the address is from the last one.
+// Zero means the full address follows, including for the first row (above zero)
+// and the row of zeros at the end.
 let {pub} table : bytes -> u32 -> u32 :=
   | b to -> (
-    let next := copy b (apart b to) to;
+    let next := copy b (apart b to) 0 to;
     let _    := cells.store4 b tables.table_start places.other_stop;
     next
   )
 
-let copy : bytes -> u32 -> u32 -> u32 :=
-  | b from to -> match from with
+let copy : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from last to -> match from with
     | _ when from = places.other_stop -> to
-    | _ -> encoder.word b (cells.load4 b from) to |> copy b (from + 4)
+    | _ -> (
+      let address := cells.load4 b from;
+      let n       := cells.load4 b (from + 4);
+      let back    := last - address;
+      let next    := match back - 1 < most - 1 with
+        | true  -> encoder.word b (n + most * back) to
+        | false -> encoder.word b n to |> encoder.word b address;
+      copy b (from + 8) address next
+    )
 
-// The address of an access that has faulted is in rax. Take what the program owes there
-// out of the table with its rows from here on, and end the program as a trap does. The
-// first row with an address that is not behind it has the debt.
+// The address of the fault is in rax. Keep the address of the row in edx. The first
+// row at or below the fault has the debt. Only the pointer to the table moves when
+// a linker places the code elsewhere.
 let {pub} trap_at : bytes -> u32 -> u32 -> u32 :=
   | b rows to ->
-    // next: add rcx, 8 / cmp eax, [rcx] / jb next / mov r11d, [rcx+4]
-    encoder.literal b encoder.rcx (addresses.address_of rows - 8) 0 to
+    encoder.literal b encoder.rcx (addresses.address_of rows) 0 to
       |> relocations.address b
-      |> texts.raw b "\x48\x83\xc1\x08\x3b\x01\x72\xf8\x44\x8b\x59\x04"
+      // next: mov r11d, [rcx] / add rcx, 4 / mov r8d, r11d / shr r8d, 16
+      |> texts.raw b "\x44\x8b\x19\x48\x83\xc1\x04\x45\x89\xd8\x41\xc1\xe8\x10"
+      // jnz back / mov edx, [rcx] / add rcx, 4
+      |> texts.raw b "\x75\x06\x8b\x11\x48\x83\xc1\x04"
+      // back: sub edx, r8d / cmp eax, edx / jb next / movzx r11d, r11w
+      |> texts.raw b "\x44\x29\xc2\x39\xd0\x72\xe3\x45\x0f\xb7\xdb"
       |> jump_owing b

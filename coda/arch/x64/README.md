@@ -437,6 +437,17 @@ succeeds still falls through a single branch.
 
 Trapping ops with debt route through post-function stubs (up to 64 cached, loading debt into `r11d` and sharing short jumps; overflow stubs sit inline behind checks) so exhaustion takes precedence over traps; faulting accesses look up debt in a post-code address table.
 
+In the finished table each word pairs a 16-bit debt with the distance back from
+the preceding address, highest address first. A zero distance introduces a full
+address, so the first row, gaps over 65,535 bytes and the final address zero
+need no earlier address to decode them. A lowerer that stops between functions
+still saves full addresses. Only the last turn packs the table.
+
+In [`near_limit`](../../../tests/compiler/coda/graph/modules/owing.coda) the
+first load has spent the last unit and the second has spent one more. A fault
+at the first traps. A fault at the second must report exhaustion even though
+the following load has no debt left in its row.
+
 ## Stream bytes
 
 [streams.lyr](streams.lyr) provides shared routines for `send` and `stop` that flush buffered output first. `send` passes operands via [three fixed slots](layout.lyr), preserves all registers except the result, and bounds-checks the memory range before the syscall.
