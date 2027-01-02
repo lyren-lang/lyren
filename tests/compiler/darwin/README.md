@@ -29,7 +29,7 @@ It prints a line for each suite and `Darwin suites passed.` at the end. A failed
 suite shows all its messages and the runner goes on with the others. Names behind
 the two directories select suites, such as `tables loaded`. The second directory
 must be new. The unit, the table and the object of each program stay there.
-`coda_next`, `coda_limits`, `coda_workers`, `coda_api`, `evidence`, `binders`,
+`coda_next`, `coda_limits`, `coda_workers`, `coda_held`, `coda_api`, `evidence`, `binders`,
 `theorems`, `proofs` and `judgments` run only if you name them. Four words stand for a
 group: `sources` for these, `cli` for the five parts of the commands, `others` for the rest
 and `every` for all. CI runs the commands one after the other, `others` and the tools of
@@ -61,6 +61,7 @@ mkdir "$base/$name"
 | `manifest`, `native`, `linker` | [wasi_tests.lyr](../../../.x/wasi_tests.lyr) | Its offline modes: wrong configurations, failed native tests, artifacts that stay and literal arguments, and a linker of the workspace |
 | `coda_limits` | [limits.lyr](../coda/next/limits.lyr) | Suite 93 for host calls and limits |
 | `coda_workers` | [sampled.lyr](../coda/next/sampled.lyr) | Suite 95, whose modules a Mac only verifies |
+| `coda_held` | [paced.lyr](../coda/next/paced.lyr) | Suite 97, of which a Mac only builds the tools with a mistake |
 | `coda_next`, `coda_api` | [replay.lyr](../coda/next/replay.lyr), [replay.lyr](../coda/api/replay.lyr) | Suites 75 and 84, see [sources through Coda](#sources-through-coda) |
 | `evidence`, `binders`, `theorems`, `proofs` | [replay.lyr](../evidence/replay.lyr), [rows.lyr](../evidence/rows.lyr), [theorem_rows.lyr](../evidence/theorem_rows.lyr), [proofs.lyr](../evidence/proofs.lyr) | Suites 20, 35, 92 and 96, see [the dependent checker](#the-dependent-checker) |
 | `judgments` | [replay.lyr](../judgments/replay.lyr) | [Suite 45](../judgments/README.md), with the sources in [judgments.files](judgments.files) |
@@ -381,7 +382,7 @@ Wasm suite, so it has no native program on either system.
 The job on a Mac runs these three weekly and on manual runs. To run them locally,
 
 ```bash
-"$run/replay" "$work" "$(mktemp -d)" coda_next coda_limits coda_workers coda_api
+"$run/replay" "$work" "$(mktemp -d)" coda_next coda_limits coda_workers coda_held coda_api
 ```
 
 ## The dependent checker
