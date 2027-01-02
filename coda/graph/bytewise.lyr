@@ -1,0 +1,337 @@
+// Compare adjacent bytes at once where a program compares them one by one:
+//
+//   ((load8 a xor c) or (load8 (a + 1) xor d)) = 0       -> load16 a = c + 256 * d
+//   ((load8 a xor load8 p) or (load8 (a + 1) xor load8 (p + 1))) <> 0
+//                                                        -> load16 a <> load16 p
+//
+// Two, four or eight bytes stand there in any order, with `<>` for an `xor` or with
+// nothing for the number 0. A switch that only asks for 0 reads the `or` without a test,
+// and then the `or` becomes the `<>`. The lowest byte can also have a value of one byte on
+// the other side.
+//
+// gather.lyr calls this with the memory as it is at the comparison. If it was the same at
+// each load, all that gather.lyr says about its words holds: the loads have run, so the
+// word cannot trap, and a load only goes if its trap stays where it was. A value of more
+// than one byte never equals a byte, and no word says that, so there all stays.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.homes
+
+let env.package.graph.stand
+
+let env.package.graph.stand.(operand)
+
+let env.package.graph.regroup
+
+let env.package.graph.shorter
+
+let env.package.graph.affine
+
+let env.package.graph.expression_bits
+
+let env.package.graph.word_parts
+let env.package.graph.word_parts.(part, record, times_of)
+
+// How many bytes the comparison at hand has. Then a row for each: the record of its load and
+// that of the other one or 0, the number on the other side, the value there and 1 more or
+// 0, and its place. This ends in front of `evolution.stop`, see gather.lyr.
+let count := word_parts.quiet_from + 4
+
+let most  := 8
+
+let row : u32 -> u32 :=
+  | i -> count + 4 + 16 * i
+
+// What the other side of a word is: a number, a word in the memory, or a number below
+// which a value has its byte.
+let a_number := 0
+
+let a_word   := 1
+
+let a_value  := 2
+
+// An `eq` or `ne` that defines v.
+let {pub} test : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v state -> match true with
+    | _ when is_zero b (at + 4) -> look b (at + 2) v state
+    | _ when is_zero b (at + 2) -> look b (at + 4) v state
+    | _                         -> 0
+
+// A block that ends with a switch on no number but 0. The `or` itself can become a test
+// there, as nobody else reads it.
+let {pub} ending : bytes -> u32 -> u32 -> u32 :=
+  | b at state -> match code.operation b at with
+    | 24 when cells.load b (at + 4) = 1 -> match cells.load4 b (at + 6) with
+      | 0 -> (
+        let v := operand b (at + 2);
+        match look b (at + 2) v state with
+          | 0 -> 0
+          | _ -> stand.mark_live b v
+      )
+      | _ -> 0
+    | _                                 -> 0
+
+let is_zero : bytes -> u32 -> bool :=
+  | b place -> (
+    let v := operand b place |> stand.resolve b;
+    match stand.meaning_of v with
+      | stand.other_value -> false
+      | stand.known -> match stand.low b v with
+        | 0 -> stand.high b v = 0
+        | _ -> false
+  )
+
+// Let v be the comparison of the bytes below the operand at a place, if they make a word.
+let look : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b place v state -> (
+    let _ := cells.store4 b count 0;
+    match collect b place 16 with
+      | false -> 0
+      | true  -> match cells.load4 b count with
+        | 2 -> arrange b place v (taken b state 0 0)
+        | 4 -> arrange b place v (taken b state 0 0)
+        | 8 -> arrange b place v (taken b state 0 0)
+        | _ -> 0
+  )
+
+// Whether all below the operand at a place is 0 only if some bytes are equal. Note these.
+// Each of it but a load must have no other reader.
+let collect : bytes -> u32 -> u32 -> bool :=
+  | b place left -> match part b place with
+    | 0   -> (
+      let v  := operand b place;
+      let at := stand.definition b v;
+      match true with
+        | _ when at = 0   -> false
+        | _ when left = 0 -> false
+        | _ when regroup.read_count b v = 1 -> match code.operation b at with
+          | 9  -> both_parts b at (left - 1)
+          | 10 -> both_sides b at
+          | 15 -> both_sides b at
+          | 19 -> collect b (at + 2) (left - 1)
+          | _  -> false
+        | _                                 -> false
+    )
+    | one -> note b (one - 1) 0 0 0
+
+let both_parts : bytes -> u32 -> u32 -> bool :=
+  | b at left -> match collect b (at + 4) left with
+    | true  -> collect b (at + 2) left
+    | false -> false
+
+let both_sides : bytes -> u32 -> bool :=
+  | b at -> match part b (at + 2) with
+    | 0   -> match part b (at + 4) with
+      | 0     -> false
+      | other -> against b (other - 1) (at + 2)
+    | one -> match part b (at + 4) with
+      | 0     -> against b (one - 1) (at + 4)
+      | other -> note b (one - 1) (record b (other - 1)) 0 0
+
+// A byte against something that is none of the memory.
+let against : bytes -> u32 -> u32 -> bool :=
+  | b v place -> (
+    let x := operand b place |> stand.resolve b;
+    match stand.meaning_of x with
+      | stand.known -> match stand.high b x with
+        | 0 when stand.low b x < 256 -> note b v 0 (stand.low b x) 0
+        | _                          -> false
+      | stand.other_value -> (
+        let (_, greatest) := expression_bits.of_value b x;
+        match homes.type b x with
+          | 0 when greatest < 256 -> note b v 0 0 (x + 1)
+          | _                     -> false
+      )
+  )
+
+let note : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b v other number value -> (
+    let n    := cells.load4 b count;
+    let from := record b v;
+    let fits := match true with
+      | _ when n = most -> false
+      | _ when 0 < cells.load b (from + 8) - 1 -> false
+      | _ when other = 0 -> true
+      | _                -> cells.load b (other + 8) = 1;
+    match fits with
+      | false -> false
+      | true  -> (
+        let _ := cells.store4 b (row n) from;
+        let _ := cells.store4 b (row n + 4)  other;
+        let _ := cells.store  b (row n + 8)  number;
+        let _ := cells.store  b (row n + 10) value;
+        let _ := cells.store4 b count (n + 1);
+        true
+      )
+  )
+
+// The places that the bytes from row i on take, as the sum of a power of two for each and
+// of what comes in, or 0. The first byte stands at place 8.
+let taken : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b state i sum -> match i with
+    | _ when i = cells.load4 b count -> sum
+    | _ -> (
+      let place := place_of b state i;
+      let _     := cells.store b (row i + 12) place;
+      match place with
+        | 0 -> 0
+        | _ -> taken b state (i + 1) (sum + times_of 1 place)
+    )
+
+let place_of : bytes -> u32 -> u32 -> u32 :=
+  | b state i -> (
+    let x := cells.load4 b (row i);
+    let y := cells.load4 b (row i + 4);
+    let u := cells.load4 b (row 0);
+    let w := cells.load4 b (row 0 + 4);
+    match y with
+      | 0 -> match w with
+        | 0 -> distance b state u x 1
+        | _ -> 0
+      | _ when w = 0 -> 0
+      | _ -> match alike b state u w x y with
+        | 0 -> (
+          let _ := cells.store4 b (row i) y;
+          let _ := cells.store4 b (row i + 4) x;
+          alike b state u w y x
+        )
+        | n -> n
+  )
+
+let alike : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state u w x y -> match distance b state u x 1 with
+    | n when n = distance b state w y 1 -> n
+    | _                                 -> 0
+
+// The place of byte y if x has place 8, or 0 if it has none from n to 15 or if the memory
+// was another one there.
+let distance : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b state x y n -> match n with
+    | 16 -> 0
+    | _ when 0 < cells.load b (y + 10) - state -> 0
+    | _ -> (
+      let first := cells.load4 b (x + 4) + n - 8;
+      match affine.same_address b (cells.load4 b x) first (cells.load4 b y)
+        (cells.load4 b (y + 4)) with
+        | true  -> n
+        | false -> distance b state x y (n + 1)
+    )
+
+// A sum of n powers of two is 2^n - 1 times the lowest one only if they are n adjacent
+// ones, and then so are the bytes, each once. The record of v then says what it compares,
+// for `note_words`: eight bytes of the other side, 0 for no part of a word, the load, which
+// side it is, and 1 more than the address. A 3 stands where other records say what becomes
+// of a word.
+let arrange : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b place v sum -> match sum with
+    | 0 -> 0
+    | _ -> (
+      let low := lowest sum 0;
+      let n   := cells.load4 b count;
+      let to  := match sum / times_of 1 low = times_of 1 n - 1 with
+        | true  -> word_parts.keep b v 0 0 0 (load_of n) 0
+        | false -> 0;
+      match to with
+        | 0 -> 0
+        | _ -> match fill b to low 0 with
+          | false -> 0
+          | true  -> (
+            let _ := put (b, to + 15, 3);
+            let _ := release b place;
+            1
+          )
+    )
+
+let lowest : u32 -> u32 -> u32 :=
+  | mask n -> match mask % 2 with
+    | 1 -> n
+    | _ -> lowest (mask / 2) (n + 1)
+
+// The load of so many bytes.
+let load_of : u32 -> u32 :=
+  | n -> match n with
+    | 2 -> 40
+    | 4 -> 28
+    | _ -> 41
+
+// The numbers from row i on go to their bytes of the record. A value can only have the
+// lowest byte, and the numbers beside it need the space of four.
+let fill : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b to low i -> match i with
+    | _ when i = cells.load4 b count -> true
+    | _ -> (
+      let n     := cells.load b (row i + 12) - low;
+      let other := cells.load4 b (row i + 4);
+      let value := cells.load  b (row i + 10);
+      let _     := match other with
+        | 0 -> put (b, to + n, cells.load b (row i + 8))
+        | _ -> 0;
+      let fits := match n with
+        | 0 -> (
+          let _ := cells.load b (cells.load4 b (row i) + 12) |> cells.store b (to + 12);
+          match true with
+            | _ when 0 < other -> (
+              let _ := put (b, to + 11, a_word);
+              let _ := cells.store4 b to (cells.load b (other + 12) - 1);
+              true
+            )
+            | _ when value = 0 -> true
+            | _ -> (
+              let _ := put (b, to + 11, a_value);
+              let _ := cells.store4 b (to + 4) (value - 1);
+              cells.load4 b count < 8
+            )
+        )
+        | _ -> value = 0;
+      match fits with
+        | true  -> fill b to low (i + 1)
+        | false -> false
+    )
+
+// What `collect` went through goes, and the loads as gather.lyr says.
+let release : bytes -> u32 -> u32 :=
+  | b place -> match part b place with
+    | 0 -> (
+      let v  := operand b place;
+      let at := stand.definition b v;
+      let _  := stand.mark_dead  b v;
+      match code.operation b at with
+        | 9  -> (
+          let _ := release b (at + 2);
+          release b (at + 4)
+        )
+        | 19 -> release b (at + 2)
+        | _  -> (
+          let _ := leave b (at + 2);
+          leave b (at + 4)
+        )
+    )
+    | _ -> leave b place
+
+let leave : bytes -> u32 -> u32 :=
+  | b place -> match part b place with
+    | 0 -> 0
+    | _ -> (
+      let _ := word_parts.below b place;
+      word_parts.drop b place
+    )
+
+// Note what plain.lyr writes for v.
+let {pub} note_words : bytes -> u32 -> u32 :=
+  | b v -> (
+    let at   := stand.definition b v;
+    let from := record b v;
+    let note := stand.note_place b at;
+    let _    := cells.load4 b from |> cells.store4 b note;
+    let _    := cells.load4 b (from + 4)  |> cells.store4 b (note + 4);
+    let _    := cells.load4 b (from + 10) |> cells.store4 b (note + 8);
+    let _    := regroup.move_to b at shorter.with_words;
+    stand.shape b
+  )

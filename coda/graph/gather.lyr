@@ -44,6 +44,13 @@ let env.package.graph.regroup
 let env.package.graph.scatter
 let env.package.graph.scatter.(number_at)
 
+let env.package.graph.word_parts
+let env.package.graph.word_parts.(
+  consume, index, keep, mask_of, part, quiet_from, record, record_count, times_of
+)
+
+let env.package.graph.bytewise
+
 // What a pass writes while it visits a function ends in front of `evolution.stop`, 462,176
 // bytes behind places.notes. Behind that stand the tables that all functions share, such as
 // the summaries that `dead` reads, so a table past it makes another pass wrong. This pass
@@ -54,7 +61,8 @@ let env.package.graph.scatter.(number_at)
 //   there only while the pass `loads` runs, and joined.lyr keeps its tables at
 //   `stand.grafted`. The writing at the end makes its notes there.
 // - The records, from 278,532 behind the counts of regroup.lyr to 442,376. Behind these
-//   scatter.lyr has its words until 461,612. Then comes `quiet_from`.
+//   scatter.lyr has its words until 461,612. Then comes `quiet_from` of word_parts.lyr and
+//   the bytes of one comparison, for bytewise.lyr.
 
 // For each address that checks say something about, 1 more than the number of the last fact
 // about it.
@@ -70,31 +78,6 @@ let fact_room := 4096
 
 // So many facts about one address are looked at.
 let most_looks := 8
-
-// Two bytes for each value: 1 more than the number of its record, or 0 if it holds no bytes.
-// Few values do, and a function with more than the records have room for keeps its bytes.
-let index        := stand.charge_stop + 16388
-
-let record_count := index + 2 * places.value_room
-
-// A record has the root of an address and its factor, the address of the byte in the lowest
-// place, which bytes the value holds, the state at their loads and the value with the
-// address of the lowest byte, or 0. Then a byte with 1 if a byte load is surely inside of
-// the memory and 2 if the word can trap for it, and one with 1 for a word to read and 2
-// for a part of one.
-let records     := record_count + 4
-
-let record_room := 8192
-
-// Where the instructions of this block begin that nobody can tell from a trap in front of
-// them: a check, a load, and what only computes.
-let quiet_from := places.notes + 461612
-
-// The record of a value, or 0.
-let record : bytes -> u32 -> u32 :=
-  | b v -> match cells.load b (index + 2 * v) with
-    | 0 -> 0
-    | n -> records + 16 * (n - 1)
 
 // Return how many words are read at once.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -157,6 +140,7 @@ let walk : bytes -> u32 -> u32 -> u32 :=
       let _     := scatter.forget b;
       let _     := cells.store4 b quiet_from list;
       let after := body b n (code.after_list b list) last v state;
+      let _     := bytewise.ending b last after;
       let _     := loads.leave_state b last after;
       walk b reached (k + 1)
     )
@@ -211,6 +195,8 @@ let value : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 11 -> shifted b at v
     | 3  -> scaled b at v
     | 19 -> widened b at v
+    | 14 -> bytewise.test b at v state
+    | 15 -> bytewise.test b at v state
     | _  -> 0
 
 // Give the check and every part of a word the same address key.
@@ -276,47 +262,6 @@ let loaded : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> 0
   )
 
-// Note what a value holds, if there is room for one more record. Return the record, or 0.
-let keep : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v key start mask state address -> (
-    let n := cells.load b record_count;
-    match n < record_room with
-      | false -> 0
-      | true  -> (
-        let row := records + 16 * n;
-        let _   := cells.store4 b row key;
-        let _   := cells.store4 b (row + 4)  start;
-        let _   := cells.store  b (row + 8)  mask;
-        let _   := cells.store  b (row + 10) state;
-        let _   := cells.store  b (row + 12) address;
-        let _   := cells.store  b (row + 14) 0;
-        let _   := cells.store b (index + 2 * v) (n + 1);
-        let _   := cells.store b record_count (n + 1);
-        row
-      )
-  )
-
-let mask_of : bytes -> u32 -> u32 :=
-  | b v -> match record b v with
-    | 0   -> 0
-    | row -> cells.load b (row + 8)
-
-// The bytes that the operand at a place holds, or 0. What puts bytes together must have no
-// other reader. A load can have some, and then it stays for them.
-let part : bytes -> u32 -> u32 :=
-  | b place -> (
-    let v := operand b place;
-    match mask_of b v with
-      | 0 -> 0
-      | _ -> match regroup.read_count b v = 1 with
-        | true  -> v + 1
-        | false -> match stand.definition b v |> code.operation b with
-          | 27 -> v + 1
-          | 28 -> v + 1
-          | 40 -> v + 1
-          | _  -> 0
-  )
-
 // Two parts of one word, which have no byte in common.
 let joined : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v state -> match part b (at + 2) with
@@ -374,49 +319,6 @@ let are_apart : u32 -> u32 -> bool :=
       | _ -> match x % 2 + y % 2 with
         | 2 -> false
         | _ -> are_apart (x / 2) (y / 2)
-
-// The parts below a word to read are no words of their own.
-let consume : bytes -> u32 -> u32 :=
-  | b at -> (
-    let _ := match code.operation b at with
-      | 19 -> below b (at + 2)
-      | 27 -> 0
-      | 28 -> 0
-      | 40 -> 0
-      | 11 -> below b (at + 2)
-      | 3  -> (
-        let _ := below b (at + 2);
-        below b (at + 4)
-      )
-      | _  -> (
-        let _ := below b (at + 2);
-        below b (at + 4)
-      );
-    0
-  )
-
-let below : bytes -> u32 -> u32 :=
-  | b place -> (
-    let v := operand b place;
-    match mask_of b v with
-      | 0 -> 0
-      | _ -> (
-        let row := record b v;
-        let at  := stand.definition b v;
-        let _   := put (b, row + 15, 2);
-        let _   := trap_later b row at;
-        consume b at
-      )
-  )
-
-// The walk stands at the word, which can trap for a load if all since that is quiet. A
-// larger word asks again.
-let trap_later : bytes -> u32 -> u32 -> u32 :=
-  | b row at -> match get (b, row + 14) with
-    | 1 -> 0
-    | _ -> match at < cells.load4 b quiet_from with
-      | true  -> put (b, row + 14, 0)
-      | false -> put (b, row + 14, 2)
 
 // A shift by whole bytes. The count goes by the width.
 let shifted : bytes -> u32 -> u32 -> u32 :=
@@ -487,12 +389,6 @@ let moved : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             (cells.load b (from + 10)) address
         )
     )
-
-// mask * 2^n. A mask has at most 8 bits and n at most 7, so this cannot wrap.
-let times_of : u32 -> u32 -> u32 :=
-  | mask n -> match n with
-    | 0 -> mask
-    | _ -> times_of (mask * 2) (n - 1)
 
 let widened : bytes -> u32 -> u32 -> u32 :=
   | b at v -> match part b (at + 2) with
@@ -574,7 +470,7 @@ let search : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
 let apply : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v values found -> match v with
     | _ when v = values -> found
-    | _ -> match word_mark b v with
+    | _ -> match word_parts.word_mark b v with
       | 1 -> (
         let at      := stand.definition b v;
         let row     := record b v;
@@ -583,7 +479,7 @@ let apply : bytes -> u32 -> u32 -> u32 -> u32 :=
           | 3  -> 40
           | 15 -> 28
           | _  -> 41;
-        let _ := drop_below b at;
+        let _ := word_parts.drop_below b at;
         // Use the four bytes of this note for the address and load operation.
         let note := stand.note_place b at;
         let _    := cells.store b note address;
@@ -592,45 +488,5 @@ let apply : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _    := stand.shape b;
         apply b (v + 1) values (found + 1)
       )
+      | 3 -> apply b (v + 1) values (found + bytewise.note_words b v)
       | _ -> apply b (v + 1) values found
-
-// 1 for a word to read, 2 for a part of one, or 0.
-let word_mark : bytes -> u32 -> u32 :=
-  | b v -> match record b v with
-    | 0   -> 0
-    | row -> get (b, row + 15)
-
-// A load that could trap must stay in front of any intervening effect.
-let drop_below : bytes -> u32 -> u32 :=
-  | b at -> match code.operation b at with
-    | 19 -> drop b (at + 2)
-    | 11 -> drop b (at + 2)
-    | _  -> (
-      let _ := drop b (at + 2);
-      drop b (at + 4)
-    )
-
-let drop : bytes -> u32 -> u32 :=
-  | b place -> (
-    let v := operand b place;
-    match mask_of b v with
-      | 0 -> 0
-      | _ -> (
-        let at := stand.definition b v;
-        match code.operation b at with
-          | 27 -> drop_load b at v
-          | 28 -> drop_load b at v
-          | 40 -> drop_load b at v
-          | _  -> (
-            let _ := stand.mark_dead b v;
-            drop_below b at
-          )
-      )
-  )
-
-let drop_load : bytes -> u32 -> u32 -> u32 :=
-  | b at v -> match get (b, record b v + 14) with
-    | 0 -> 0
-    | _ -> match regroup.read_count b v with
-      | 1 -> stand.settle b at
-      | _ -> 0

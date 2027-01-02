@@ -182,6 +182,25 @@ In one block, `x < L1` followed by `x + d < L2` merges into `x < min(L1, L2 - d)
 - All part loads must dominate the combine with identical [memory state](#what-a-load-knows), and `< 65,536` pages (no wrap past `0`) or [addresses of 64 bits](bounds.md#words-of-64-bits), which do not wrap. What combines them has one reader. A load can have others, as where `fold` gives the top byte for `w ≫u 24`, and then it stays for them.
 - A part load is dropped if its full width is proven in-bounds, or if only checks, loads, and pure ops stand between it and the combined load in the same block (preserving trap behavior; checks already removed by `ranges` don't count). All lowerers support unaligned loads (may be slow on [Linux riscv64](../arch/riscv64/README.md)). With addresses of 64 bits only the second of these holds, and stores are not joined.
 
+## Bytes that a program compares with a word
+
+[bytewise.lyr](bytewise.lyr) runs inside `gather` and compares two, four or eight adjacent bytes at once where the whole is only asked for zero, by `= 0`, `≠ 0` or a switch with the one case `0`:
+
+```text
+x = (load8 a ⊕ c) | (load8 (a + 1) ⊕ d); x = 0      ==>  load16 a = c + 256 * d
+x = (load8 a ⊕ load8 p) | (load8 (a + 1) ⊕ load8 (p + 1)); x ≠ 0
+                                                    ==>  load16 a ≠ load16 p
+```
+
+- The bytes can stand in any order, with `⊕` or `≠`, with a `zext` around a part, or bare for the number 0. All of them have a number on the other side or all have a byte of one second run, whose sides can change. The lowest byte can have a value instead of a number if its [bits](bounds.md) show that it is below 256, and then up to three numbers follow it.
+- The loads obey the rules above: equal memory state at the comparison, `< 65,536` pages or addresses of 64 bits ([matched_wide.coda](../../tests/compiler/coda/graph/modules/matched_wide.coda)), no threads, and a load goes only if its trap stays in its place. If the `⊕`, `≠`, `|` or `zext` has another reader, all stays. If a load has one, only that load stays.
+- A number above 255 never equals a byte, and the word has no such number, so the bytes stay. So do three bytes, a gap, and a run with a store in it.
+- The comparison names two words that the writer makes, so [shorter.lyr](shorter.lyr) must not look through it for the switch behind it.
+
+[matched_bytes.coda](../../tests/compiler/coda/graph/modules/matched_bytes.coda) has what becomes a word ([result](../../tests/compiler/coda/graph/modules/matched_bytes_less.coda)) and [unmatched_bytes.coda](../../tests/compiler/coda/graph/modules/unmatched_bytes.coda) what stays, with [edits](../../tests/compiler/coda/graph/forwarding.txt) from one to the other and [calls](../../tests/compiler/coda/graph/data.txt).
+
+A chain of branches, `a[i] = c && a[i + 1] = d`, stays. It reads the second byte only behind a first one that matches, so one word would read bytes that the program may never read. That needs a `chk` in front of the chain that covers the whole word. Lyren's vectors have none: the test `i + 1 < len` is about a length, and nothing in the module says that `len` bytes stand behind the address. Three bytes at the end of the memory would trap where the chain answers. A chain over bytes that were all read in front of it would be sound, and no pass does that yet.
+
 ## Words that a program writes byte by byte
 
 [scatter.lyr](scatter.lyr) merges same-block consecutive low-byte stores of a word (via div/shift/mask/rem) into `store64` (8 bytes of an `i64`), `store32` (the first 4) or `store16` (first 2 of 2–3 bytes; [store_cells.coda](../../tests/compiler/coda/graph/modules/store_cells.coda)). The lower half `wrap w` and `w` itself count as one word, and a shorter store of an `i64` cuts the half off. The store names its word by a value number, which a literal does not have, so the `wrap` of a literal stays the word ([literal_cells.coda](../../tests/compiler/coda/graph/modules/literal_cells.coda)). A byte that was loaded also counts where the same loads made the word, so four bytes copied one by one become one load and one store ([wide_cells.coda](../../tests/compiler/coda/graph/modules/wide_cells.coda): `copied` joins, `beside` has a byte from another address and `changed` one from behind a store).
@@ -327,7 +346,7 @@ In the lowerer, [spans.lyr](../machine/spans.lyr) re-recognizes 64-bit pre-loop 
 | File(s) | Contents |
 | --- | --- |
 | [loads.lyr](loads.lyr), [copies.lyr](copies.lyr), [checks.lyr](checks.lyr), [stand.lyr](stand.lyr) | Memory states/dominating facts, copy/fill optimization, check merging/elision & dead loads, action/limit rewrites |
-| [gather.lyr](gather.lyr), [scatter.lyr](scatter.lyr) | Multi-byte/halfword load and store coalescing |
+| [gather.lyr](gather.lyr), [word_parts.lyr](word_parts.lyr), [bytewise.lyr](bytewise.lyr), [scatter.lyr](scatter.lyr) | Multi-byte/halfword load, comparison and store coalescing |
 | [ahead.lyr](ahead.lyr), [even.lyr](even.lyr), [fast.lyr](fast.lyr) | Pre-loop check hoisting, affine induction tracking, loop cloning |
 
 Test modules `loads`, `reread`, `rechecked`, `unread_loads`, and `ahead` live in [suite passes](../../tests/compiler/coda/graph/README.md#passes).
