@@ -1,0 +1,598 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.(proof.numbers.(at_most, at_least), proof.path.(cong, symm, trans))
+let env.cases.(or, left, right, void, absurd, by_cases)
+
+// Type safety for the typed arithmetic expressions of Pierce (Types and Programming
+// Languages, chapter 8): booleans, numbers, a test, and the successor, predecessor and
+// zero test of a number. A term that has a type is a value or takes a step (progress),
+// and a step keeps the type (preservation). So a run of such a term never gets stuck,
+// while succ true is stuck and has no type. The steps are also determined, so a term
+// runs to at most one value. A checker that rules out errors at run time for a larger
+// language shows the same two properties of its rules.
+
+// The terms: true, false, if s then t else u, 0, succ t, pred t and iszero t.
+let {pub} term : type 0 := (
+  | yes
+  | no
+  | zero
+  | cond   (term, term, term)
+  | succ   term
+  | pred   term
+  | iszero term
+)
+
+// The types Bool and Nat.
+let {pub} ty : type 0 := (
+  | boolean
+  | number
+)
+
+// The constructor of a term as a number.
+let {pub} shape : term -> nat := elim (| (t : term) -> nat) 0 1 2 (
+  | (x : (term, term, term)) (a b c : nat) -> 3
+) (| (t : term) (n : nat) -> 4) (| (t : term) (n : nat) -> 5) (
+  | (t : term) (n : nat) -> 6
+)
+
+// The numeric values 0, succ 0, succ (succ 0) and so on.
+let {pub} numeric : term -> type 0 := elim (| (t : term) -> type 0) void void (0 ≤ 0) (
+  | (x : (term, term, term)) (a b c : type 0) -> void
+) (| (t : term) (r : type 0) -> r) (| (t : term) (r : type 0) -> void) (
+  | (t : term) (r : type 0) -> void
+)
+
+// The values: true, false and the numeric values.
+let {pub} value : term -> type 0 := elim (
+  | (t : term) -> type 0
+) (0 ≤ 0) (0 ≤ 0) (0 ≤ 0) (
+  | (x : (term, term, term)) (a b c : type 0) -> void
+) (
+  | (t : term) (r : type 0) -> numeric t
+) (| (t : term) (r : type 0) -> void) (| (t : term) (r : type 0) -> void)
+
+// One step of evaluation (figures 3-1 and 3-2 of the book).
+let {pub} step : term -> term -> type 0 := (
+  | if_yes    {t u : term} : step (cond (yes, t, u)) t
+  | if_no     {t u : term} : step (cond (no,  t, u)) u
+  | if_step   {s r t u : term} (step s r) : step (cond (s, t, u)) (cond (r, t, u))
+  | succ_step {s r : term} (step s r) : step (succ s) (succ r)
+  | pred_zero : step (pred zero) zero
+  | pred_succ {v : term} (numeric v) : step (pred (succ v)) v
+  | pred_step {s r : term} (step s r) : step (pred s) (pred r)
+  | zero_yes : step (iszero zero) yes
+  | zero_no   {v : term} (numeric v) : step (iszero (succ v)) no
+  | zero_step {s r : term} (step s r) : step (iszero s) (iszero r)
+)
+
+// The typing rules (figures 8-1 and 8-2).
+let {pub} typed : term -> ty -> type 0 := (
+  | t_yes : typed yes boolean
+  | t_no : typed no boolean
+  | t_zero : typed zero number
+  | t_cond {s t u : term} {a : ty} (typed s boolean, typed t a, typed u a) :
+    typed (cond (s, t, u)) a
+  | t_succ   {t : term} (typed t number) : typed (succ   t) number
+  | t_pred   {t : term} (typed t number) : typed (pred   t) number
+  | t_iszero {t : term} (typed t number) : typed (iszero t) boolean
+)
+
+// What a type of t needs: the premises of its rule (the inversion lemma, 8.2.2).
+let {pub} needs : term -> ty -> type 0 := elim (
+  | (t : term) -> ty -> type 0
+) (| a -> a = boolean) (| a -> a = boolean) (| a -> a = number) (
+  | (x : (term, term, term)) (p q r : ty -> type 0) (a : ty) -> (
+    typed x.0 boolean,
+    typed x.1.0 a,
+    typed x.1.1 a,
+  )
+) (| (t : term) (p : ty -> type 0) (a : ty) -> (a = number, typed t number)) (
+  | (t : term) (p : ty -> type 0) (a : ty) -> (a = number, typed t number)
+) (| (t : term) (p : ty -> type 0) (a : ty) -> (a = boolean, typed t number))
+
+let {pub} inversion : ∀ (t : term) (a : ty) -> typed t a -> needs t a := opaque
+  | t a d ->
+    elim (| (t : term) (a : ty) (d : typed t a) -> needs t a) refl refl refl (
+      | {s t u : term} {a : ty} (p : (typed s boolean, typed t a, typed u a))
+        (h : needs s boolean) (k : needs t a) (l : needs u a) -> p
+    ) (| {t : term} (p : typed t number) (h : needs t number) -> (refl, p)) (
+      | {t : term} (p : typed t number) (h : needs t number) -> (refl, p)
+    ) (| {t : term} (p : typed t number) (h : needs t number) -> (refl, p)) d
+
+// A type that equals another one.
+let cast : ∀ (t : term) (a b : ty) -> a = b -> typed t b -> typed t a := opaque
+  | t a b e d -> elim (| (c : ty) (q : a = c) -> typed t c -> typed t a) (| d -> d) e d
+
+// Bool is not Nat.
+let kinds : ty -> nat := elim (| (a : ty) -> nat) 0 1
+
+let distinct : boolean = number -> void :=
+  | e -> at_least (cong kinds e)
+
+// A value of type Bool is true or false, and one of type Nat is numeric (canonical
+// forms, 8.3.1).
+let {pub} booleans :
+  ∀ (t : term) -> typed t boolean -> value t -> or (t = yes) (t = no) := opaque elim (
+    | (t : term) -> typed t boolean -> value t -> or (t = yes) (t = no)
+  ) (| d v -> left refl) (| d v -> right refl) (
+    | d v -> absurd (or (zero = yes) (zero = no)) (distinct (inversion zero boolean d))
+  ) (| x a b c d v -> absurd (or (cond x = yes) (cond x = no)) v) (
+    | r h d v ->
+      absurd (or (succ r = yes) (succ r = no)) (
+        distinct (inversion (succ r) boolean d).0
+      )
+  ) (| r h d v -> absurd (or (pred r = yes) (pred r = no)) v) (
+    | r h d v -> absurd (or (iszero r = yes) (iszero r = no)) v
+  )
+
+let {pub} numbers : ∀ (t : term) -> typed t number -> value t -> numeric t :=
+  opaque elim (
+    | (t : term) -> typed t number -> value t -> numeric t
+  ) (
+    | d v -> distinct (symm (inversion yes number d))
+  ) (
+    | d v -> distinct (symm (inversion no number d))
+  ) (| d v -> v) (| x a b c d v -> v) (| t r d v -> v) (| t r d v -> v) (| t r d v -> v)
+
+// t takes a step.
+let {pub} moves : term -> type 0 :=
+  | t -> (r : term, step t r)
+
+// A test of a boolean value takes a step, as do pred and iszero of a numeric one.
+let by_test :
+  ∀ (s t u : term) -> typed s boolean -> value s -> moves (cond (s, t, u)) := opaque
+    | s t u ->
+      elim (
+        | (s : term) -> typed s boolean -> value s -> moves (cond (s, t, u))
+      ) (| d v -> (t, if_yes)) (| d v -> (u, if_no)) (
+        | d v ->
+          absurd (moves (cond (zero, t, u))) (distinct (inversion zero boolean d))
+      ) (| x a b c d v -> absurd (moves (cond (cond x, t, u))) v) (
+        | r h d v ->
+          absurd (moves (cond (succ r, t, u))) (
+            distinct (inversion (succ r) boolean d).0
+          )
+      ) (| r h d v -> absurd (moves (cond (pred r, t, u))) v) (
+        | r h d v -> absurd (moves (cond (iszero r, t, u))) v
+      ) s
+
+let by_pred : ∀ (s : term) -> typed s number -> value s -> moves (pred s) :=
+  opaque elim (| (s : term) -> typed s number -> value s -> moves (pred s)) (
+    | d v -> absurd (moves (pred yes)) (distinct (symm (inversion yes number d)))
+  ) (
+    | d v -> absurd (moves (pred no)) (distinct (symm (inversion no number d)))
+  ) (| d v -> (zero, pred_zero)) (
+    | x a b c d v -> absurd (moves (pred (cond x))) v
+  ) (| r h d v -> (r, pred_succ v)) (| r h d v -> absurd (moves (pred (pred r))) v) (
+    | r h d v -> absurd (moves (pred (iszero r))) v
+  )
+
+let by_zero : ∀ (s : term) -> typed s number -> value s -> moves (iszero s) :=
+  opaque elim (| (s : term) -> typed s number -> value s -> moves (iszero s)) (
+    | d v -> absurd (moves (iszero yes)) (distinct (symm (inversion yes number d)))
+  ) (
+    | d v -> absurd (moves (iszero no)) (distinct (symm (inversion no number d)))
+  ) (| d v -> (yes, zero_yes)) (
+    | x a b c d v -> absurd (moves (iszero (cond x))) v
+  ) (| r h d v -> (no, zero_no v)) (| r h d v -> absurd (moves (iszero (pred r))) v) (
+    | r h d v -> absurd (moves (iszero (iszero r))) v
+  )
+
+// A term with a type is a value or takes a step (progress, Pierce 8.3.2).
+let {pub} progress : ∀ (t : term) (a : ty) -> typed t a -> or (value t) (moves t) :=
+  opaque
+    | t a d ->
+      elim (
+        | (t : term) (a : ty) (d : typed t a) -> or (value t) (moves t)
+      ) (left refl) (left refl) (left refl) (
+        | {s t u : term} {a : ty} (p : (typed s boolean, typed t a, typed u a))
+          (h : or (value s) (moves s)) (k : or (value t) (moves t))
+          (l : or (value u) (moves u)) ->
+            elim (
+              | (c : or (value s) (moves s)) ->
+                or (value (cond (s, t, u))) (moves (cond (s, t, u)))
+            ) (| v -> right (by_test s t u p.0 v)) (
+              | g -> right (cond (g.0, t, u), if_step g.1)
+            ) h
+      ) (
+        | {t : term} (p : typed t number) (h : or (value t) (moves t)) ->
+          elim (
+            | (c : or (value t) (moves t)) -> or (value (succ t)) (moves (succ t))
+          ) (| v -> left (numbers t p v)) (| g -> right (succ g.0, succ_step g.1)) h
+      ) (
+        | {t : term} (p : typed t number) (h : or (value t) (moves t)) ->
+          elim (
+            | (c : or (value t) (moves t)) -> or (value (pred t)) (moves (pred t))
+          ) (| v -> right (by_pred t p v)) (| g -> right (pred g.0, pred_step g.1)) h
+      ) (
+        | {t : term} (p : typed t number) (h : or (value t) (moves t)) ->
+          elim (
+            | (c : or (value t) (moves t)) -> or (value (iszero t)) (moves (iszero t))
+          ) (| v -> right (by_zero t p v)) (| g -> right (iszero g.0, zero_step g.1)) h
+      ) d
+
+// A step keeps the type (preservation, Pierce 8.3.3).
+let {pub} preservation :
+  ∀ (t r : term) -> step t r -> ∀ (a : ty) -> typed t a -> typed r a := opaque
+    | t r k ->
+      elim (| (t r : term) (k : step t r) -> ∀ (a : ty) -> typed t a -> typed r a) (
+        | {t u : term} (a : ty) (d : typed (cond (yes, t, u)) a) ->
+          (inversion (cond (yes, t, u)) a d).1.0
+      ) (
+        | {t u : term} (a : ty) (d : typed (cond (no, t, u)) a) ->
+          (inversion (cond (no, t, u)) a d).1.1
+      ) (
+        | {s r t u : term} (k : step s r) (h : ∀ (a : ty) -> typed s a -> typed r a)
+          (a : ty) (d : typed (cond (s, t, u)) a) ->
+            t_cond (
+              h boolean (inversion (cond (s, t, u)) a d).0,
+              (inversion (cond (s, t, u)) a d).1.0,
+              (inversion (cond (s, t, u)) a d).1.1,
+            )
+      ) (
+        | {s r : term} (k : step s r) (h : ∀ (a : ty) -> typed s a -> typed r a)
+          (a : ty) (d : typed (succ s) a) ->
+            cast (succ r) a number (inversion (succ s) a d).0 (
+              t_succ (h number (inversion (succ s) a d).1)
+            )
+      ) (
+        | (a : ty) (d : typed (pred zero) a) ->
+          cast zero a number (inversion (pred zero) a d).0 t_zero
+      ) (
+        | {v : term} (m : numeric v) (a : ty) (d : typed (pred (succ v)) a) ->
+          cast v a number (
+            inversion (pred (succ v)) a d
+          ).0 (inversion (succ v) number (inversion (pred (succ v)) a d).1).1
+      ) (
+        | {s r : term} (k : step s r) (h : ∀ (a : ty) -> typed s a -> typed r a)
+          (a : ty) (d : typed (pred s) a) ->
+            cast (pred r) a number (inversion (pred s) a d).0 (
+              t_pred (h number (inversion (pred s) a d).1)
+            )
+      ) (
+        | (a : ty) (d : typed (iszero zero) a) ->
+          cast yes a boolean (inversion (iszero zero) a d).0 t_yes
+      ) (
+        | {v : term} (m : numeric v) (a : ty) (d : typed (iszero (succ v)) a) ->
+          cast no a boolean (inversion (iszero (succ v)) a d).0 t_no
+      ) (
+        | {s r : term} (k : step s r) (h : ∀ (a : ty) -> typed s a -> typed r a)
+          (a : ty) (d : typed (iszero s) a) ->
+            cast (iszero r) a boolean (inversion (iszero s) a d).0 (
+              t_iszero (h number (inversion (iszero s) a d).1)
+            )
+      ) k
+
+// A term has at most one type (Pierce 8.2.4).
+let {pub} unique : ∀ (t : term) (a b : ty) -> typed t a -> typed t b -> a = b := opaque
+  | t a b d ->
+    elim (
+      | (t : term) (a : ty) (d : typed t a) -> ∀ (b : ty) -> typed t b -> a = b
+    ) (| b e -> symm (inversion yes b e)) (| b e -> symm (inversion no b e)) (
+      | b e -> symm (inversion zero b e)
+    ) (
+      | {s t u : term} {a : ty} (p : (typed s boolean, typed t a, typed u a))
+        (h : ∀ (b : ty) -> typed s b -> boolean = b)
+        (k : ∀ (b : ty) -> typed t b -> a = b) (l : ∀ (b : ty) -> typed u b -> a = b)
+        (b : ty) (e : typed (cond (s, t, u)) b) ->
+          k b (inversion (cond (s, t, u)) b e).1.0
+    ) (
+      | {t : term} (p : typed t number) (h : ∀ (b : ty) -> typed t b -> number = b)
+        (b : ty) (e : typed (succ t) b) -> symm (inversion (succ t) b e).0
+    ) (
+      | {t : term} (p : typed t number) (h : ∀ (b : ty) -> typed t b -> number = b)
+        (b : ty) (e : typed (pred t) b) -> symm (inversion (pred t) b e).0
+    ) (
+      | {t : term} (p : typed t number) (h : ∀ (b : ty) -> typed t b -> number = b)
+        (b : ty) (e : typed (iszero t) b) -> symm (inversion (iszero t) b e).0
+    ) d b
+
+// Each numeric value is a value.
+let numeric_value : ∀ (t : term) -> numeric t -> value t := opaque elim (
+  | (t : term) -> numeric t -> value t
+) (| m -> refl) (| m -> refl) (| m -> m) (
+  | x a b c m -> m
+) (| t r m -> m) (| t r m -> m) (| t r m -> m)
+
+// Only cond, succ, pred and iszero take steps.
+let moving : ∀ (t r : term) -> step t r -> 3 ≤ shape t := opaque
+  | t r k ->
+    elim (
+      | (t r : term) (k : step t r) -> 3 ≤ shape t
+    ) (| {t u : term} -> refl) (| {t u : term} -> refl) (
+      | {s r t u : term} (k : step s r) (h : 3 ≤ shape s) -> refl
+    ) (
+      | {s r : term} (k : step s r) (h : 3 ≤ shape s) -> refl
+    ) refl (| {v : term} (m : numeric v) -> refl) (
+      | {s r : term} (k : step s r) (h : 3 ≤ shape s) -> refl
+    ) refl (| {v : term} (m : numeric v) -> refl) (
+      | {s r : term} (k : step s r) (h : 3 ≤ shape s) -> refl
+    ) k
+
+// A value takes no step (Pierce 3.5.7, for the whole language).
+let {pub} done : ∀ (t r : term) -> step t r -> value t -> void := opaque
+  | t r k ->
+    elim (
+      | (t r : term) (k : step t r) -> value t -> void
+    ) (| {t u : term} (v : void) -> v) (| {t u : term} (v : void) -> v) (
+      | {s r t u : term} (k : step s r) (h : value s -> void) (v : void) -> v
+    ) (
+      | {s r : term} (k : step s r) (h : value s -> void) (v : numeric s) ->
+        h (numeric_value s v)
+    ) (| v -> v) (| {v : term} (m : numeric v) (w : void) -> w) (
+      | {s r : term} (k : step s r) (h : value s -> void) (v : void) -> v
+    ) (| v -> v) (| {v : term} (m : numeric v) (w : void) -> w) (
+      | {s r : term} (k : step s r) (h : value s -> void) (v : void) -> v
+    ) k
+
+// The term below succ.
+let below : term -> term := elim (
+  | (t : term) -> term
+) zero zero zero (| x a b c -> zero) (| t r -> t) (| t r -> zero) (| t r -> zero)
+
+// What a step from t can reach.
+let follows : term -> term -> type 0 := elim (
+  | (t : term) -> term -> type 0
+) (| q -> void) (| q -> void) (| q -> void) (
+  | (x : (term, term, term)) (a b c : term -> type 0) (q : term) ->
+    or (shape x.0 = 0, q = x.1.0) (
+      or (shape x.0 = 1, q = x.1.1) (r : term, step x.0 r, q = cond (r, x.1.0, x.1.1))
+    )
+) (| (s : term) (a : term -> type 0) (q : term) -> (r : term, step s r, q = succ r)) (
+  | (s : term) (a : term -> type 0) (q : term) ->
+    or (shape s = 2, q = zero) (
+      or (numeric s, shape s = 4, q = below s) (r : term, step s r, q = pred r)
+    )
+) (
+  | (s : term) (a : term -> type 0) (q : term) ->
+    or (shape s = 2, q = yes) (
+      or (numeric s, shape s = 4, q = no) (r : term, step s r, q = iszero r)
+    )
+)
+
+// Each step from t is one of them.
+let following : ∀ (t q : term) -> step t q -> follows t q := opaque
+  | t q k ->
+    elim (
+      | (t q : term) (k : step t q) -> follows t q
+    ) (| {t u : term} -> left (refl, refl)) (
+      | {t u : term} -> right (left (refl, refl))
+    ) (
+      | {s r t u : term} (k : step s r) (h : follows s r) -> right (right (r, k, refl))
+    ) (
+      | {s r : term} (k : step s r) (h : follows s r) -> (r, k, refl)
+    ) (left (refl, refl)) (
+      | {v : term} (m : numeric v) -> right (left (m, refl, refl))
+    ) (
+      | {s r : term} (k : step s r) (h : follows s r) -> right (right (r, k, refl))
+    ) (left (refl, refl)) (
+      | {v : term} (m : numeric v) -> right (left (m, refl, refl))
+    ) (| {s r : term} (k : step s r) (h : follows s r) -> right (right (r, k, refl))) k
+
+// One step leads to one term (Pierce 3.5.4, for the whole language).
+let {pub} determined : ∀ (t r q : term) -> step t r -> step t q -> r = q := opaque
+  | t r q k ->
+    elim (| (t r : term) (k : step t r) -> ∀ (q : term) -> step t q -> r = q) (
+      | {t u : term} (q : term) (j : step (cond (yes, t, u)) q) ->
+        by_cases (t = q) (following (cond (yes, t, u)) q j) (| g -> symm g.1) (
+          | g ->
+            by_cases (t = q) g (| e -> absurd (t = q) (at_least e.0)) (
+              | e -> absurd (t = q) (moving yes e.0 e.1.0)
+            )
+        )
+    ) (
+      | {t u : term} (q : term) (j : step (cond (no, t, u)) q) ->
+        by_cases (u = q) (following (cond (no, t, u)) q j) (
+          | g -> absurd (u = q) (at_most g.0)
+        ) (
+          | g ->
+            by_cases (u = q) g (| e -> symm e.1) (
+              | e -> absurd (u = q) (moving no e.0 e.1.0)
+            )
+        )
+    ) (
+      | {s r t u : term} (k : step s r) (h : ∀ (q : term) -> step s q -> r = q)
+        (q : term) (j : step (cond (s, t, u)) q) ->
+          by_cases (cond (r, t, u) = q) (following (cond (s, t, u)) q j) (
+            | g -> absurd (cond (r, t, u) = q) (at_most g.0 + moving s r k)
+          ) (
+            | g ->
+              by_cases (cond (r, t, u) = q) g (
+                | e -> absurd (cond (r, t, u) = q) (at_most e.0 + moving s r k)
+              ) (
+                | e ->
+                  trans (
+                    cong (| (x : term) -> cond (x, t, u)) (h e.0 e.1.0)
+                  ) (symm e.1.1)
+              )
+          )
+    ) (
+      | {s r : term} (k : step s r) (h : ∀ (q : term) -> step s q -> r = q) (q : term)
+        (j : step (succ s) q) ->
+          trans (
+            cong (| (x : term) -> succ x) (
+              h (following (succ s) q j).0 (following (succ s) q j).1.0
+            )
+          ) (symm (following (succ s) q j).1.1)
+    ) (
+      | (q : term) (j : step (pred zero) q) ->
+        by_cases (zero = q) (following (pred zero) q j) (| g -> symm g.1) (
+          | g ->
+            by_cases (zero = q) g (| e -> absurd (zero = q) (at_least e.1.0)) (
+              | e -> absurd (zero = q) (moving zero e.0 e.1.0)
+            )
+        )
+    ) (
+      | {v : term} (m : numeric v) (q : term) (j : step (pred (succ v)) q) ->
+        by_cases (v = q) (following (pred (succ v)) q j) (
+          | g -> absurd (v = q) (at_most g.0)
+        ) (
+          | g ->
+            by_cases (v = q) g (| e -> symm e.1.1) (
+              | e -> absurd (v = q) (done (succ v) e.0 e.1.0 m)
+            )
+        )
+    ) (
+      | {s r : term} (k : step s r) (h : ∀ (q : term) -> step s q -> r = q) (q : term)
+        (j : step (pred s) q) ->
+          by_cases (pred r = q) (following (pred s) q j) (
+            | g -> absurd (pred r = q) (at_most g.0 + moving s r k)
+          ) (
+            | g ->
+              by_cases (pred r = q) g (
+                | e -> absurd (pred r = q) (done s r k (numeric_value s e.0))
+              ) (
+                | e -> trans (cong (| (x : term) -> pred x) (h e.0 e.1.0)) (symm e.1.1)
+              )
+          )
+    ) (
+      | (q : term) (j : step (iszero zero) q) ->
+        by_cases (yes = q) (following (iszero zero) q j) (| g -> symm g.1) (
+          | g ->
+            by_cases (yes = q) g (| e -> absurd (yes = q) (at_least e.1.0)) (
+              | e -> absurd (yes = q) (moving zero e.0 e.1.0)
+            )
+        )
+    ) (
+      | {v : term} (m : numeric v) (q : term) (j : step (iszero (succ v)) q) ->
+        by_cases (no = q) (following (iszero (succ v)) q j) (
+          | g -> absurd (no = q) (at_most g.0)
+        ) (
+          | g ->
+            by_cases (no = q) g (| e -> symm e.1.1) (
+              | e -> absurd (no = q) (done (succ v) e.0 e.1.0 m)
+            )
+        )
+    ) (
+      | {s r : term} (k : step s r) (h : ∀ (q : term) -> step s q -> r = q) (q : term)
+        (j : step (iszero s) q) ->
+          by_cases (iszero r = q) (following (iszero s) q j) (
+            | g -> absurd (iszero r = q) (at_most g.0 + moving s r k)
+          ) (
+            | g ->
+              by_cases (iszero r = q) g (
+                | e -> absurd (iszero r = q) (done s r k (numeric_value s e.0))
+              ) (
+                | e ->
+                  trans (cong (| (x : term) -> iszero x) (h e.0 e.1.0)) (symm e.1.1)
+              )
+          )
+    ) k q
+
+// Zero or more steps.
+let {pub} runs : term -> term -> type 0 := (
+  | stop {t : term} : runs t t
+  | more {t r q : term} (step t r, runs r q) : runs t q
+)
+
+// A run from a term with a type keeps the type and never gets stuck (Pierce 8.3).
+let {pub} safety :
+  ∀ (t r : term) (a : ty) ->
+    typed t a -> runs t r -> (typed r a, or (value r) (moves r)) := opaque
+      | t r a d m ->
+        elim (
+          | (t r : term) (m : runs t r) ->
+            typed t a -> (typed r a, or (value r) (moves r))
+        ) (| {t : term} (d : typed t a) -> (d, progress t a d)) (
+          | {t r q : term} (p : (step t r, runs r q))
+            (h : typed r a -> (typed q a, or (value q) (moves q))) (d : typed t a) ->
+              h (preservation t r p.0 a d)
+        ) m d
+
+// A run takes no step or starts with one.
+let starts : ∀ (t w : term) -> runs t w -> or (t = w) (z : term, step t z, runs z w) :=
+  opaque
+    | t w m ->
+      elim (
+        | (t w : term) (m : runs t w) -> or (t = w) (z : term, step t z, runs z w)
+      ) (| {t : term} -> left refl) (
+        | {t r q : term} (p : (step t r, runs r q))
+          (h : or (r = q) (z : term, step r z, runs z q)) -> right (r, p.0, p.1)
+      ) m
+
+// Values and runs along an equation.
+let value_at : ∀ (t w : term) -> t = w -> value w -> value t := opaque
+  | t w e v -> elim (| (z : term) (q : t = z) -> value z -> value t) (| x -> x) e v
+
+let runs_at : ∀ (r z w : term) -> r = z -> runs z w -> runs r w := opaque
+  | r z w e m -> elim (| (y : term) (q : r = y) -> runs y w -> runs r w) (| x -> x) e m
+
+// A term runs to at most one value (Pierce 3.5.11).
+let {pub} one_value :
+  ∀ (t v w : term) -> runs t v -> value v -> runs t w -> value w -> v = w := opaque
+    | t v w m x ->
+      elim (
+        | (t v : term) (m : runs t v) ->
+          value v -> ∀ (w : term) -> runs t w -> value w -> v = w
+      ) (
+        | {t : term} (x : value t) (w : term) (n : runs t w) (y : value w) ->
+          by_cases (t = w) (starts t w n) (| e -> e) (
+            | g -> absurd (t = w) (done t g.0 g.1.0 x)
+          )
+      ) (
+        | {t r v : term} (p : (step t r, runs r v))
+          (h : value v -> ∀ (w : term) -> runs r w -> value w -> v = w) (x : value v)
+          (w : term) (n : runs t w) (y : value w) ->
+            by_cases (v = w) (starts t w n) (
+              | e -> absurd (v = w) (done t r p.0 (value_at t w e y))
+            ) (| g -> h x w (runs_at r g.0 w (determined t r g.0 p.0 g.1.0) g.1.1) y)
+      ) m x w
+
+// A term is stuck if it is no value and takes no step.
+let {pub} stuck : term -> type 0 :=
+  | t -> (value t -> void, moves t -> void)
+
+let {pub} never_stuck :
+  ∀ (t r : term) (a : ty) -> typed t a -> runs t r -> stuck r -> void := opaque
+    | t r a d m g -> by_cases void (safety t r a d m).1 g.0 g.1
+
+// succ yes is stuck, and it has no type. So progress needs the types.
+let succ_yes : stuck (succ yes) := (
+  | v -> v,
+  | g -> moving yes (following (succ yes) g.0 g.1).0 (following (succ yes) g.0 g.1).1.0,
+)
+
+let untyped : ∀ (a : ty) -> typed (succ yes) a -> void :=
+  | a d -> distinct (symm (inversion yes number (inversion (succ yes) a d).1))
+
+// if iszero (pred (succ 0)) then succ 0 else 0 runs to succ 0 in three steps.
+let program : term := cond (iszero (pred (succ zero)), succ zero, zero)
+
+let program_typed : typed program number := t_cond (
+  t_iszero (t_pred (t_succ t_zero)),
+  t_succ t_zero,
+  t_zero,
+)
+
+let one_less : step (pred (succ zero)) zero := pred_succ refl
+
+let first : step program (cond (iszero zero, succ zero, zero)) := if_step (
+  zero_step one_less
+)
+
+let second : step (cond (iszero zero, succ zero, zero)) (cond (yes, succ zero, zero)) :=
+  if_step zero_yes
+
+let third : step (cond (yes, succ zero, zero)) (succ zero) := if_yes
+
+let program_runs : runs program (succ zero) := more (
+  first,
+  more (second, more (third, stop)),
+)
+
+let program_value : value (succ zero) := refl
+
+// A step back need not keep the type: if true then 0 else false steps to 0, which is a
+// number, but it has no type.
+let expands : step (cond (yes, zero, no)) zero := if_yes
+
+let not_expanded : ∀ (a : ty) -> typed (cond (yes, zero, no)) a -> void :=
+  | a d ->
+    distinct (
+      trans (
+        symm (inversion no a (inversion (cond (yes, zero, no)) a d).1.1)
+      ) (inversion zero a (inversion (cond (yes, zero, no)) a d).1.0)
+    )
