@@ -79,6 +79,15 @@ number of the old one comes back behind it.
 | `÷s`, `rems`, `≫s` | The unsigned rule where no operand has the first bit |
 | `zext`, `sext`, `wrap` | The low half. `zext (wrap x)` is `x` if the upper half of `x` is zero |
 
+In a module with addresses of 64 bits, `zext (w + k)` becomes `zext w + k` for a literal `k`
+below 2^24 if the greatest `w` on the way to there leaves room for it. An index has 32 bits, so
+only this brings the places of `xs[i]` and `xs[i + 1]` to one address and a distance, for
+[`share`](README.md), [`gather`](checks.md#bytes-that-make-a-word) and the displacements
+of the lowerers. Without the proof the sum stays in 32 bits: at `w = -1` the index is 0, and the
+one of 64 bits would lie 16 GiB further. In
+[wide_neighbors](../../tests/compiler/coda/graph/modules/wide_neighbors.coda), `too_far` asks
+for `i <u -1` and reads at `i + 2`, and it stays.
+
 A test learns something about the word that it reads and about what gave that word, but not
 about what else was made of it. So a test of a half word asks the word of 64 bits behind it
 again, also through an `&`: behind `x <u n` the test `wrap (x & 0xffffffff) <u n` is decided.

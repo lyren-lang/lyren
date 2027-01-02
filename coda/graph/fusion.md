@@ -4,7 +4,9 @@ The [fuse pass](fusion.lyr) finds one pair per function. Run it again
 to join more pairs. It accepts countdowns to zero and unsigned ascending
 loops with the same initial value, test and unit step. Each loop has one
 entry, one header and a single straight-line body. Its first input is the
-counter. A jump between them may repeat the initial literal.
+counter. A jump between them may repeat the initial literal. In a module
+with addresses of 64 bits only loops without a load or store go together,
+since the strides below are those of words of 32 bits.
 
 The second loop can read its own carried values and inputs available
 before the first loop. It cannot take the final state of the first one

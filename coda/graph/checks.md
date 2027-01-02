@@ -179,8 +179,8 @@ In one block, `x < L1` followed by `x + d < L2` merges into `x < min(L1, L2 - d)
 ## Bytes that make a word
 
 [`gather.lyr`](gather.lyr) merges little-endian `load8` chains or adjacent `load32` halves (joined by `or`/`add`/`xor`, shifted or multiplied by powers of two, any order; larger whole words replace smaller ones) into unaligned `load16`/`load32`/`load64` at the final combine point:
-- All part loads must dominate the combine with identical [memory state](#what-a-load-knows), and `< 65,536` pages (no wrap past `0`). What combines them has one reader. A load can have others, as where `fold` gives the top byte for `w ≫u 24`, and then it stays for them.
-- A part load is dropped if its full width is proven in-bounds, or if only checks, loads, and pure ops stand between it and the combined load in the same block (preserving trap behavior; checks already removed by `ranges` don't count). All lowerers support unaligned loads (may be slow on [Linux riscv64](../arch/riscv64/README.md)).
+- All part loads must dominate the combine with identical [memory state](#what-a-load-knows), and `< 65,536` pages (no wrap past `0`) or [addresses of 64 bits](bounds.md#words-of-64-bits), which do not wrap. What combines them has one reader. A load can have others, as where `fold` gives the top byte for `w ≫u 24`, and then it stays for them.
+- A part load is dropped if its full width is proven in-bounds, or if only checks, loads, and pure ops stand between it and the combined load in the same block (preserving trap behavior; checks already removed by `ranges` don't count). All lowerers support unaligned loads (may be slow on [Linux riscv64](../arch/riscv64/README.md)). With addresses of 64 bits only the second of these holds, and stores are not joined.
 
 ## Words that a program writes byte by byte
 
