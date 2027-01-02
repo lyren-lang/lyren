@@ -60,14 +60,15 @@ let main :=
 
 ```lyren full
 let env.core.(
-  effect.(attempt),
+  effect.(attempt, fail),
+  failure.(oom),
   mem.(alloc),
   result.(err, ok),
   text.(str, string),
 )
 let env.std.encoding.hex
 
-let read : str -> string / alloc :=
+let read : str -> string / alloc, fail oom :=
   | digits ->
     let text := with attempt hex.problem
       hex.text digits
@@ -76,7 +77,7 @@ let read : str -> string / alloc :=
       | err why  -> "[${digits}] ${hex.message why}"
 ```
 
-`hex.text` の型には `alloc` と `fail problem` が並んでいます．`with attempt hex.problem` で失敗を受け止めると，`match` で `ok` と `err` に分けて扱えます．両方の分岐で文字列を返すので，`read` の型に残るエフェクトは `alloc` だけです．
+`hex.text` の型には `alloc`，`fail problem`，`fail oom` が並んでいます．`with attempt hex.problem` で失敗を受け止めると，`match` で `ok` と `err` に分けて扱えます．このハンドラが受け持つのは `problem` だけなので，`read` の型には `alloc` と `fail oom` が残ります．`hex.message` で文を作るときもメモリを確保し，`oom` で失敗することがあります．
 
 入力の先頭を 0 として数えます．`48c3a` の最後の `a` は位置 4 にあり，対になる桁が位置 5 に必要です．`48 c3 a9` では次の桁が来るはずの位置 2 に空白があります．[テスト](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/cases.lyr)には `0x66` も登場します．先頭の 0 は読めますが，位置 1 の `x` で止まります．
 
