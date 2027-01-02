@@ -42,6 +42,8 @@ let env.package.graph.partial_sums
 
 let env.package.graph.totals
 
+let env.package.graph.records
+
 let env.package.graph.words
 
 let env.package.graph.affine
@@ -225,6 +227,10 @@ let shape_of : u32 -> u32 :=
 let lanes : bytes -> u32 :=
   | b -> 16 / cells.load b abreast.width
 
+// How many rounds a vector stands for. Some lanes of a record nobody asks for.
+let rounds_in : bytes -> u32 :=
+  | b -> lanes b / records.gap b
+
 // The two halves of a single stream are disjoint. Its accesses
 // advance by exactly one word per lane. A proof for two different
 // streams at 16 bytes would not imply the same at 32 bytes. A total
@@ -240,6 +246,7 @@ let paired : bytes -> bool :=
 // against the target budget. These estimates never discharge a guard.
 let factor : bytes -> u32 -> u32 :=
   | b h -> match stand.marked_loops b with
+    | _ when records.are_there b -> rounds_in b |> records.vectors
     | 5 -> 1
     | target -> (
       let latch  := cells.load b even.latch;
@@ -286,7 +293,12 @@ let head : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _    := open_head b h;
     let _    := each_total b follow (cells.load b totals.count);
     let left := rounds b;
-    let some := annex.pair b 16 (annex.number b (lanes b * copies - 1)) left;
+    // A vector of records ends where the field of one round more starts.
+    let more := match records.are_there b with
+      | true  -> 1
+      | false -> 0;
+    let few  := annex.number b (rounds_in b * copies + more - 1);
+    let some := annex.pair b 16 few left;
     let _    := match cells.load b totals.count with
       | 0 -> fast.back_or b h some
       | _ -> (
@@ -333,6 +345,8 @@ let step_of_total := (
   | set_out
   | follow
   | hand_on
+  | part
+  | whole
   | join
 )
 
@@ -365,7 +379,18 @@ let each_total : bytes -> step_of_total -> u32 -> u32 :=
         | join    -> (
           let read := 73 + 256 * shape_of (homes.type b v);
           let s    := cells.load b (row + 6);
-          each_lane b op (fast.now b v) read (lanes b) s |> fast.move b v
+          each_lane b op (fast.now b v) read (rounds_in b) s |> fast.move b v
+        )
+        // A turn of several vectors puts them together on their own, so the next turn only
+        // waits for the last step.
+        | part    -> (
+          let _ := fast.now b v |> cells.store b (row + 10);
+          cells.load b (row + 8) |> set_vector b v
+        )
+        | whole   -> (
+          let shape := 256 * shape_of (homes.type b v);
+          let turn  := cells.load b (row + 10);
+          fast.now b v |> annex.pair b (totals.shaped shape op) turn |> fast.move b v
         );
       each_total b which (k - 1)
     )
@@ -376,7 +401,7 @@ let each_lane : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> s
     | _ -> annex.single b read v
       |> annex.pair b op s
-      |> each_lane b op v (read + 2048) (left - 1)
+      |> each_lane b op v (read + 2048 * records.gap b) (left - 1)
 
 let turn : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b h first copies -> (
@@ -393,9 +418,16 @@ let turn : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _     := each_step b start (flow.first_value b n) upper;
         write_waiting b
       )
-      | _               -> groups b n 0 copies;
-    let _ := each_next b (flow.first_value b h) (fast.inputs_of b h) (copies * lanes b);
-    let _ := annex.put_cell b 23;
+      | _ when records.are_there b -> (
+        let count := cells.load b totals.count;
+        let _     := each_total b part count;
+        let _     := groups b n 0 copies;
+        each_total b whole count
+      )
+      | _                          -> groups b n 0 copies;
+    let all := copies * rounds_in b;
+    let _   := each_next b (flow.first_value b h) (fast.inputs_of b h) all;
+    let _   := annex.put_cell b 23;
     fast.edge b (first + 2) (flow.first_value b h) (fast.inputs_of b h)
   )
 

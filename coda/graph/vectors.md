@@ -77,7 +77,7 @@ When no loop takes a vector plan or [ordered fold](#ordered-word-folds), [slp.ly
 
 ### Loops in lanes
 
-[abreast.lyr](abreast.lyr) + [lanewise.lyr](lanewise.lyr) vectorize 2-block counted loops (header counts as in [`ahead`](checks.md#checks-in-front-of-a-loop); all header inputs step by literals or are [totals](#totals); all accesses are `ld32`/`st32` or `ld64`/`st64` advancing by exact width; allowed body ops: `+.`/`-.`/`×.`/`÷.`/`√`/`bits`/`fbits` or `+`/`-`/`×`(no `i64`)/`&`/`|`/`⊕`; no `div`/`rem` even if unused; skipped at 65,536 pages where wrap differs from vector trap). Skipped if [entry distance](checks.md#short-loops) rules out minimum trips (e.g., `n & 7 < 8`). Emits 4 blocks, or 5 with totals, before falling back to the scalar loop:
+[abreast.lyr](abreast.lyr) + [lanewise.lyr](lanewise.lyr) vectorize 2-block counted loops (header counts as in [`ahead`](checks.md#checks-in-front-of-a-loop); all header inputs step by literals or are [totals](#totals); all accesses are `ld32`/`st32` or `ld64`/`st64` advancing by exact width, or reads of [one field of a record](#a-field-of-each-record); allowed body ops: `+.`/`-.`/`×.`/`÷.`/`√`/`bits`/`fbits` or `+`/`-`/`×`(no `i64`)/`&`/`|`/`⊕`; no `div`/`rem` even if unused; skipped at 65,536 pages where wrap differs from vector trap). Skipped if [entry distance](checks.md#short-loops) rules out minimum trips (e.g., `n & 7 < 8`). Emits 4 blocks, or 5 with totals, before falling back to the scalar loop:
 1. **First:** Checks trips `≥ 8 + floor(alias_tests / 2)`.
 2. **Second:** Runs runtime alias checks and splats loop-invariant operands.
 3. **Head / Turn:** Vector loop using `ld128`/`vmul`/etc. (stores flush before next load or block end for batched [NaN checks](#one-nan); trapping runs may differ in written bytes).
@@ -106,6 +106,41 @@ rest (i, t):   jump h (i, s + lane.i32 t[0] + … + lane.i32 t[3])
 - Copies for a [target](#target-profiles) put one vector after the other into the same total. A loop with a total has no 256-bit pairs yet.
 
 [lane_totals.coda](../../tests/compiler/coda/graph/modules/lane_totals.coda) → [lane_totals_less.coda](../../tests/compiler/coda/graph/modules/lane_totals_less.coda) has nine loops that change, and [lane_totals_kept.coda](../../tests/compiler/coda/graph/modules/lane_totals_kept.coda) has twelve that must not. [vector_loops.txt](../../tests/compiler/coda/graph/vector_loops.txt) runs them with no rounds, around the least number of rounds, with each length of the tail, and up to the last word of the memory and past it.
+
+### A field of each record
+
+`xs[4 * i + 2]` goes on by sixteen bytes in each round and reads four of them. If all accesses
+of a loop step by two or by four words (two with `i64`), and the loop only puts what it reads
+into [totals](#totals), [records.lyr](records.lyr) takes it:
+
+- A vector starts at the field, so it has the field at lane 0 and at each second lane with two
+  words in a record. The lanes between them compute along, which nobody can tell since no
+  operation there traps. The last block joins only the lanes of the field. So there is no
+  shuffle, and a vector holds one record of four words or two of two.
+- The step of a record and that of a vector are two numbers. A turn has eight records in four
+  or eight vectors, sixteen bytes from each to the next, and the index goes on by eight.
+- Each vector would wait for the total of the one before it. So a turn starts with the word
+  that changes nothing, puts its own vectors together and then adds them to the total.
+- The last vector ends where the field of one record more would start, and the memory can end
+  in front of that. So a turn needs nine rounds that are left. The scalar loop reads the ninth,
+  so all bytes of the turn lie between two that the loop reads in any case.
+- A loop with a store stays, since a vector would write the other fields. So does one with two
+  different steps, with a body of more than 180 bytes, or in a module with threads, which could
+  write a word that only the vector reads.
+
+With fewer than sixteen rounds the scalar loop runs, which costs about 8 instructions for the
+question on x86-64. With 16 a call takes 82 instead of 90 for a sum of pairs, and with 100
+rounds 240 instead of 510 (counted in QEMU).
+
+| [#10889](https://github.com/lyren-lang/lyren/issues/10889) | Before | After |
+| --- | ---: | ---: |
+| Instructions on x86-64, in QEMU | 624.8 M | 346.7 M |
+| Instructions on an Apple M2 Max | 706.9 M | 417.1 M |
+| Cycles there, least of five runs | 180.1 M | 58.7 M |
+
+In [fields.coda](../../tests/compiler/coda/graph/modules/fields.coda) eight loops change and
+seven must not. [vector_loops.txt](../../tests/compiler/coda/graph/vector_loops.txt) runs them
+around each number of rounds above, up to the last word of the memory and past it.
 
 ### Independent integer sums on AArch64
 
