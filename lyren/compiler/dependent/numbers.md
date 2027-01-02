@@ -431,6 +431,13 @@ searches through a long prefix can still take quadratic work. Neither
 comparison allocates a shorter product, which could overwrite the
 live table.
 
+[Direct product comparisons](arithmetic.lyr) use the same counts without
+a table. Cancel identical leading factors first. If both remainders
+contain only fresh variables, record identity decides conversion.
+Comparing `x^n*y^n` with `y^n*x^n` then takes linear work and no new
+arena records. If either remainder contains a call or projection, keep
+[removing one convertible factor](products.lyr) at a time.
+
 For an order with just a bare product or one scaled factor and a
 constant on the left, [scan the right sum](products.lyr) in tail calls.
 Find a sufficient coefficient, then check any positive constant. No
