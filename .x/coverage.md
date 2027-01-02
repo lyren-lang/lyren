@@ -163,14 +163,16 @@ The report also shows the full staging directory size, with a breakdown in
 `native-tools-kib.txt`. The checks workflow runs the offline CLI checks and
 the manifest, linker, native test and WASI suites with this same package.
 
-A boot also writes the bytes of every executable of the package beside its
-limit in [tool_sizes.lyr](tool_sizes.lyr) to `workspace-tools.sizes.tsv`. A tool
-above its limit gets one line on standard error, which names the tool, its size and the
-limit. The boot goes on, and the job `check` fails. So a pull request that makes a
-tool much larger shows it before the merge, and two that meet on main stop no boot. Raise the limit in the change that needs the room, and say there
-what the bytes are for. A new tool needs a row. A row whose tool is gone stops the
-boot too. The report shows the same rows. It runs on Linux, so the images of the Mac have
-no limit.
+A Linux x86-64 boot writes the size, limit and name of each executable to
+`workspace-tools.sizes.tsv`. The first two columns count bytes. The limits in
+[tool_sizes.lyr](tool_sizes.lyr) count KiB. Add a row for a new tool and
+remove it when the tool goes away. A missing tool stops the boot.
+
+For each tool above its limit the boot prints a warning and continues.
+The job `check` fails and the report shows the same rows. Follow the
+[checks before pushing](ci/README.md#choose-checks-before-pushing) to
+catch an increase locally. Keep the tool within its existing limit.
+The macOS boot skips this table.
 
 The optional Rust benchmark records the compiler version in `compare.log` when
 available.

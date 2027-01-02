@@ -71,6 +71,22 @@ lane. On a Mac, select the corresponding
 [Darwin suite](../../tests/compiler/darwin/README.md#run-it) by name.
 Record any coverage left to Actions, including Linux-only suites.
 
+When a change can affect executable sizes, rebuild on Linux x86-64 and
+check the [size table](../coverage.md#ci-report-driver). A successful boot
+can still leave a tool above its limit. From the root in Bash, run
+
+```bash
+./x boot --jobs 1 &&
+driver=$(cat .work/boot-path) &&
+awk '$1 > $2 { print; over = 1 } END { exit (!NR || over) }' \
+  "${driver%/lyr}/workspace-tools.sizes.tsv"
+```
+
+Each printed row gives the size in bytes, the limit in bytes and the tool.
+Reduce the generated code until it fits. The macOS boot omits this table.
+On a Mac, measure the affected Linux x86-64 executables against the
+[limits in KiB](../tool_sizes.lyr) and confirm the Linux boot in Actions.
+
 ## Keep a run short
 
 The times below are mostly of machines with 32 processors. Since 31 December 2026 the
