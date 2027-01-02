@@ -83,7 +83,10 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
    [requests.lyr](requests.lyr) implements the free-list heap of boxes and vecs
    (`rt_req_alloc`, `rt_req_free`, and `rt_req_class` from
    [request_classes.lyr](request_classes.lyr)), blocks of a wider alignment, and
-   the pages of the module. [pages.lyr](pages.lyr) has the [large blocks](programs.md#large-blocks)
+   the pages of the module. A native [file view](native_maps.lyr) needs a request
+   block even when the program allocates no boxes or vecs. An empty file still
+   needs space for its view.
+   [pages.lyr](pages.lyr) has the [large blocks](programs.md#large-blocks)
    of a program, which are runs of units of 16 KiB. [pages_rt.lyr](pages_rt.lyr) takes, joins
    and gives back these runs, and [buffers_rt.lyr](buffers_rt.lyr) lets the buffer of a vec
    grow, where it is if the memory behind it is free. `vec.shrink` gives the end of a block
