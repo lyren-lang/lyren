@@ -47,7 +47,9 @@ and its second one takes it from `x` to `succ x`.
   per constructor, in the order of the declaration, and the element.
 - **Method.** Without a payload it is a value of `p c`. Otherwise it takes the
   payload and then one hypothesis for each component of the type itself, from
-  left to right. A wrong method is a type mismatch (E37).
+  left to right. A wrong method is a type mismatch (E37). If an input has a wrong type, the
+  error points at that type, as in
+  [PRF.SUM.167](../../.x/tests/evidence/sums/functions.lyr).
 - **Computation.** At a constructor an induction becomes its method. The
   kernel reduces it by the same rule when it replays a call.
 - **Large elimination.** A motive can give a universe, as in
