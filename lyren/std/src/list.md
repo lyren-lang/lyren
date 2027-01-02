@@ -6,9 +6,19 @@
 so a program builds one and takes it apart as any sum of its own. The functions are
 for the loops that would be written again and again.
 
+[The voter list](../../../tests/full/list/voters.lyr) imports its stages by name.
+The filter and the sort keep the element type, so `map .name` can read each
+person's name. The last stage folds the names into a single string.
+
 ```text
 $ cat voters.lyr
-let env.std.(cmp.(by, texts, then, words), list, list.(cons, nil))
+let env.core.(
+  bool.(bool),
+  mem.(ref),
+  num.(u32),
+  text.(string),
+)
+let env.std.(cmp.(by, texts, then, words), list.(cons, filter, fold, map, nil, sort))
 
 let person := (
   name : string,
@@ -17,15 +27,16 @@ let person := (
 
 let main :=
   | () -> (
-    let mio := person (name := "Mio", age := 31);
-    let ada := person (name := "Ada", age := 17);
-    let leo := person (name := "Leo", age := 19);
-    let eve := person (name := "Eve", age := 31);
-    cons (mio, cons (ada, cons (leo, cons (eve, nil))))
-      |> list.filter adult
-      |> list.sort by_age
-      |> list.map (| (p : person) -> p.name)
-      |> list.fold (| (line : string) (name : string) -> "${line} ${name}") "voters:"
+    let mio  := person (name := "Mio", age := 31);
+    let ada  := person (name := "Ada", age := 17);
+    let leo  := person (name := "Leo", age := 19);
+    let eve  := person (name := "Eve", age := 31);
+    let rest := cons (leo, cons (eve, nil));
+    cons (mio, cons (ada, rest))
+      |> filter adult
+      |> sort by_age
+      |> map .name
+      |> fold (| line name -> "${line} ${name}") "voters:"
   )
 
 let adult : ref person -> bool :=
@@ -36,7 +47,7 @@ let by_age :=
   words
     |> by (| (p : ref person) -> p.age)
     |> then (texts |> by (| (p : ref person) -> string.view p.name))
-$ lyr exec voters.lyr
+$ lyr exec --interpret voters.lyr
 value "voters: Leo Eve Mio"
 ```
 
