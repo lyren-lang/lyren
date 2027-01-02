@@ -262,8 +262,9 @@ evaluator compares the head. The direct Coda path and the generator also make th
 for the arguments of the type, see `des_instance` in
 [destructors.lyr](../coda/destructors.lyr) and `destructor_for` in
 [owners.lyr](../generate/owners.lyr). A record like `node a` that holds an
-`option (box (node a))` may have one too, which only the evaluator runs so far
-([MEM.OWN.422](../.x/tests/ownership/owners/generic_destructors.lyr)). A sum has none. See
+`option (box (node a))` or a `vec (node a)` may have one too, see
+[MEM.OWN.422](../.x/tests/ownership/owners/generic_destructors.lyr) and
+[423–430](../.x/tests/ownership/owners/recursive_destructors.lyr). A sum has none. See
 [MEM.OWN.407–418](../.x/tests/ownership/owners/generic_destructors.lyr).
 
 A field moves out of a local whose type can hold a loan if the field itself cannot, as

@@ -1,0 +1,313 @@
+// MEM.OWN - 26, Destruction. The destructor of a record that leads back to itself runs for
+// each record of a chain before the fields of that end, the last one first. What the
+// destructor takes does not end again.
+
+// Each link of the chain runs the destructor and then ends its own fields, last first.
+let chain_of_boxes := (
+  id := "MEM.OWN.423",
+  source := raw """
+    let node :=
+      | a -> (next : option (box (node a)), v : box u32, w : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | (box 2) -> log "closed 2"
+      | _       -> log "closed 3"
+
+    let drop : node a -> () / log :=
+      | s -> close s.v
+
+    let main : () -> () / log, alloc, state, fail oom :=
+      | () -> (
+        let all : vec (node bool) := mut (vec.empty ());
+        let _ := vec.push (node (next := none, v := box 1, w := box true)) all;
+        match vec.pop all with
+          | none   -> ()
+          | some a -> (
+            let _ := vec.push (
+              node (next := some (box a), v := box 2, w := box true)
+            ) all;
+            match vec.pop all with
+              | none   -> ()
+              | some b -> (
+                let s := node (next := some (box b), v := box 3, w := box true);
+                log "made"
+              )
+          )
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("made", "closed 3", "closed 2", "closed 1"),
+    native := pass,
+  ),
+)
+
+// The same where a vec holds the next one.
+let chain_of_vecs := (
+  id := "MEM.OWN.424",
+  source := raw """
+    let node :=
+      | a -> (next : vec (node a), v : box u32, w : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | (box 2) -> log "closed 2"
+      | _       -> log "closed 3"
+
+    let drop : node a -> () / log :=
+      | s -> close s.v
+
+    let main :=
+      | () -> (
+        let none_left : vec (node bool) := vec.empty ();
+        let last      : vec (node bool) := mut (vec.empty ());
+        let _ := vec.push (node (next := none_left, v := box 1, w := box true)) last;
+        let more : vec (node bool) := mut (vec.empty ());
+        let _ := vec.push (node (next := last, v := box 2, w := box true)) more;
+        let s : node bool := node (next := more, v := box 3, w := box true);
+        log "made"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("made", "closed 3", "closed 2", "closed 1"),
+    native := pass,
+  ),
+)
+
+// Each argument has a chain of its own in one program, also one that owns something.
+let chain_for_each_argument := (
+  id := "MEM.OWN.425",
+  source := raw """
+    let node :=
+      | a -> (next : vec (node a), v : box u32, w : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | (box 2) -> log "closed 2"
+      | _       -> log "closed 3"
+
+    let drop : node a -> () / log :=
+      | s -> close s.v
+
+    let main :=
+      | () -> (
+        let no_bool : vec (node bool) := vec.empty ();
+        let bools   : vec (node bool) := mut (vec.empty ());
+        let _ := vec.push (node (next := no_bool, v := box 1, w := box true)) bools;
+        let s      : node bool := node (next := bools, v := box 2, w := box true);
+        let no_box : vec (node (box u32)) := vec.empty ();
+        let boxes  : vec (node (box u32)) := mut (vec.empty ());
+        let _ := vec.push (
+          node (next := no_box, v := box 3, w := box (box (u32 7)))
+        ) boxes;
+        let t : node (box u32) := node (
+          next := boxes,
+          v    := box 1,
+          w    := box (box (u32 8)),
+        );
+        log "made"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("made", "closed 1", "closed 3", "closed 2", "closed 1"),
+    native := pass,
+  ),
+)
+
+// The argument has a destructor of its own, which runs once behind that of each record.
+let chain_of_owners := (
+  id := "MEM.OWN.426",
+  source := raw """
+    let {pub} file := new u32
+
+    let {pub} drop : file -> () / log :=
+      | _ -> log "file"
+
+    let env.module := env.demo.files
+
+    let env.demo.files.(file)
+
+    let node :=
+      | a -> (next : vec (node a), v : box u32, w : option a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | (box 2) -> log "closed 2"
+      | _       -> log "closed 3"
+
+    let drop : node a -> () / log :=
+      | s -> close s.v
+
+    let main :=
+      | () -> (
+        let none_left : vec (node file) := vec.empty ();
+        let last      : vec (node file) := mut (vec.empty ());
+        let _ := vec.push (
+          node (next := none_left, v := box 1, w := some (file 7))
+        ) last;
+        let s : node file := node (next := last, v := box 2, w := some (file 8));
+        log "made"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("made", "closed 2", "file", "closed 1", "file"),
+    native := pass,
+  ),
+)
+
+// Only one way through the body takes the box. On the other one it ends with the rest,
+// behind the next record, since it stands in front of that.
+let chain_taken_in_an_arm := (
+  id := "MEM.OWN.427",
+  source := raw """
+    let node :=
+      | a -> (v : box u32, next : vec (node a), k : bool, w : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | (box 2) -> log "closed 2"
+      | _       -> log "closed 3"
+
+    let drop : node a -> () / log :=
+      | s -> match s.k with
+        | true  -> close s.v
+        | false -> log "kept"
+
+    let main :=
+      | () -> (
+        let none_left : vec (node bool) := vec.empty ();
+        let last      : vec (node bool) := mut (vec.empty ());
+        let _ := vec.push (
+          node (v := box 1, next := none_left, k := true, w := box true)
+        ) last;
+        let more : vec (node bool) := mut (vec.empty ());
+        let _ := vec.push (
+          node (v := box 2, next := last, k := false, w := box true)
+        ) more;
+        let s : node bool := node (v := box 3, next := more, k := true, w := box true);
+        log "made"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("made", "closed 3", "kept", "closed 1"),
+    native := pass,
+  ),
+)
+
+// A failure ends the whole chain in the same order.
+let chain_unwound := (
+  id := "MEM.OWN.428",
+  source := raw """
+    let node :=
+      | a -> (next : vec (node a), v : box u32, w : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | (box 2) -> log "closed 2"
+      | _       -> log "closed 3"
+
+    let drop : node a -> () / log :=
+      | s -> close s.v
+
+    let main :=
+      | () ->
+        let _ := with attempt u32
+          let none_left : vec (node bool) := vec.empty ()
+          let last      : vec (node bool) := mut (vec.empty ())
+          let _ := vec.push (node (next := none_left, v := box 1, w := box true)) last
+          let s : node bool := node (next := last, v := box 2, w := box true)
+          fail (u32 4)
+          log "no"
+          drop s
+        log "caught"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 2", "closed 1", "caught"),
+    native := pass,
+  ),
+)
+
+// A write to the place of a boxed record ends the old one, and the scope the new one.
+let boxed_record_replaced := (
+  id := "MEM.OWN.429",
+  source := raw """
+    let node :=
+      | a -> (next : option (box (node a)), v : box u32, w : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | (box 2) -> log "closed 2"
+      | _       -> log "closed 3"
+
+    let drop : node a -> () / log :=
+      | s -> close s.v
+
+    let main : () -> () / log, alloc, state, fail oom :=
+      | () -> (
+        let all : vec (node bool) := mut (vec.empty ());
+        let _ := vec.push (node (next := none, v := box 1, w := box true)) all;
+        let _ := vec.push (node (next := none, v := box 2, w := box true)) all;
+        match (vec.pop all, vec.pop all) with
+          | (some b, some a) -> (
+            let place := mut (some (box b));
+            log "made";
+            place := some (box a);
+            log "end"
+          )
+          | _                -> ()
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("made", "closed 2", "end", "closed 1"),
+    native := pass,
+  ),
+)
+
+// A record without parameters that leads back to itself works the same way.
+let chain_without_parameters := (
+  id := "MEM.OWN.430",
+  source := raw """
+    let node := (
+      next : vec node,
+      v    : box u32,
+      w    : box bool,
+    )
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | (box 2) -> log "closed 2"
+      | _       -> log "closed 3"
+
+    let drop : node -> () / log :=
+      | s -> close s.v
+
+    let main :=
+      | () -> (
+        let none_left : vec node := vec.empty ();
+        let last      : vec node := mut (vec.empty ());
+        let _ := vec.push (node (next := none_left, v := box 1, w := box true)) last;
+        let s := node (next := last, v := box 2, w := box true);
+        log "made"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("made", "closed 2", "closed 1"),
+    native := pass,
+  ),
+)
