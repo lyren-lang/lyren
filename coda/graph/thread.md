@@ -169,3 +169,24 @@ median changes were −2.76% elapsed, −3.01% retired instructions and
 −2.79% cycles. The median cycle count fell at all eight placements in
 each run. Launching the original twice gave −0.07% elapsed and +0.05%
 cycles over both runs.
+
+## When to look for a bypass
+
+The ordinary edge survey counts arrivals from reachable blocks, including
+multiple edges of a switch. All verified edges to the same block supply
+the same number of arguments. A join that the bypass walk can change has
+at least two arrivals. It takes either one argument for a comparison or
+a tag and up to three more arguments. On the second arrival, remember
+whether this is possible. With no such arrival, skip the walk. This says
+nothing about whether the other requirements hold. The walk still checks
+all of them, in the same order.
+
+The flag uses the first tail slot of the list of hoisted literals. That
+list starts empty. Moving a literal can overwrite the flag only after a
+successful copy, which already rules out a bypass. The separate retest
+pass clears the tail slots after preparation. For any walk, once the
+last edge has been processed the address after it is unused.
+
+In [join_width](../../tests/compiler/coda/graph/modules/join_width.coda)
+only the four-argument join qualifies. The [report](../../tests/compiler/coda/graph/passes.txt)
+counts one change. See [the measurement](../../.x/bench/README.md#surveying-edges).

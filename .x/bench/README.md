@@ -96,6 +96,26 @@ Run each lowerer once per saved input, compare the objects, then take turns
 with `/usr/bin/time -l LOWERER < REQUEST > OBJECT`, one process at a time.
 Reverse the order each round. Check each object again before counting it.
 
+## Surveying edges
+
+On 2 January 2027 [thread](../../coda/graph/thread.md#when-to-look-for-a-bypass)
+started skipping the bypass walk when no join can use it. Run the two
+optimizers on identical copies of the optimizer itself. Use the same M2 Max
+and boot pipeline as in [planning frames](#planning-frames), building
+[coda/graph/optimize.files](../../coda/graph/optimize.files) from
+`09c2307680` and with the change. Save the base module just after lifting
+and again after `wide all`. Prefix each with `wide write thread` and LF.
+Compare output bytes after warmup and on each of seven alternating pairs.
+
+| Input bytes | Base instructions (millions) | With the change (millions) |
+| ---: | ---: | ---: |
+| 1,162,128 | 675.43 (673.19–676.35) | 670.70 (670.01–673.77) |
+| 852,004 | 521.96 (520.66–523.28) | 518.02 (516.65–520.90) |
+
+Both outputs matched their respective baseline. Each cell gives the median
+and range for the optimizer process. Cycle ranges overlapped on the busy
+host. Repeat elapsed times on a quiet machine.
+
 ## Timing the library and Are We Fast Yet
 
 The [heading writer](core/headings.lyr) supplies both timing tables, the

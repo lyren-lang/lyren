@@ -41,7 +41,10 @@ block with saved registers still requires the saves on the first visit.
 On 2 January 2027 [planning frames](../.x/bench/README.md#planning-frames)
 took fewer scans. Across twelve AWFY inputs the lowerers retired 1.60% fewer
 instructions for macOS arm64 and 1.27% fewer for Linux x86-64 on an M2 Max.
-All 24 objects stayed identical. Repeat wall times on a quiet host.
+All 24 objects stayed identical. In two runs of
+[thread on the optimizer](../.x/bench/README.md#surveying-edges) that day,
+skipping unnecessary edge walks cut median instruction counts by 0.70%
+and 0.75% with identical output. Repeat wall times on a quiet host.
 
 The example from [#6847](https://github.com/lyren-lang/lyren/issues/6847) now fits
 the retry table. In the [recorded runs](../.x/bench/retries.md#baseline), 17 matches

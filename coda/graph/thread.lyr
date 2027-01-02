@@ -35,9 +35,24 @@ let origin_block := entries + places.block_room
 
 let origin_edge  := origin_block + 4
 
-let most_reads   := 4
+// A verified edge has the arity of its target. Bypass needs at least
+// two arrivals and one to four arguments. The survey sees the second
+// arrival exactly once. retest clears hoist_tail after prepare.
+let has_join        := stand.hoist_tail
 
-let few_blocks   := 256
+let cell            := 2
+
+let edge_header     := cell + cell
+
+let most_inputs     := 4
+
+let arrivals_needed := 2
+
+let saturated       := 3
+
+let most_reads      := 4
+
+let few_blocks      := 256
 
 // Return how many edges pass blocks.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -45,7 +60,9 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _     := prepare b reached count values;
     let found := blocks b reached 0 0;
     match found with
-      | 0 when values < places.value_room -> try_bypass b reached 0 0
+      | 0 when values < places.value_room -> match get (b, has_join) with
+        | 0 -> 0
+        | _ -> try_bypass b reached 0 0
       | _                                 -> found
   )
 
@@ -54,6 +71,7 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
 let {pub} prepare : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values -> (
     let _   := detours.begin b;
+    let _   := put (b, has_join, 0);
     let _   := later_uses.begin b count values;
     let _   := cells.clear b entries (entries + count + count % 2);
     let _   := cells.clear b stand.hoist_head (stand.hoist_head + 2 * count);
@@ -92,13 +110,24 @@ let look_back : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := detours.forget b way;
       let t := cells.load b way;
       let _ := match get (b, entries + t) with
-        | 3 -> 3
+        | 1 -> (
+          let _ := match cells.load b (way + cell) with
+            | 0 -> 0
+            | n when most_inputs < n -> 0
+            | _                      -> put (b, has_join, 1);
+          put (b, entries + t, arrivals_needed)
+        )
+        | k when k = saturated -> k
         | k -> put (b, entries + t, k + 1);
       let _ := match flow.order b t < order with
         | true  -> 0
         | false -> set_weight b t 0;
-      let (following, rest) := code.next_edge b way left;
-      look_back b order following rest
+      match left with
+        | 1 -> 0
+        | _ -> (
+          let (following, rest) := code.next_edge b way left;
+          look_back b order following rest
+        )
     )
 
 let weight_of : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -152,20 +181,29 @@ let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b src way left count -> match left with
     | 0 -> count
     | _ -> (
-      let (following, rest) := code.next_edge b way left;
       let more := match get (b, weights + cells.load b way) with
         | 0 -> 0
         | _ when later_uses.is_full b -> 0
         | _                           -> hopeful b src way |> pass b src way count;
-      edges b src following rest (count + more)
+      match left with
+        | 1 -> count + more
+        | _ -> (
+          let (following, rest) := code.next_edge b way left;
+          edges b src following rest (count + more)
+        )
     )
 
+let guard_depth := 8
+
 let hopeful : bytes -> u32 -> u32 -> bool :=
-  | b src way -> match code.after_edge b way |> gives_number b (way + 4) with
-    | true  -> true
-    | false -> match 0 < cells.load b (way + 2) with
-      | true  -> detours.has_guard b entries src 8 true
-      | false -> false
+  | b src way -> match cells.load b (way + cell) with
+    | 0 -> false
+    | n -> (
+      let first := way + edge_header;
+      match gives_number b first (first + cell * n) with
+        | true  -> true
+        | false -> detours.has_guard b entries src guard_depth true
+    )
 
 let gives_number : bytes -> u32 -> u32 -> bool :=
   | b at stop -> match at with
@@ -189,19 +227,28 @@ let bypass_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b src way left found -> match left with
     | 0 -> found
     | _ -> (
-      let (following, rest) := code.next_edge b way left;
-      bypass_edge b src way + found |> bypass_edges b src following rest
+      let hits := match cells.load b (way + cell) with
+        | 0 -> found
+        | _ -> found + bypass_edge b src way;
+      match left with
+        | 1 -> hits
+        | _ -> (
+          let (following, rest) := code.next_edge b way left;
+          bypass_edges b src following rest hits
+        )
     )
 
 let {pub} bypass_edge : bytes -> u32 -> u32 -> u32 :=
   | b src way -> (
     let join := cells.load b way;
-    match true with
-      | _ when get (b, weights + join) = 0    -> 0
-      | _ when get (b, entries + join) < 2    -> 0
-      | _ when cells.load b (way + 2) = 1     -> bypass_join b src way join
-      | _ when cells.load b (way + 2) - 2 < 3 -> bypass_answer b way join
-      | _                                     -> 0
+    match get (b, weights + join) with
+      | 0 -> 0
+      | _ when get (b, entries + join) < arrivals_needed -> 0
+      | _ -> match cells.load b (way + cell) with
+        | 0 -> 0
+        | 1 -> bypass_join b src way join
+        | n when most_inputs < n -> 0
+        | _                      -> bypass_answer b way join
   )
 
 let bypass_join : bytes -> u32 -> u32 -> u32 -> u32 :=
