@@ -14,23 +14,47 @@ let env.std.text.rules.(
   substrings.(is_at, is_slice),
 )
 
+let path_mark : u32 := 1
+
+let tab : u32 := 9
+
+let line_feed : u32 := 10
+
+let carriage_return : u32 := 13
+
+let space : u32 := 32
+
+let double_quote : u32 := 34
+
+let open_paren : u32 := 40
+
+let close_paren : u32 := 41
+
+let slash : u32 := 47
+
+let backslash : u32 := 92
+
+let bar : u32 := 124
+
+let ascii_end : u32 := 127
+
 let {pub} skip : ref (slice u8) -> u32 -> u32 :=
   | b i when i < slice.len b -> (
-    match b[i] with
-      | 32 -> skip b (i + 1)
-      | 9  -> skip b (i + 1)
-      | 13 -> skip b (i + 1)
-      | _  -> i
+    match layout (u32 b[i]) with
+      | true  -> skip b (i + 1)
+      | false -> i
   )
   | _ i -> i
 
+let layout : u32 -> bool :=
+  | c when c = space ∨ c = tab ∨ c = carriage_return -> true
+  | _                                                -> false
+
 let {pub} trim : ref (slice u8) -> u32 -> u32 -> u32 :=
   | b start end when start < end ∧ end ≤ slice.len b -> (
-    match b[end - 1] with
-      | 32 -> trim b start (end - 1)
-      | 9  -> trim b start (end - 1)
-      | 13 -> trim b start (end - 1)
-      | _  -> end
+    match layout (u32 b[end - 1]) with
+      | true  -> trim b start (end - 1)
+      | false -> end
   )
   | _ _ end -> end
 
@@ -42,24 +66,24 @@ let {pub} mark_at : ref (slice u8) -> u32 :=
 // Every line consumed uses at least one byte.
 let mark_line : ref (slice u8) -> u32 -> u32 -> u32 :=
   | b i fuel when 0 < fuel ∧ i < slice.len b -> (
-    match b[i] with
-      | 0  -> i
-      | 1  -> i
-      | 10 -> mark_line b (i + 1) (fuel - 1)
-      | _  -> (
+    match u32 b[i] with
+      | 0 -> i
+      | c when c = path_mark -> i
+      | c when c = line_feed -> mark_line b (i + 1) (fuel - 1)
+      | _ -> (
         let end := line_stop b i;
         match end < slice.len b with
-          | true when b[end] = 10 -> mark_line b (end + 1) (fuel - 1)
-          | _                     -> end
+          | true when u32 b[end] = line_feed -> mark_line b (end + 1) (fuel - 1)
+          | _                                -> end
       )
   )
   | _ i _ -> i
 
 let {pub} line_stop : ref (slice u8) -> u32 -> u32 :=
-  | b i -> until_either 0 10 b i
+  | b i -> until_either 0 line_feed b i
 
 let {pub} field_stop : ref (slice u8) -> u32 -> u32 :=
-  | b i -> until_any 0 9 10 b i
+  | b i -> until_any 0 tab line_feed b i
 
 // Only comments and blank lines may precede a memory request. Leave
 // any trailing comment in the source when moving the request.
@@ -75,13 +99,13 @@ let {pub} memory_span : ref (slice u8) -> (u32, u32) :=
 // At the end return the position of the zero terminator or slice end.
 let visible : ref (slice u8) -> u32 -> u32 -> u32 -> (u32, u32) :=
   | _ pos line 0 -> (pos, line)
-  | b pos line fuel when pos < slice.len b ∧ decide_bool (b[pos] = 10) ->
+  | b pos line fuel when pos < slice.len b ∧ decide_bool (u32 b[pos] = line_feed) ->
     visible b (pos + 1) (line + 1) (fuel - 1)
   | b pos line fuel -> (
     let p := skip b pos;
     match p with
       | _ when slice.len b ≤ p           -> (p, line)
-      | _ when b[p] = 10                 -> visible b (p + 1) (line + 1) (fuel - 1)
+      | _ when u32 b[p] = line_feed      -> visible b (p + 1) (line + 1) (fuel - 1)
       | _ when comment b p (slice.len b) -> visible b (line_stop b p) line (fuel - 1)
       | _                                -> (p, line)
   )
@@ -96,7 +120,7 @@ let code_end : ref (slice u8) -> u32 -> u32 -> u32 :=
 
 let {pub} blank_header : mut (slice u8) -> u32 -> u32 -> bool / state :=
   | b p end when p ≤ end ∧ end ≤ slice.len b -> (
-    match fill_bytes b 32 (end - p) p with
+    match fill_bytes b space (end - p) p with
       | some _ -> true
       | none   -> false
   )
@@ -116,8 +140,9 @@ let {pub} locate : ref (slice u8) -> u32 -> opening :=
 // spelling across the scan, including files with many empty lines.
 let search : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> opening :=
   | _ _ _ line _ 0 -> error_at line
-  | b needle pos line module fuel when pos < slice.len b ∧ decide_bool (b[pos] = 10) ->
-    search b needle (pos + 1) (line + 1) module (fuel - 1)
+  | b needle pos line module fuel
+    when pos < slice.len b ∧ decide_bool (u32 b[pos] = line_feed) ->
+      search b needle (pos + 1) (line + 1) module (fuel - 1)
   | b needle pos line module fuel -> (
     let p   := skip b pos;
     let raw := line_stop b p;
@@ -150,26 +175,37 @@ let {pub} trailing_error : ref (slice u8) -> u32 -> u32 -> u32 :=
     | (p, _) when b[p] = 0        -> 0
     | (_, bad) -> bad
 
+let title_limit : u32 := 255
+
 // A title starts just after the opening quote. Its closing quote must
 // be the last byte of the trimmed line. Escapes are not allowed.
 let {pub} valid_title : ref (slice u8) -> u32 -> u32 -> bool :=
   | b start end when start < end ∧ end ≤ slice.len b -> (
     match end - start with
-      | n when 1 < n ∧ n ≤ 256 -> title b start end
-      | _                      -> false
+      | n when 1 < n ∧ n - 1 ≤ title_limit -> title b start end
+      | _                                  -> false
   )
   | _ _ _ -> false
 
 let title : ref (slice u8) -> u32 -> u32 -> bool :=
   | b i end when i < end ∧ i < slice.len b -> (
-    match b[i] with
-      | 34 when i + 1 = end -> true
-      | 34 -> false
-      | 92 -> false
-      | c when 32 ≤ c ∧ c ≤ 127 -> title b (i + 1) end
-      | _                       -> false
+    match u32 b[i] with
+      | c when c = double_quote          -> decide_bool (i + 1 = end)
+      | c when c = backslash             -> false
+      | c when space ≤ c ∧ c ≤ ascii_end -> title b (i + 1) end
+      | _                                -> false
   )
   | _ _ _ -> false
+
+// Share the spellings across every step of the suite. A literal creates
+// a new region each time the bootstrap program evaluates it.
+let {pub} tokens := new (slice u8, slice u8, slice u8)
+
+let {pub} spellings : u32 -> tokens :=
+  | _ -> tokens (str.bytes "| it \"", str.bytes "expect ", comparison 0)
+
+let comparison : u32 -> slice u8 :=
+  | _ -> str.bytes " to_be "
 
 // An expectation borrows four offsets. The first points to "expect"
 // for the report column. The two operands end at the separator and the
@@ -183,67 +219,49 @@ let {pub} step := (
 )
 
 let {pub} read_step : ref (slice u8) -> u32 -> u32 -> step :=
-  | _ p end when p = end -> ignored
-  | b p end when p < end ∧ end ≤ slice.len b -> (
-    match b[p] with
-      | 47 when comment b p end            -> ignored
-      | 41 when p + 1 = end                -> closing
-      | 124 when case_prefix b (p + 5) end -> named
-      | 124 -> assertion b (skip b (p + 1)) end
-      | _   -> malformed
-  )
-  | _ _ _ -> malformed
+  | b p end -> read_with (spellings 0) b p end
 
-// The bootstrap compiler allocates a region for each evaluated literal.
-// Match the two fixed prefixes in place, even on very long suites.
-let case_prefix : ref (slice u8) -> u32 -> u32 -> bool :=
-  | b i end when 4 ≤ i ∧ i < end ∧ end ≤ slice.len b -> (
-    match (b[i - 4], b[i - 3], b[i - 2], b[i - 1], b[i]) with
-      | (32, 105, 116, 32, 34) -> true
-      | _                      -> false
+let {pub} read_with : tokens -> ref (slice u8) -> u32 -> u32 -> step :=
+  | _ _ p end when p = end -> ignored
+  | (tokens (prefix, check, divider)) b p end when p < end ∧ end ≤ slice.len b -> (
+    match u32 b[p] with
+      | c when decide_bool (c = slash) ∧ comment b p end -> ignored
+      | c when c = close_paren ∧ p + 1 = end             -> closing
+      | c when c = bar -> match slice.len prefix ≤ end - p ∧ is_at prefix b p with
+        | true  -> named
+        | false -> assertion check divider b (skip b (p + 1)) end
+      | _              -> malformed
   )
-  | _ _ _ -> false
+  | _ _ _ _ -> malformed
 
-let assertion : ref (slice u8) -> u32 -> u32 -> step :=
-  | b start end when expect_prefix b (start + 6) end -> (
-    let first := skip b (start + 7);
-    match separator b first end with
-      | at when at < end -> (
-        let last := skip b (at + 7);
-        match last < end ∧ clean_right b last end with
-          | true  -> expectation (start, first, at, last)
-          | false -> malformed
-      )
-      | _                -> malformed
-  )
-  | _ _ _ -> malformed
+let {pub} title_quote : tokens -> u32 -> u32 :=
+  | (tokens (prefix, _, _)) p -> p + slice.len prefix - 1
 
-// "expect " ends with one mandatory space, followed by optional layout.
-let expect_prefix : ref (slice u8) -> u32 -> u32 -> bool :=
-  | b last end when 6 ≤ last ∧ last < end ∧ end ≤ slice.len b -> (
-    match (
-      b[last - 6],
-      b[last - 5],
-      b[last - 4],
-      b[last - 3],
-      b[last - 2],
-      b[last - 1],
-      b[last],
-    ) with
-      | (101, 120, 112, 101, 99, 116, 32) -> true
-      | _                                 -> false
-  )
-  | _ _ _ -> false
+// The mandatory space belongs to each spelling. Skip any extra layout.
+let assertion :
+  ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> step :=
+  | check needle b start end
+    when start ≤ end ∧ slice.len check ≤ end - start ∧ is_at check b start -> (
+      let first := skip b (start + slice.len check);
+      match scan needle b first end 0 left code with
+        | at when at < end -> (
+          let last := skip b (at + slice.len needle);
+          match last < end with
+            | true when scan needle b last end 0 right code = end ->
+              expectation (start, first, at, last)
+            | _                                                   -> malformed
+        )
+        | _                -> malformed
+    )
+  | _ _ _ _ _ -> malformed
 
 // The separator belongs to the expectation only at depth zero.
 // On the right, a comment is forbidden at any depth.
 let {pub} separator : ref (slice u8) -> u32 -> u32 -> u32 :=
-  | b start end -> scan b start end 0 left code
+  | b start end -> scan (comparison 0) b start end 0 left code
 
 let {pub} clean_right : ref (slice u8) -> u32 -> u32 -> bool :=
-  | b start end -> match scan b start end 0 right code with
-    | i when i = end -> true
-    | _              -> false
+  | b start end -> decide_bool (scan (str.bytes "") b start end 0 right code = end)
 
 let side := (
   | left
@@ -258,63 +276,47 @@ let region := (
 
 // A quoted string hides both tokens. A backslash inside it quotes the
 // next byte, even when that byte is itself a backslash or a quote.
-let scan : ref (slice u8) -> u32 -> u32 -> u32 -> side -> region -> u32 :=
-  | b i end depth part inside when i < end ∧ i < slice.len b -> (
+let scan :
+  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> side -> region -> u32 :=
+  | needle b i end depth part inside when i < end ∧ i < slice.len b -> (
     let next := i + 1;
     match inside with
-      | escaped -> scan b next end depth part quoted
+      | escaped -> scan needle b next end depth part quoted
       | quoted  -> (
-        match b[i] with
-          | 34 -> scan b next end depth part code
-          | 92 -> scan b next end depth part escaped
-          | _  -> scan b next end depth part quoted
+        match u32 b[i] with
+          | c when c = double_quote -> scan needle b next end depth part code
+          | c when c = backslash    -> scan needle b next end depth part escaped
+          | _                       -> scan needle b next end depth part quoted
       )
       | code    -> (
-        match b[i] with
-          | 34                -> scan b next end depth part quoted
-          | 40                -> scan b next end (depth + 1) part code
-          | 41 when 0 < depth -> scan b next end (depth - 1) part code
-          | 41 -> (
+        match u32 b[i] with
+          | c when c = double_quote -> scan needle b next end depth part quoted
+          | c when c = open_paren   -> scan needle b next end (depth + 1) part code
+          | c when decide_bool (c = close_paren) ∧ 0 < depth ->
+            scan needle b next end (depth - 1) part code
+          | c when c = close_paren -> (
             match part with
               | left  -> end
               | right -> i
           )
-          | 32 when depth = 0 -> (
-            let last := i + 6;
+          | c when c = space ∧ depth = 0 -> (
             match part with
-              | left when to_be b last end -> i
-              | _                          -> scan b next end depth part code
+              | left when slice.len needle ≤ end - i ∧ is_at needle b i -> i
+              | _ -> scan needle b next end depth part code
           )
-          | 47 -> (
+          | c when c = slash -> (
             match part with
               | right when comment b i end -> i
-              | _                          -> scan b next end depth part code
+              | _                          -> scan needle b next end depth part code
           )
-          | _  -> scan b next end depth part code
+          | _                -> scan needle b next end depth part code
       )
   )
-  | _ _ end depth right _ when 0 < depth -> 0
-  | _ _ end _ _ _ -> end
-
-let to_be : ref (slice u8) -> u32 -> u32 -> bool :=
-  | b last end when 6 ≤ last ∧ last < end ∧ last < slice.len b -> (
-    match (
-      b[last - 5],
-      b[last - 4],
-      b[last - 3],
-      b[last - 2],
-      b[last - 1],
-      b[last],
-    ) with
-      | (116, 111, 95, 98, 101, 32) -> true
-      | _                           -> false
-  )
-  | _ _ _ -> false
+  | _ _ _ end depth right _ when 0 < depth -> 0
+  | _ _ _ end _ _ _ -> end
 
 let {pub} comment : ref (slice u8) -> u32 -> u32 -> bool :=
   | b i end when i < slice.len b ∧ i + 1 < end ∧ i + 1 < slice.len b -> (
-    match (b[i], b[i + 1]) with
-      | (47, 47) -> true
-      | _        -> false
+    decide_bool (u32 b[i] = slash) ∧ decide_bool (u32 b[i + 1] = slash)
   )
   | _ _ _ -> false

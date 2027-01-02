@@ -8,8 +8,10 @@ This page is about suites in [S0](../.x/spec/s0/README.md). A file in the
 The [reader](reader/reader.lyr) uses the full dialect to find the source mark,
 memory request and comparison import, classify steps and check trailing text.
 For each expectation it returns the byte offsets of `expect`, both operands and
-the separator. [The expander](suite.lyr) uses those offsets to report the
-column and emit S0 for [the runtime](test_runtime.lyr).
+the separator. [The expander](suite.lyr) shares the spellings of `| it "`,
+`expect ` and ` to_be ` across all steps. It uses their lengths to find the
+opening quote and operands without allocating new strings for each line.
+It reports the column and emits S0 for [the runtime](test_runtime.lyr).
 Build the reader with its imports using `lyr build //test:assertions`.
 
 [example-suite.lyr](../../tests/example-suite.lyr) shows a complete suite.

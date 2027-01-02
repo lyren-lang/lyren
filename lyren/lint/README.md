@@ -287,8 +287,8 @@ In directories still [being converted](../../.x/lint/core/conditions.lyr) it war
 Move each directory to the blocking set when its last occurrence is gone.
 
 **L11** reports unnamed numeric literals in patterns, bounds, offsets and call
-arguments. It blocks them in `lyren/docs/`, `lyren/editors/` and `lyren/goals/`
-and warns elsewhere.
+arguments. It blocks them in `lyren/docs/`, `lyren/editors/`, `lyren/goals/`
+and `lyren/test/` and warns elsewhere.
 Move a directory to `names_required` once it passes both rules.
 
 Give the value a name that explains its purpose.

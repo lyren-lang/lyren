@@ -9,14 +9,28 @@ let env.std.io.print
 let env.std.int.digits
 let env.package.reader.(
   begin_suite, blank_header, closing, error_at, expectation, field_stop, ignored,
-  line_stop, locate, malformed, mark_at, memory_span, named, read_step, skip,
-  trailing_error, trim, valid_title,
+  line_stop, locate, malformed, mark_at, memory_span, named, read_with, skip,
+  spellings, title_quote, tokens, trailing_error, trim, valid_title,
 )
+
+let input_limit  := 1000000
+
+let scan_padding := 16
+
+let end_of_input := 4294967295
+
+let invalid_byte := 256
+
+let line_feed    := 10
+
+let tab          := 9
+
+let space        := 32
 
 // Read the mark, then hide it from every later scan.
 let main : u32 -> u32 :=
   | _ -> (
-    let b      := alloc 1000016;
+    let b      := alloc (input_limit + scan_padding);
     let _      := ingest b 0 1;
     let mark   := mark_at b;
     let place  := field_stop b (mark + 1);
@@ -35,15 +49,15 @@ let main : u32 -> u32 :=
 let ingest : bytes -> u32 -> u32 -> u32 :=
   | b i line -> (
     let x := read 0;
-    let _ := require (i < 1000000) line;
+    let _ := require (i < input_limit) line;
     match x with
-      | 4294967295 -> i
-      | 0          -> invalid line
+      | _ when x = end_of_input -> i
+      | 0 -> invalid line
       | _ -> (
         let _    := put (b, i, x);
         let next := match x with
-          | 10 -> line + 1
-          | _  -> line;
+          | _ when x = line_feed -> line + 1
+          | _                    -> line;
         ingest b (i + 1) next
       )
   )
@@ -59,15 +73,15 @@ let invalid : u32 -> u32 :=
   | line -> (
     let _ := print.text    "\nT1@";
     let _ := print.decimal line;
-    let _ := write 10;
-    write 256
+    let _ := write line_feed;
+    write invalid_byte
   )
 
 // The number behind the tab at i, or 1 when no tab is there.
 let line_field : (bytes, u32) -> u32 :=
   | (b, i) -> match get (b, i) with
-    | 9 -> digits.decimal_at b (i + 1)
-    | _ -> 1
+    | separator when separator = tab -> digits.decimal_at b (i + 1)
+    | _                              -> 1
 
 let line_start : bytes -> u32 -> u32 -> u32 :=
   | b i line -> match line with
@@ -84,7 +98,7 @@ let header : bytes -> u32 :=
       | true  -> 0
       | false -> (
         let _ := print.part b p last;
-        let _ := write 10;
+        let _ := write line_feed;
         require (blank_header b p last) 1
       )
   )
@@ -111,7 +125,7 @@ let suite : bytes -> u32 -> u32 -> u32 :=
       let _ := print.text "\nlet suite_step :=\n";
       let _ := print.text "  | (suite_run : bytes, suite_index : u32) : bool -> ";
       let _ := print.text "match suite_index with\n";
-      body b (table_text ()) first line no_case 0 base
+      body b (spellings 0) (table_text ()) first line no_case 0 base
     )
 
 let table_text : () -> fragments :=
@@ -131,16 +145,17 @@ let import_runtime : u32 -> u32 :=
   )
 
 // index is the next step and base the first line of the suite's file.
-let body : bytes -> fragments -> u32 -> u32 -> progress -> u32 -> u32 -> u32 :=
-  | b text pos line open index base -> (
+let body :
+  bytes -> tokens -> fragments -> u32 -> u32 -> progress -> u32 -> u32 -> u32 :=
+  | b words text pos line open index base -> (
     let p         := skip b pos;
     let raw       := line_stop b p;
     let end       := trim b p raw;
     let next      := raw + 1;
     let following := line + 1;
     let _         := require (0 < get (b, p)) line;
-    match read_step b p end with
-      | ignored   -> body b text next following open index base
+    match read_with words b p end with
+      | ignored   -> body b words text next following open index base
       | malformed -> invalid line
       | closing   -> (
         let steps := finish_case text line open index;
@@ -150,15 +165,14 @@ let body : bytes -> fragments -> u32 -> u32 -> progress -> u32 -> u32 -> u32 :=
         finish_suite steps
       )
       | named     -> (
-        // Close the previous case, then require a nonempty title of at
-        // most 255 bytes that ends the line.
         let opened := match open with
           | no_case      -> index
           | bare_case    -> invalid line
           | checked_case -> finish_case text line open index;
-        let _ := require (valid_title b (p + 6) end) line;
-        let _ := open_case b text (p + 5) end opened;
-        body b text next following bare_case (opened + 1) base
+        let quote := title_quote words p;
+        let _     := require (valid_title b (quote + 1) end) line;
+        let _     := open_case b text quote end opened;
+        body b words text next following bare_case (opened + 1) base
       )
       | expectation (start, left, to_be, right) -> (
         let _ := match open with
@@ -168,7 +182,7 @@ let body : bytes -> fragments -> u32 -> u32 -> progress -> u32 -> u32 -> u32 :=
         let _ := require (base - 1 < line) line;
         let _ := assertion b text (start - pos + 1) (left, to_be, right, end)
           (line + 1 - base) index;
-        body b text next following checked_case (index + 1) base
+        body b words text next following checked_case (index + 1) base
       )
   )
 
@@ -214,7 +228,7 @@ let open_case : bytes -> fragments -> u32 -> u32 -> u32 -> u32 :=
     let fragments (prefix, open, _, _, _, _, _) := text;
     let _ := arm prefix index open;
     let _ := print.part b name end;
-    write 10
+    write line_feed
   )
 
 // | expect LEFT to_be RIGHT becomes a step that evaluates
@@ -227,7 +241,7 @@ let assertion :
     let fragments (prefix, _, _, guard, first, between, last) := text;
     let _ := arm prefix index guard;
     let _ := print.decimal line;
-    let _ := write 32;
+    let _ := write space;
     let _ := print.decimal column;
     let _ := print.text    first;
     let _ := print.part b left to_be;
@@ -247,6 +261,14 @@ let entry : (bytes, u32) -> u32 :=
     print.text "\", 0)\n"
   )
 
+let double_quote    := 34
+
+let backslash       := 92
+
+let printable_count := 95
+
+let hex_base        := 16
+
 // Copy the path into a string literal. Printable ASCII other than the
 // quote and the backslash stays as it is. Any other byte becomes a \x
 // escape, so no path can end the literal and continue as code.
@@ -254,18 +276,17 @@ let path_literal : bytes -> u32 -> u32 -> u32 :=
   | b i end -> match end - i with
     | 0 -> 0
     | _ -> (
-      let x := get (b, i);
-      let _ := match x with
-        | 34                 -> escaped x
-        | 92                 -> escaped x
-        | _ when x - 32 < 95 -> write x
-        | _                  -> escaped x;
+      let _ := match get (b, i) with
+        | x when x = double_quote            -> escaped x
+        | x when x = backslash               -> escaped x
+        | x when x - space < printable_count -> write x
+        | x -> escaped x;
       path_literal b (i + 1) end
     )
 
 let escaped : u32 -> u32 :=
   | x -> (
     let _ := print.text "\\x";
-    let _ := digits.symbol (x / 16) |> write;
-    digits.symbol (x % 16) |> write
+    let _ := digits.symbol (x / hex_base) |> write;
+    digits.symbol (x % hex_base) |> write
   )
