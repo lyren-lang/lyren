@@ -367,16 +367,24 @@ test('unsupported shapes and collisions preserve previous outputs', () => {
   assert.equal(unsupported.status, 2, unsupported.stderr)
   assert.match(unsupported.stderr, /N38/)
   const raw = dir + '/raw.lyr'
-  const signatures = ['then : u32', 'nested : ref (ref u32)', 'edit : mut (slice u32)']
-  for (const signature of signatures) {
-    writeFileSync(raw, `let env.core.(num.(u32), mem.(mut, ref), array.(slice))
+  const declarations = [
+    'then : u32 -> u32 := | _ -> 42',
+    'nested : ref (ref u32) -> u32 := | _ -> 42',
+    'edit : mut (slice u32) -> u32 := | _ -> 42',
+    'same : slice u32 -> slice u32 := | values -> values',
+    'greet : u32 -> str := | _ -> "hi"',
+    'pair : array u32 2 -> u32 := | _ -> 42',
+  ]
+  for (const declaration of declarations) {
+    writeFileSync(raw, `let env.core.(num.(u32), mem.(mut, ref), array.(slice, array))
+let env.core.text.(str)
 
-let {pub} ${signature} -> u32 := | _ -> 42
+let {pub} ${declaration}
 `)
     const plain = build('raw', raw)
     assert.equal(plain.status, 0, plain.stderr)
     const js = build('old', raw, '--js')
-    assert.equal(js.status, 2, signature)
+    assert.equal(js.status, 2, declaration)
     assert.match(js.stderr, /N38/)
   }
   for (const ext of ['.wasm', '.js', '.d.ts']) {
