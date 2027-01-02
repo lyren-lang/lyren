@@ -244,6 +244,40 @@ other status is success.
   share an address, and no call in tail position takes one along. A part of a tuple or an
   option can be such a place, too
   ([MEM.ADDR.230–241](../.x/tests/ownership/pointers/lent_results.lyr)).
+  A path through a `ref` or `mut` field goes on at the place that the field lends, also
+  from a record that a call gives, or through several such fields
+  ([loan_fields.lyr](loan_fields.lyr),
+  [MEM.ADDR.261–268](../.x/tests/ownership/pointers/function_loans.lyr)). What such a
+  record owns ends once the field is read, before the call that takes it. Records that
+  wrap the record and names of aliases lead there too
+  ([MEM.ADDR.269–275](../.x/tests/ownership/pointers/wrapped_loans.lyr)).
+  The words that copy a loan have the type of a value, but an address of them would be
+  wrong. So a path that ends in a field which the source writes as a loan, yet which has
+  no place, is unsupported. So is an address of what a function value gives
+  ([a place](../../tests/compiler/placement/values/pointer_copied_loan.lyr),
+  [a tuple](../../tests/compiler/placement/values/pointer_copied_part.lyr)) if some
+  declaration of the unit may copy a loan. One with loans that no address asks for does,
+  unless it writes a result without any. Each part of that type counts, also the
+  argument of a generic one or a tuple
+  nine levels deep
+  ([MEM.ADDR.276](../.x/tests/ownership/pointers/wrapped_loans.lyr)). A
+  closure or a local that
+  [reads](../../tests/compiler/placement/values/pointer_read_loan.lyr) such a field has a
+  copy as well. So has one that takes the loan out by
+  [a pattern](../../tests/compiler/placement/values/pointer_read_part.lyr),
+  [an arm](../../tests/compiler/placement/values/pointer_read_arm.lyr), an index or
+  [a letter](../../tests/compiler/placement/values/pointer_read_letter.lyr).
+  [loan_values.lyr](loan_values.lyr) asks what binds each name there, and what it cannot
+  tell counts as a loan.
+  The label of a field, a type and a constructor in a pattern
+  [bind no name](../../tests/compiler/placement/values/pointer_label_step.lyr), and
+  neither do `true`, `false` and `none` in an arm, even if
+  [a local has that name](../../tests/compiler/placement/values/pointer_word_arm.lyr).
+  Such a local hides a constructor, which is a binder then.
+  `ref v.r.b` gives the place at the end of its path, if `v.r` is a loan or `v` is one
+  ([a program](../../tests/compiler/placement/values/pointer_lent_path.lyr),
+  [MEM.ADDR.277](../.x/tests/ownership/pointers/wrapped_loans.lyr)). Without such a place
+  it is unsupported in a unit that asks for addresses.
   A name in a block or an arm stands for what binds it last there. Only the value of a
   step that binds this name alone tells whether it is a copy or a loan. Any other pattern
   that hides the name leaves the place unsupported
