@@ -11,7 +11,9 @@ let env.deps.driver.native.records.(buffer, equal_chunk, io_result, read_fd)
 let env.package.text
 let env.package.verdict.(allow, nothing, refuse, verdict)
 let env.package.verdict.(remove, unchanged, update)
-let env.package.verdict.(ambiguous_block, claimed_elsewhere, oversized_file)
+let env.package.verdict.(ambiguous_block, claimed_elsewhere, edit_limit, oversized_file)
+
+let line_feed := 10
 
 // The comments that mark a block in a file that belongs to the user.
 let {package} comments := (
@@ -53,8 +55,8 @@ let {package} setup : u32 -> u32 -> comments -> verdict :=
   | current block style -> (
     let n := length current;
     match n with
-      | _ when 262144 < n -> refuse oversized_file
-      | _                 -> merge_lines current (buffer current) n block style
+      | _ when edit_limit < n -> refuse oversized_file
+      | _                     -> merge_lines current (buffer current) n block style
   )
 
 // Where setup's block is in a file: from the start of its begin marker to
@@ -88,7 +90,7 @@ let find_block : bytes -> u32 -> comments -> place :=
 
 // Return the first line at or after line start i that equals mark, or n.
 let marker_line : bytes -> u32 -> u32 -> bytes -> u32 :=
-  | b i n mark -> match true with
+  | b i n mark -> match i with
     | _ when i = n                -> n
     | _ when marker_at b i n mark -> i
     | _                           -> marker_line b (next_line b i n) n mark
@@ -97,17 +99,17 @@ let marker_line : bytes -> u32 -> u32 -> bytes -> u32 :=
 let marker_at : bytes -> u32 -> u32 -> bytes -> bool :=
   | b i n mark -> (
     let k := size mark;
-    match true with
+    match k with
       | _ when k < n - i + 1 -> equal_chunk b i mark 0 k
       | _ when k - 1 = n - i -> equal_chunk b i mark 0 (k - 1)
       | _                    -> false
   )
 
 let next_line : bytes -> u32 -> u32 -> u32 :=
-  | b i n -> match true with
-    | _ when i = n           -> n
-    | _ when get (b, i) = 10 -> i + 1
-    | _                      -> next_line b (i + 1) n
+  | b i n -> match i with
+    | _ when i = n -> n
+    | _ when get (b, i) = line_feed -> i + 1
+    | _                             -> next_line b (i + 1) n
 
 // Another marker inside or after the block makes it ambiguous too.
 let only_block : bytes -> u32 -> u32 -> u32 -> comments -> place :=
@@ -116,7 +118,7 @@ let only_block : bytes -> u32 -> u32 -> u32 -> comments -> place :=
     let inner := marker_line b (next_line b begin n) stop (begin_marker style);
     let again := marker_line b after n (begin_marker style);
     let late  := marker_line b after n (end_marker   style);
-    match true with
+    match inner with
       | _ when inner < stop -> broken
       | _ when again < n    -> broken
       | _ when late < n     -> broken
@@ -140,7 +142,7 @@ let replaced : u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> comments -> verdict :
 let claimed_between : bytes -> u32 -> u32 -> comments -> bool :=
   | b i end style -> match style with
     | lisp -> false
-    | toml -> match true with
+    | toml -> match i with
       | _ when has_text b i end "\"lyren\""             -> true
       | _ when has_text b i end "language-server.lyren" -> true
       | _ when line_starts b i end "language ="         -> true
@@ -149,13 +151,17 @@ let claimed_between : bytes -> u32 -> u32 -> comments -> bool :=
       | _ -> line_starts b i end "language-server="
 
 let {package} has_text : bytes -> u32 -> u32 -> bytes -> bool :=
-  | b i end wanted -> match true with
-    | _ when end - i < size wanted -> false
-    | _ when equal_chunk b i wanted 0 (size wanted) -> true
-    | _                                             -> has_text b (i + 1) end wanted
+  | b i end wanted -> find_bytes b i end wanted (size wanted) < end
+
+// The first occurrence of a nonempty string, or the end of the range.
+let {package} find_bytes : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | b i end text k -> match i with
+    | _ when end - i < k              -> end
+    | _ when equal_chunk b i text 0 k -> i
+    | _                               -> find_bytes b (i + 1) end text k
 
 let line_starts : bytes -> u32 -> u32 -> bytes -> bool :=
-  | b i end wanted -> match true with
+  | b i end wanted -> match end with
     | _ when end < i + 1           -> false
     | _ when end - i < size wanted -> false
     | _ when equal_chunk b i wanted 0 (size wanted) -> true
@@ -163,17 +169,17 @@ let line_starts : bytes -> u32 -> u32 -> bytes -> bool :=
 
 // Append after a blank line, completing a last line that lacks its LF.
 let appended : u32 -> bytes -> u32 -> u32 -> u32 :=
-  | current b n block -> match true with
-    | _ when n = 0               -> block
-    | _ when get (b, n - 1) = 10 -> cat current (literal "\n")   block
-    | _                          -> cat current (literal "\n\n") block
+  | current b n block -> match n with
+    | 0 -> block
+    | _ when get (b, n - 1) = line_feed -> cat current (literal "\n")   block
+    | _                                 -> cat current (literal "\n\n") block
 
 let {package} removal : u32 -> comments -> verdict :=
   | current style -> (
     let n := length current;
     match n with
-      | _ when 262144 < n -> refuse oversized_file
-      | _                 -> unmerged current (buffer current) n style
+      | _ when edit_limit < n -> refuse oversized_file
+      | _                     -> unmerged current (buffer current) n style
   )
 
 let unmerged : u32 -> bytes -> u32 -> comments -> verdict :=
@@ -194,8 +200,8 @@ let unblocked : u32 -> bytes -> u32 -> u32 -> u32 -> verdict :=
 
 // A block that ends the file also takes the blank line setup put before it.
 let block_start : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b begin after n -> match true with
-    | _ when after < n               -> begin
-    | _ when begin < 2               -> begin
-    | _ when get (b, begin - 2) = 10 -> begin - 1
-    | _                              -> begin
+  | b begin after n -> match after with
+    | _ when after < n           -> begin
+    | _ when begin < size "\n\n" -> begin
+    | _ when get (b, begin - size "\n\n") = line_feed -> begin - 1
+    | _                                               -> begin
