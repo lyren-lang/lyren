@@ -349,9 +349,14 @@ block 2  { the far table, or the error with the tag 1 }
 Block 0 may hold computations and plain reads and no other action, for it runs again in the
 call. With threads it may not read, since another one could write in between. Its last
 comparison leads to block 1 if it holds and to block 2 if not, without arguments. Block 1
-makes no call and returns. So both run in any case, and the copy takes as many steps as the
+makes no call and returns what it has computed. So both run in any case, and the copy takes as many steps as the
 callee does, less the call. Its price is the size of the code alone: a weight of 24 at most,
 with three for the blocks.
+
+A block 1 that only returns a literal or an input is no near answer. It leaves before the work,
+as where a range does not fit, and hardly ever runs. Copied, it would put its question in
+front of each call and make the way that always runs the cold one. The program of #10700 took
+7,992 instead of 7,299 million instructions so.
 
 In a loop each such function goes. Elsewhere it needs a tag, two results or more whose first
 one is the literal 0 in block 1 and another literal in a later return. There the test of the
