@@ -52,6 +52,8 @@ let env.package.graph.vector_ops
 
 let env.package.graph.atomic_ops
 
+let env.package.graph.addresses
+
 let env.package.graph.table
 
 let env.package.graph.setting
@@ -533,10 +535,18 @@ let float_load : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | false -> loaded b place op pad at
 
 let load_here : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b place op pad at ->
-    push b (cells.load b (place + 2)) at
-      |> limited   b place pad
-      |> memory_op b op (reach.far b place)
+  | b place op pad at -> (
+    let (from_0, far) := parts_of b place (reach.far b place);
+    address b place from_0 at |> limited b place pad |> addresses.access b op far
+  )
+
+let parts_of : bytes -> u32 -> u32 -> (bool, u32) :=
+  | b place far -> addresses.parts b (cells.load b (place + 2)) far
+
+let address : bytes -> u32 -> bool -> u32 -> u32 :=
+  | b place from_0 at -> match from_0 with
+    | true  -> binary.text b "\x41\x00" at
+    | false -> push b (cells.load b (place + 2)) at
 
 let stored : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b place op pad at -> match texts.record_of b place with
@@ -555,39 +565,37 @@ let text : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 2 -> 59
         | 4 -> 54
         | _ -> 55;
-      push b (cells.load b (place + 2)) at
-        |> binary.byte   b (65 + n / 8)
-        |> binary.signed b low (binary.sign low |> texts.high b record start n)
-        |> memory_op     b op (texts.adds b record + start)
+      let (from_0, far) := parts_of b place (texts.adds b record + start);
+      address b place from_0 at
+        |> binary.byte      b (65 + n / 8)
+        |> binary.signed    b low (binary.sign low |> texts.high b record start n)
+        |> addresses.access b op far
         |> text b place record (start + n) count
     )
 
 let one_store : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b place op pad at -> (
-    let x    := cells.load b (place + 4);
-    let far  := reach.far b place;
-    let next := push b (cells.load b (place + 2)) at;
+    let x := cells.load b (place + 4);
+    let (from_0, far) := parts_of b place (reach.far b place);
+    let next := address b place from_0 at;
     match moved b x with
       | 54 when op - 54 < 2 -> (
         let bits := slots.place b x;
         real_ops.before b bits x next
           |> taken b bits
           |> limited b place pad
-          |> memory_op b (op + 2) far
-          |> batches.behind b place bits far
+          |> addresses.access b (op + 2) far
+          |> batches.behind b place bits (reach.far b place)
       )
       // The low part of an i64.
       | 18 when op < 60     -> (
         let whole := cells.load b (slots.place b x + 2);
-        push b whole next |> limited b place pad |> memory_op b (narrow_op op) far
+        push b whole next
+          |> limited b place pad
+          |> addresses.access b (addresses.narrow op) far
       )
-      | _ -> push b x next |> limited b place pad |> memory_op b op far
+      | _ -> push b x next |> limited b place pad |> addresses.access b op far
   )
-
-let narrow_op : u32 -> u32 :=
-  | op -> match op with
-    | 54 -> 62
-    | _  -> op + 2
 
 // When more memory can come behind that of the module, the address must stay below the end
 // that the module knows.
@@ -616,14 +624,6 @@ let range_check : bytes -> u32 -> u32 -> u32 -> u32 :=
 // `memory.copy` and `memory.fill` check their ranges before they write.
 let bulk_op : bytes -> u32 -> u32 -> u32 :=
   | b op at -> binary.byte b 252 at |> binary.byte b op
-
-let memory_op : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b op far at -> (
-    let next := match op with
-      | _ when op < 256 -> binary.byte b op at
-      | _               -> vector_ops.simd b (op - 256) at;
-    binary.byte b 0 next |> binary.number b far
-  )
 
 let charge : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b op amount at -> match words.charge_of op with

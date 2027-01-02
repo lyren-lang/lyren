@@ -1,0 +1,68 @@
+// How an access to the memory is written. WebAssembly adds a number of its own to the word on
+// the stack, so an address that is a literal can stand in either of both:
+//
+//   i32.const 100    i32.load offset=0       41 E4 00   28 00 00
+//   i32.const 0      i32.load offset=100     41 00      28 00 64
+//
+// The literal has a sign, and the number has none. So the number often needs a byte less,
+// such as for 64 to 127 and for 8,192 to 16,383. Engines add both at once.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.binary
+
+let env.package.graph.slots
+
+let env.package.graph.vector_ops
+
+// The literal that an address is, or 0. With one above this, the sum could wrap.
+let most := 1073741824
+
+let literal : bytes -> u32 -> u32 :=
+  | b v -> match slots.place b v with
+    | 0  -> 0
+    | at -> match code.is_literal b at with
+      | false -> 0
+      | true  -> match cells.load4 b (at + 2) with
+        | n when n < most -> n
+        | _               -> 0
+
+// Whether the access at v + FAR takes a single byte for its number if it starts from 0. A
+// local with the address is no shorter than that, so this is no use of the literal.
+let {pub} is_near : bytes -> u32 -> u32 -> bool :=
+  | b v far -> match literal b v with
+    | n when n < 64 -> false
+    | n             -> n + far < 128
+
+// Whether an access starts from 0, and the number that it adds.
+let {pub} parts : bytes -> u32 -> u32 -> (bool, u32) :=
+  | b v far -> match literal b v with
+    | 0 -> (false, far)
+    | n -> match n + far with
+      | sum when is_near b v far -> (true, sum)
+      | sum when slots.home b v = slots.literal -> (
+        let at_0 := 1 + binary.width sum;
+        match at_0 < binary.width (2 * n) + binary.width far with
+          | true  -> (true, sum)
+          | false -> (false, far)
+      )
+      | _                                       -> (false, far)
+
+// The access itself, behind its address and what a store writes.
+let {pub} access : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op far at -> (
+    let next := match op with
+      | _ when op < 256 -> binary.byte b op at
+      | _               -> vector_ops.simd b (op - 256) at;
+    binary.byte b 0 next |> binary.number b far
+  )
+
+// The store of the low half of an i64.
+let {pub} narrow : u32 -> u32 :=
+  | op -> match op with
+    | 54 -> 62
+    | _  -> op + 2
