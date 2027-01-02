@@ -45,6 +45,8 @@ let main :=
   another declaration still has its original meaning. The initializer and
   the next binding keep their own scopes. The layout must be known at build
   time. See [RUN.PROG.913–936](../.x/tests/evaluation/programs/hexadecimal.lyr).
+- Indices may be hexadecimal numerals
+  ([RUN.PROG.814](../.x/tests/evaluation/programs/hexadecimal.lyr)).
 - Numerals `>= n` against `fin n` are type errors.
   [guarded_indices.lyr](guarded_indices.lyr) lets a guarded `u32` local supply `fin n`
   as the same word ([RUN.PROG.222, 230](../.x/tests/evaluation/programs/proofs.lyr)); no
@@ -433,7 +435,7 @@ replay](../../tests/compiler/placement/README.md).
   limits](README.md#not-yet).
 - Tail calls potentially aliasing local arrays wait for return (linear stack depth in
   loops).
-- Hex indices; arrays in options/results/sums returned by `main`.
+- Arrays in options/results/sums returned by `main`.
 - Borrowing temporary-array elements inside a waiting tuple closure.
 - Arrays of boxes in element records, returning them from `main`, `[mk 1, mk 2][0].n`,
   or owning element layouts beyond generated scalar cleanup (`(box u32, u32)`, `(box
