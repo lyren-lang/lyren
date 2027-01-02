@@ -43,21 +43,13 @@ let lower_time : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
-// A timer must have a valid reading to decide whether to poll again.
+// A timer must have a valid reading to decide whether to poll again. One program reads the
+// clock in many places, so that is a function there.
 let figure_now : bytes -> bytes -> bool -> u32 -> u32 :=
-  | e f timer at -> match in_component f with
-    | true  -> emit_rt_call_n e f file_time 0 0 1 at
-    | false -> (
-      let zero := emit_const32 e f 0 at;
-      let vl   := ir_vlist_push e f (emit_const32 e f 1 at) at;
-      let _    := ir_vlist_push e f (emit_const64 e f 0 0 at) at;
-      let _    := ir_vlist_push e f zero at;
-      let err  := emit_rt_call_n e f file_time vl 3 1 at;
-      let _    := match timer with
-        | true  -> emit_check e f (emit_binary e f op_eq err zero at) at
-        | false -> 0;
-      emit_load64 e f zero at
-    )
+  | e f timer at -> match true with
+    | _ when in_component f -> emit_rt_call_n e f file_time    0 0 1 at
+    | _ when timer          -> emit_rt_call_n e f native_clock 0 0 1 at
+    | _                     -> figure_read e f false at
 
 // The standard library has already bounded the seconds and the remaining
 // nanoseconds. In a pair, record the delay before deciding which child runs.
@@ -83,7 +75,7 @@ let lower_wait : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 
 let figure_sleep : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f span at -> match in_component f with
-    | false -> figure_poll e f span at
+    | false -> emit_rt_one e f rt_pause span 0 at
     | true  -> (
       let now := figure_now e f true at;
       figure_until e f (emit_binary e f op_add now span at) at
@@ -107,6 +99,35 @@ let figure_until : bytes -> bytes -> u32 -> u32 -> u32 :=
       ir_enter_block f done
     )
 
+// rt_sys_clock() -> i64 and rt_pause(span: i64) -> ().
+let figures_emit_clock : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match keeps_time f with
+    | false -> 0
+    | true  -> (
+      let _ := match host_is_needed o rt_pause with
+        | false -> 0
+        | true  -> (
+          let span := ir_begin_sig2 e f "l" "";
+          let _    := figure_poll e f span 0;
+          let _    := ir_end_return f 0 0;
+          file_print b e o f rt_pause
+        );
+      match host_is_needed o native_clock with
+        | false -> 0
+        | true  -> (
+          let _ := ir_begin_sig2 e f "" "l";
+          let _ := figure_read e f true 0 |> host_return e f;
+          file_print b e o f native_clock
+        )
+    )
+
+// Whether a program has these two functions. They are no more than calls of the host,
+// so the optimizer keeps one of each, see `asks_host` in ../../coda/graph/guest_marks.lyr.
+let keeps_time : bytes -> bool :=
+  | f -> match in_component f with
+    | true  -> false
+    | false -> is_command f
+
 // Preview 1 takes a relative timeout. The first 48 bytes have a clock subscription and
 // then its event, with the number of events in a gap of both. Zero the tag, precision
 // and flags before setting the monotonic clock number and timeout.
@@ -125,6 +146,19 @@ let figure_poll : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _     := emit_check e f (emit_binary e f op_eq error zero at) at;
     let why   := emit_load16 e f (emit_const32 e f 8 at) at;
     emit_check e f (emit_binary e f op_eq why zero at) at
+  )
+
+let figure_read : bytes -> bytes -> bool -> u32 -> u32 :=
+  | e f timer at -> (
+    let zero := emit_const32 e f 0 at;
+    let vl   := ir_vlist_push e f (emit_const32 e f 1 at) at;
+    let _    := ir_vlist_push e f (emit_const64 e f 0 0 at) at;
+    let _    := ir_vlist_push e f zero at;
+    let err  := emit_rt_call_n e f file_time vl 3 1 at;
+    let _    := match timer with
+      | true  -> emit_check e f (emit_binary e f op_eq err zero at) at
+      | false -> 0;
+    emit_load64 e f zero at
   )
 
 // When a file has changed. A component has the seconds and the rest of them apart, and in

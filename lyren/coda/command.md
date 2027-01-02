@@ -23,6 +23,10 @@ it runs.
 | 4,160 | The texts of the source, and its [tables](tables.lyr) |
 | Behind these | The heads of the heap, the frames, and the heap up to the end of the memory |
 
+The heads have slots for [constant providers](providers.md) only in a program with such a
+constant. Without them they take 128 bytes instead of 640, and more of the frames have short
+addresses.
+
 A [component](files.md#a-component) with files keeps 904 bytes waiting and has the texts and what
 follows from 65,536 on, since the host answers in the first page.
 
@@ -42,8 +46,8 @@ waits in it. So nothing waits longer than its statement:
 - `log` shows a text as a source has it, with `\n` for the end of a line. The compiler
   [spells](spelled.lyr) what it knows. The code that looks at each character as the program
   runs is only in a module that logs a text from elsewhere.
-- A piece of up to eight characters is a number in the call, or two, and needs no place in
-  the memory.
+- A piece of up to eight characters is a number in the call and needs no place in the memory.
+  Letters that come right behind such a call go into its number, as far as that has room.
 - `value ()`, which a program without a result shows at its end, goes the way of its other
   output.
 
@@ -103,7 +107,8 @@ first question of the program asks for that, see [arguments_rt.lyr](arguments_rt
 
 With no other task to run, [`sleep`](../std/src/process.lyr) needs no event loop.
 [figures.lyr](figures.lyr) takes the seconds and nanoseconds of `pass_time` and waits
-once. Preview 1 takes a relative timeout in a single `poll_oneoff` subscription. A
+once. Preview 1 takes a relative timeout in a single `poll_oneoff` subscription. A command for
+it has one function that waits and one that reads the clock, however often it does either. A
 [component](../../coda/component/README.md#time-and-random-bits) adds that duration to
 the monotonic clock and waits until the resulting deadline.
 

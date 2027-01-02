@@ -11,7 +11,7 @@ const dir = mkdtempSync('.work/test-command-')
 after(() => rmSync(dir, { recursive: true, force: true }))
 const tasks = ['paired', 'timers', 'batches', 'deadlines']
 const names = ['given', 'moment', 'drawn', ...tasks, 'lanes', 'varied', 'refill', 'twice',
-  'repeated', 'filed', 'heaped', 'both']
+  'repeated', 'filed', 'heaped', 'both', 'digits', 'roomed']
 mkdirSync(dir + '/app')
 writeFileSync(dir + '/.config.lyr', `let env.std.build.(full, member, profile, wasip1, workspace)
 
@@ -157,6 +157,26 @@ test('after a wait that failed the next answer counts', () => {
       const at = calls.indexOf('poll')
       assert.deepEqual(calls.slice(at - 1, at + 2), ['write', 'poll', 'write'], name)
     }
+})
+
+test('numbers have all of their digits, and the texts between them all letters', () => {
+  const near = (count, sign) => Array.from({ length: count }, (_, i) => {
+    const power = 10n ** BigInt(i + 1)
+    return [power - 1n, power, power + 1n].map(n => String(sign * n)).join(' ')
+  })
+  assert.deepEqual(run('digits').out.split('\n'), [
+    ...near(9, 1n), ...near(19, 1n), ...near(9, -1n), ...near(18, -1n),
+    '0 4294967295 0 18446744073709551615',
+    '-2147483648 2147483647',
+    '-9223372036854775808 9223372036854775807',
+    'a7bc7def7ghij7klmno7pqrstu7vwxyzab7', 'cdefghij7klmnopqrs',
+    '日本xy7abcde日7é7ééé7éééé7',
+    'value ()', '',
+  ])
+})
+
+test('a constant provider keeps its limit', () => {
+  assert.equal(run('roomed').out, 'kept\nfull\nvalue ()\n')
 })
 
 // The bytes come one behind the other, as in each host so far, or the last ones first.

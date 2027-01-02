@@ -42,16 +42,16 @@ let coda_emit_str_helpers : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
       | true  -> coda_emit_rt_str_copy b e o f
       | false -> 0;
     let _ := match coda_has_bit mask 2048 with
-      | true  -> coda_emit_rt_str_dec32 b e o f "rt_str_u32" false
+      | true  -> coda_emit_rt_str_dec b e o f "rt_str_u32" false false
       | false -> 0;
     let _ := match coda_has_bit mask 4096 with
-      | true  -> coda_emit_rt_str_dec32 b e o f "rt_str_i32" true
+      | true  -> coda_emit_rt_str_dec b e o f "rt_str_i32" true false
       | false -> 0;
     let _ := match coda_has_bit mask 8192 with
-      | true  -> coda_emit_rt_str_dec64 b e o f "rt_str_u64" false
+      | true  -> coda_emit_rt_str_dec b e o f "rt_str_u64" false true
       | false -> 0;
     let _ := match coda_has_bit mask 16384 with
-      | true  -> coda_emit_rt_str_dec64 b e o f "rt_str_i64" true
+      | true  -> coda_emit_rt_str_dec b e o f "rt_str_i64" true true
       | false -> 0;
     let _ := match coda_has_bit mask 536870912 with
       | true  -> match is_command f with
@@ -365,80 +365,124 @@ let ir_end_test :
     ir_end_switch f test cs 1 yes yes_v yes_c
   )
 
-// rt_str_u32 / rt_str_i32: format 32-bit unsigned or signed int as decimal string.
-let coda_emit_rt_str_dec32 : bytes -> bytes -> bytes -> bytes -> bytes -> bool -> u32 :=
-  | b e o f name signed -> (
-    let n   := ir_begin_sig e f "i" 2;
-    let c0  := emit_const32 e f 0  0;
-    let c10 := emit_const32 e f 10 0;
+// rt_str_u32, rt_str_i32, rt_str_u64 and rt_str_i64: format an integer as decimal string.
+let coda_emit_rt_str_dec :
+  bytes -> bytes -> bytes -> bytes -> bytes -> bool -> bool -> u32 :=
+  | b e o f name signed wide -> (
+    let n := ir_begin_sig e f (match wide with
+      | true  -> "l"
+      | false -> "i") 2;
+    let zero := dec_number e f 0 wide;
     let (mag, init_len) := match signed with
       | false -> (n, emit_const32 e f 1 0)
-      | true  -> dec_magnitude e f n c0 (ir_new_i32_block e f 2);
-    let alloc_blk := ir_new_i32_block e f 1;
-    let _         := dec_count_tree e f mag 0 9 alloc_blk false;
-    let _         := coda_emit_dec32_fill e f mag init_len c10 alloc_blk signed;
+      | true  -> dec_pair_block e f wide |> dec_magnitude e f n zero;
+    let _ := dec_counted e f mag init_len signed wide;
     ir_add_rt_func b e o f name
   )
 
-// Go to `next` with the number of digits of x less one, known to lie from low to high.
-// Comparisons with powers of ten find it, so no step waits on a division.
-let dec_count_tree : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | e f x low high next wide -> match low < high with
-    | false -> ir_end_jump f next (ir_vlist_push e f (emit_const32 e f low 0) 0) 1
-    | true  -> (
-      let mid   := dec_split low high;
-      let below := ir_empty_block e f;
-      let above := ir_empty_block e f;
-      let less  := emit_binary e f op_lt_u x (dec_power e f mid wide) 0;
-      let _     := ir_end_test e f less below 0 0 above 0 0;
-      let _     := ir_enter_block f below;
-      let _     := dec_count_tree e f x low (mid - 1) next wide;
-      let _     := ir_enter_block f above;
-      dec_count_tree e f x mid high next wide
-    )
+let dec_pair_block : bytes -> bytes -> bool -> u32 :=
+  | e f wide -> match wide with
+    | true  -> ir_new_i64_i32_block e f
+    | false -> ir_new_i32_block e f 2
 
-let dec_split : u32 -> u32 -> u32 :=
-  | low high -> match low with
-    | 0 -> 1
-    | _ -> (low + high + 1) / 2
+let dec_number : bytes -> bytes -> u32 -> bool -> u32 :=
+  | e f n wide -> match wide with
+    | true  -> emit_const64 e f n 0 0
+    | false -> emit_const32 e f n 0
 
-// Each digit comes from the quotient that the loop goes on with, which saves the
-// multiplication that a separate rest would take.
-let coda_emit_dec32_fill : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | e f mag init_len c10 alloc_blk signed -> (
-    let fill_blk  := ir_new_sig_block e f "ip";
-    let fstep_blk := ir_empty_block e f;
-    let done_blk  := ir_empty_block e f;
-    let _         := ir_enter_block     f alloc_blk;
-    let others    := ir_blk_args_vstart f alloc_blk;
-    let len       := emit_binary e f op_add others init_len 0;
-    let addr      := text_digits_room e f len;
-    let base      := ptr_plus e f addr 4;
+// Count the digits, so they go right to their places.
+let dec_counted : bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 :=
+  | e f mag init_len signed wide -> (
+    let room   := ir_new_i32_block e f 1;
+    let _      := dec_count e f mag room wide;
+    let _      := ir_enter_block     f room;
+    let others := ir_blk_args_vstart f room;
+    let len    := emit_binary e f op_add others init_len 0;
+    let addr   := text_digits_room e f len;
+    let base   := ptr_plus e f addr 4;
     // The last digit of a number without a sign takes the place of this one.
     let _ := match signed with
       | true  -> emit_store8 e f base (emit_const32 e f 45 0) 0
       | false -> 0;
-    let fvl := ir_vlist_start f;
-    let _   := ir_vlist_push e f mag 0;
-    let _   := ir_vlist_push e f (ptr_add_u32 e f base len 0) 0;
-    let _   := ir_end_jump f fill_blk fvl 2;
-    let _   := ir_enter_block     f fill_blk;
-    let y   := ir_blk_args_vstart f fill_blk;
-    let p1  := ptr_minus e f (y + 1) 1;
-    let q   := emit_binary e f op_div_u y c10 0;
-    let d   := emit_binary e f op_sub y (emit_binary e f op_mul q c10 0) 0;
-    let _   := emit_store8 e f p1 (emit_binary e f op_add d
-      (emit_const32 e f 48 0) 0) 0;
-    let cs2  := ir_case_start f;
-    let _    := ir_push_case e f 0 done_blk 0 0 0;
-    let _    := ir_end_switch f q cs2 1 fstep_blk 0 0;
-    let _    := ir_enter_block f fstep_blk;
-    let fvl2 := ir_vlist_start f;
-    let _    := ir_vlist_push e f q  0;
-    let _    := ir_vlist_push e f p1 0;
-    let _    := ir_end_jump f fill_blk fvl2 2;
-    let _    := ir_enter_block f done_blk;
+    let _ := dec_fill e f mag (ptr_add_u32 e f base len 0) wide;
     ir_end_return f (ir_vlist_push e f addr 0) 1
+  )
+
+// Write the digits of a number in front of a place, two at a time from the last ones on,
+// which takes half the divisions. The first digit of an odd count goes alone.
+let dec_fill : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | e f mag stop wide -> (
+    let fill := ir_new_sig_block e f (match wide with
+      | true  -> "lp"
+      | false -> "ip");
+    let one     := ir_empty_block e f;
+    let two     := ir_empty_block e f;
+    let step    := ir_empty_block e f;
+    let done    := ir_empty_block e f;
+    let _       := ir_end_jump f fill (dec_push_two e f mag stop) 2;
+    let _       := ir_enter_block     f fill;
+    let y       := ir_blk_args_vstart f fill;
+    let hundred := dec_number e f 100 wide;
+    let q       := emit_binary e f op_div_u y hundred 0;
+    let rest    := emit_binary e f op_sub y (emit_binary e f op_mul q hundred 0) 0;
+    let pair    := match wide with
+      | true  -> emit_unary e f op_wrap rest 0
+      | false -> rest;
+    let few   := emit_binary e f op_lt_u y (dec_number e f 10 wide) 0;
+    let _     := ir_end_test e f few one 0 0 two 0 0;
+    let _     := ir_enter_block f one;
+    let digit := emit_bin_k e f op_add pair 48 0;
+    let _     := emit_store8 e f (ptr_minus e f (y + 1) 1) digit 0;
+    let _     := ir_jump f done;
+    let _     := ir_enter_block f two;
+    // Below 100 the tens are 103 / 1024 of it, without a division. With t of them, the letters
+    // are 48 + t and, 8 bits higher, 48 + pair - 10 t.
+    let tens  := emit_bin_k e f op_shr_u (emit_bin_k e f op_mul pair 103 0) 10 0;
+    let less  := emit_bin_k e f op_mul tens 2559 0;
+    let both  := emit_binary e f op_sub (emit_bin_k e f op_mul pair 256 0) less 0;
+    let place := ptr_minus e f (y + 1) 2;
+    let _     := emit_store16 e f place (emit_bin_k e f op_add both 12336 0) 0;
+    let last  := emit_binary e f op_lt_u y hundred 0;
+    let _     := ir_end_test e f last done 0 0 step 0 0;
+    let _     := ir_enter_block f step;
+    let _     := ir_end_jump f fill (dec_push_two e f q place) 2;
+    ir_enter_block f done
+  )
+
+// Go to `next` with the number of digits of x less one. Each division takes three digits
+// away. The branches are for the processor, which guesses them and has the room at once.
+let dec_count : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | e f x next wide -> (
+    let most := dec_number e f 1000 wide;
+    let head := dec_pair_block e f wide;
+    let step := ir_empty_block e f;
+    let last := ir_empty_block e f;
+    let _    := ir_end_jump f head (dec_push_two e f x (emit_const32 e f 0 0)) 2;
+    let _    := ir_enter_block     f head;
+    let y    := ir_blk_args_vstart f head;
+    let few  := emit_binary e f op_lt_u y most 0;
+    let _    := ir_end_test e f few last 0 0 step 0 0;
+    let _    := ir_enter_block f step;
+    let less := emit_binary e f op_div_u y most 0;
+    let more := emit_bin_k e f op_add (y + 1) 3 0;
+    let _    := ir_end_jump f head (dec_push_two e f less more) 2;
+    let _    := ir_enter_block f last;
+    let _    := dec_end_above e f y (y + 1) 100 2 next wide;
+    let _    := dec_end_above e f y (y + 1) 10  1 next wide;
+    ir_end_jump f next (ir_vlist_push e f (y + 1) 0) 1
+  )
+
+// Go to `next` with k more if y is not below this power of ten.
+let dec_end_above : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e f y count power k next wide -> (
+    let below := ir_empty_block e f;
+    let above := ir_empty_block e f;
+    let less  := emit_binary e f op_lt_u y (dec_number e f power wide) 0;
+    let _     := ir_end_test e f less below 0 0 above 0 0;
+    let _     := ir_enter_block f above;
+    let found := emit_bin_k e f op_add count k 0;
+    let _     := ir_end_jump f next (ir_vlist_push e f found 0) 1;
+    ir_enter_block f below
   )
 
 // Go on in `both` with the size of n and the length that its text starts with, where the
@@ -462,60 +506,6 @@ let dec_push_two : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _  := ir_vlist_push e f first  0;
     let _  := ir_vlist_push e f second 0;
     at
-  )
-
-// rt_str_u64 / rt_str_i64: format 64-bit unsigned or signed int as decimal string.
-let coda_emit_rt_str_dec64 : bytes -> bytes -> bytes -> bytes -> bytes -> bool -> u32 :=
-  | b e o f name signed -> (
-    let n   := ir_begin_sig e f "l" 2;
-    let c0  := emit_const64 e f 0  0 0;
-    let c10 := emit_const64 e f 10 0 0;
-    let (mag, init_len) := match signed with
-      | false -> (n, emit_const32 e f 1 0)
-      | true  -> dec_magnitude e f n c0 (ir_new_i64_i32_block e f);
-    let alloc_blk := ir_new_i32_block e f 1;
-    let _         := dec_count_tree e f mag 0 19 alloc_blk true;
-    let _         := coda_emit_dec64_fill e f mag init_len c0 c10 alloc_blk signed;
-    ir_add_rt_func b e o f name
-  )
-
-let coda_emit_dec64_fill :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | e f mag init_len c0 c10 alloc_blk signed -> (
-    let fill_blk  := ir_new_sig_block e f "lp";
-    let fstep_blk := ir_empty_block e f;
-    let done_blk  := ir_empty_block e f;
-    let _         := ir_enter_block     f alloc_blk;
-    let others    := ir_blk_args_vstart f alloc_blk;
-    let len       := emit_binary e f op_add others init_len 0;
-    let addr      := text_digits_room e f len;
-    let base      := ptr_plus e f addr 4;
-    // The last digit of a number without a sign takes the place of this one.
-    let _ := match signed with
-      | true  -> emit_store8 e f base (emit_const32 e f 45 0) 0
-      | false -> 0;
-    let fvl := ir_vlist_start f;
-    let _   := ir_vlist_push e f mag 0;
-    let _   := ir_vlist_push e f (ptr_add_u32 e f base len 0) 0;
-    let _   := ir_end_jump f fill_blk fvl 2;
-    let _   := ir_enter_block     f fill_blk;
-    let y   := ir_blk_args_vstart f fill_blk;
-    let p1  := ptr_minus e f (y + 1) 1;
-    let q   := emit_binary e f op_div_u y c10 0;
-    let d   := emit_binary e f op_sub y (emit_binary e f op_mul q c10 0) 0;
-    let d32 := emit_unary e f op_wrap d 0;
-    let _   := emit_store8 e f p1 (emit_binary e f op_add d32
-      (emit_const32 e f 48 0) 0) 0;
-    let cs2  := ir_case_start f;
-    let _    := ir_push_case e f 0 fstep_blk 0 0 0;
-    let _    := ir_end_switch f (emit_binary e f op_eq q c0 0) cs2 1 done_blk 0 0;
-    let _    := ir_enter_block f fstep_blk;
-    let fvl2 := ir_vlist_start f;
-    let _    := ir_vlist_push e f q  0;
-    let _    := ir_vlist_push e f p1 0;
-    let _    := ir_end_jump f fill_blk fvl2 2;
-    let _    := ir_enter_block f done_blk;
-    ir_end_return f (ir_vlist_push e f addr 0) 1
   )
 
 // rt_str_bool(b: i32) -> i32: "true" or "false".

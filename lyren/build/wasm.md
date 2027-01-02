@@ -292,23 +292,23 @@ passing the name in a head [eight bytes at a time](../../coda/graph/reduction.md
 
 The [command fixtures](../../tests/full/commands) also measure the runtime
 routines each program uses. The [paired UTF-8 loads](../coda/text_rt.lyr)
-increased the Preview 1 sizes of `pi` and `ends`. The [decimal digit
-count](../coda/dec_powers.lyr) costs bytes in `timers`. The
+increased the Preview 1 sizes of `pi` and `ends`. The
 [number of a block size](../coda/command.md#blocks) takes 12 bytes in each program with a
 heap, where a loop took 99. The last line of `paired` interpolates the results of the join and race.
 [Checking its storage effects](../elaborate/literals.lyr) adds 42 bytes to the
 Preview 1 command, 167 to Preview 2 and 165 to Preview 3. A text with holes
 reports a [refused slot](../coda/joined_texts.lyr) as `oom`. This includes the
-digits of a number in a hole. At `71e7f63be8`, `files` exceeds its earlier
-bounds on all three profiles. `timers` fits its existing bounds.
+digits of a number in a hole. The [clock and the pause](../coda/figures.lyr) are one
+function each, which saves 330 bytes in `timers`, and the [digits of a
+number](../coda/str_rt.lyr) come from short loops, which saves 200 more.
 
 | Program | `wasip1` | `wasip2` | `wasip3` |
 | --- | ---: | ---: | ---: |
-| [ends](../../tests/full/commands/ends.lyr) | 1,674 | 2,537 | 2,743 |
-| [clock](../../tests/full/commands/clock.lyr) | 2,731 | 3,720 | 3,952 |
-| [timers](../../tests/full/commands/timers.lyr) | 2,666 | 3,235 | 3,158 |
-| [files](../../tests/full/commands/files.lyr) | 15,003 | 21,368 | 19,808 |
-| [paired](../../tests/full/commands/paired.lyr) | 1,134 | 1,818 | 1,732 |
+| [ends](../../tests/full/commands/ends.lyr) | 1,645 | 2,511 | 2,717 |
+| [clock](../../tests/full/commands/clock.lyr) | 2,611 | 3,623 | 3,855 |
+| [timers](../../tests/full/commands/timers.lyr) | 2,081 | 2,982 | 2,905 |
+| [files](../../tests/full/commands/files.lyr) | 13,585 | 20,049 | 18,489 |
+| [paired](../../tests/full/commands/paired.lyr) | 901 | 1,822 | 1,736 |
 
 Every other component profile requires two listed `run` tasks that wait for none. For
 example, provide a compatible Preview 1 command adapter file for Preview 2
