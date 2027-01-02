@@ -15,8 +15,9 @@ Each program here makes its input itself, does its work with
 [env.std.testing.sample](../../../lyren/std/src/sample.md),
 [env.std.text.scan](../../../lyren/std/src/scan.md) or
 [env.std.regex](../../../lyren/std/regex/README.md) and prints a line that depends
-on every item. The report times them, alone or beside the same programs in three other languages. It
-stops if two programs of one name print different lines. The numbers of `samples` are the ones that each library draws, so
+on every item. The report times them alone or beside ports in
+Go, Rust, MoonBit and C++. It stops if two programs of one name print
+different lines. The numbers of `samples` are the ones that each library draws, so
 its line only says that all of them passed.
 
 | Program | Work | Lyren | Go | Rust | MoonBit |
@@ -48,7 +49,7 @@ its line only says that all of them passed.
 | `reuse` | The same words in one vec, cleared between batches | `truncate`, `push`, `look` | | `clear`, `push`, `fold` | |
 
 Programs that compare or test items take the order or test as a function. The
-maps of the other three languages hash as they do by default. Run the report
+maps of the other languages hash as they do by default. Run the report
 from the repository root on Linux x86-64 or Apple silicon. `reads` writes `.work/reads.txt` there and
 removes it again.
 
@@ -92,6 +93,33 @@ folder, without the compiler or where the folder has no file for a name, since t
 of that language has nothing to compare. The earlier table uses `go build` of go1.27.5,
 `rustc -O` 1.100.1 and `moon build --target native --release` of moon 0.1.20261218.
 
+### Comparing with C++
+
+Since 2 January 2027, a directory named `cpp` under `OTHERS` adds C++ after
+MoonBit. Without that directory the four original columns stay as they were.
+Put each port in `cpp/NAME.cpp`. The report runs `g++ -O3 -o DIR/cpp-NAME
+OTHERS/cpp/NAME.cpp`. Check the compiler on PATH before recording results.
+For example, on a Mac the command named `g++` can run Apple Clang.
+
+```sh
+g++ --version
+rustc --version
+"$work/report" "$tools/lyr" "$work" 7 "$others" fresh reuse search
+```
+
+For `fresh` and `reuse`, start with an empty `std::vector<uint32_t>` and use
+`push_back` for every word. Create a new vector per batch in `fresh` and call
+`clear` on the same vector in `reuse`. For `search`, use `std::lower_bound`,
+then check whether the element at that position equals the key. Keep the
+same generators, wrapping word arithmetic and order of reads as in
+[batches.lyr](batches.lyr) and [search.lyr](search.lyr).
+
+Check the report with just `fresh.cpp` and `search.cpp` in the C++ directory.
+The middle C++ cell must be empty even if a previous run left a binary there.
+A missing `moonbit` directory leaves that column empty too. A project that
+exists but fails to build stops the report. To check output rejection, change
+the final sum in one port by one and expect `Two programs differ.`
+
 [core.md](../../../lyren/std/core.md#speed) has the Lyren results and the earlier comparison.
 The reports tell what changed it for
 [vecs](../containers.md#a-vec-in-place--2026-12-26), for
@@ -111,11 +139,11 @@ The reports tell what changed it for
 
 The [build plans](../core/programs.lyr) give the driver the fixed arguments
 and paths. The driver keeps the output directory and program names as
-records, so their length does not depend on a command buffer. Go and Rust
-build one source at a time. MoonBit builds the directory once, then the
+records, so their length does not depend on a command buffer. Go, Rust and
+C++ build one source at a time. MoonBit builds the directory once, then the
 report looks for each program under `native/release/build/NAME/NAME.exe`.
 
-The report checks Go and Rust source paths and built MoonBit executables
+The report checks Go, Rust and C++ source paths and built MoonBit executables
 with [standing_kind](../../../lyren/build/native/records.lyr). This follows
 links without launching a process for each path. A missing target leaves
 an empty cell. An existing target still goes to the compiler or launcher.

@@ -123,14 +123,14 @@ captures the program's two output streams separately.
 
 Both reports prepare the command and destination prefixes once. The
 [command planner](core/programs.lyr) puts the Lyren source before
-`--out` and the Go or Rust source after the destination. The host
+`--out` and the Go, Rust or C++ source after the destination. The host
 creates a port destination only after finding its source. Run
 `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_ports.lyr`
 to check the record order, reuse across names and missing sources.
 
 Both reports require a successful Lyren build before using its output
 path, even if an executable already exists there. For the library's
-optional Go, Rust and MoonBit builds, status 127 skips that compiler.
+optional Go, Rust, C++ and MoonBit builds, status 127 skips that compiler.
 Other nonzero statuses fail the report. The [program checks](core/check_programs.lyr)
 cover both cases.
 
@@ -150,8 +150,8 @@ Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_samples.ly
 to check the warmup, ascending and descending values, ties and a short row.
 The [test](core/check_samples.lyr) reads the words with the binary library
 and checks the bytes beside the row as well. The library report checks
-that all four columns fit before placing Lyren, Go, Rust and MoonBit
-handles. An unavailable tool still occupies a column with a zero handle.
+that the whole table fits before placing Lyren, Go, Rust and MoonBit
+handles and the [optional C++ column](std/README.md#comparing-with-c). An unavailable tool still occupies a column with a zero handle.
 The writer inserts each time after earlier ties. A run of identical
 measurements takes one word write per sample and keeps every copy.
 The launcher and both writers require whole rows. A column is checked
@@ -177,7 +177,7 @@ upper middle sample for an even run count. A missing program gives ` |`.
 The reader requires a stride of whole words. Only the requested row
 has to fit, so a partial following row does not hide a complete one.
 The reports pass readings by value to a single output buffer. The
-library needs 96 bytes for four cells and AWFY needs 168 for seven.
+library needs 96 bytes for four cells or 120 with C++. AWFY needs 168 for seven.
 Each cell starts at the previous end. An invalid cell makes the whole
 write return zero before any timing cells are published.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_cells.lyr`
