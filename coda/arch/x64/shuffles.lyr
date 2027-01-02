@@ -1,6 +1,7 @@
 // A shuffle on x86-64. If it moves groups of four bytes, one to three instructions choose
-// them. The processors without SSSE3 have nothing for single bytes, so any other shuffle
-// goes by lanes of 16 bits if it can, or else takes its bytes out of the memory.
+// them. The processors without SSSE3 can put the bytes of two vectors in turns and pack every
+// second one, but have nothing for single bytes. So any other shuffle goes by lanes of 16 bits
+// if it can, or else takes its bytes out of the memory.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
@@ -55,11 +56,20 @@ let arranged : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> by_groups b x y i j k l d to
         | true  -> newly b x y i j k l d to
       | _ -> match window_at b at with
-        | 0 -> match same + get (b, tables.hashes) with
-          | 2 -> hashing.arrange b at x d to
-          | _ -> by_words b at (all_words b at 0 0) x y d to
+        | 0 -> match in_turns b at x y d to with
+          | 0    -> loosely b at same x y d to
+          | done -> done
         | s -> window b x y s d to
   )
+
+// What is left are every second byte, any order of one vector for a processor with `pshufb`,
+// lanes of 16 bits and single bytes.
+let loosely : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at same x y d to -> match every_second b at x y d to with
+    | 0    -> match same + get (b, tables.hashes) with
+      | 2 -> hashing.arrange b at x d to
+      | _ -> by_words b at (all_words b at 0 0) x y d to
+    | done -> done
 
 let broken := 256
 
@@ -103,6 +113,98 @@ let window : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let done := packed.up_bytes b second (16 - s) more;
       encoder.packed b packed.or d (encoder.register second) done
     )
+
+// The lower or the upper halves of two vectors in turns, by bytes or by lanes of 16 bits.
+// One instruction does that. The answer is 0 for any other shuffle.
+let in_turns : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at x y d to -> (
+    let n := get (b, at);
+    match get (b, at + 1) = n + 1 with
+      | true  -> (
+        let m := get (b, at + 2);
+        match is_row b at (257 * (n + 65536 * m) + 16777472) with
+          | true  -> take_turns b n m 1 x y d to
+          | false -> 0
+      )
+      | false -> (
+        let m := get (b, at + 1);
+        match is_row b at (65537 * (n + 256 * m) + 16842752) with
+          | true  -> take_turns b n m 0 x y d to
+          | false -> 0
+      )
+  )
+
+// Bytes n and m come first. Both have to begin the same half.
+let take_turns : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n m width x y d to -> (
+    let p := either x y n;
+    let q := either x y m;
+    match n % 16 + 16 * (m % 16) with
+      | 0   -> wides.pair b (packed.low_bytes  + width) false p q d to
+      | 136 -> wides.pair b (packed.high_bytes + width) false p q d to
+      | _   -> 0
+  )
+
+// Whether the shuffle is this word and three more, with every byte 2 above the one before.
+let is_row : bytes -> u32 -> u32 -> bool :=
+  | b at word -> match cells.load4 b at = word with
+    | false -> false
+    | true  -> match cells.load4 b (at + 4) = word + 33686018 with
+      | false -> false
+      | true  -> match cells.load4 b (at + 8) = word + 67372036 with
+        | false -> false
+        | true  -> cells.load4 b (at + 12) = word + 101058054
+
+let either : u32 -> u32 -> u32 -> u32 :=
+  | x y n -> match n / 16 with
+    | 0 -> x
+    | _ -> y
+
+// Every second byte of two vectors. Shifts leave only these in the lanes of 16 bits, and one
+// instruction makes bytes of the lanes of both. The answer is 0 for any other shuffle.
+let every_second : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at x y d to -> (
+    let n := get (b, at);
+    let m := get (b, at + 8);
+    let p := either x y n;
+    let q := either x y m;
+    match seconds_from b at n + seconds_from b (at + 8) m with
+      | sum when sum < 2     -> 0
+      | _ when n % 2 = m % 2 -> pack_seconds b (n % 2) p q d to
+      | _                    -> 0
+  )
+
+// 1 if eight bytes are every second one of a vector from byte n on, its first or its second.
+let seconds_from : bytes -> u32 -> u32 -> u32 :=
+  | b at n -> match n % 16 < 2 with
+    | false -> 0
+    | true  -> match cells.load4 b at = 16843009 * n + 100925952 with
+      | false -> 0
+      | true  -> match cells.load4 b (at + 4) = 16843009 * n + 235670024 with
+        | true  -> 1
+        | false -> 0
+
+let pack_seconds : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b odd p q d to -> match p = q with
+    | true  ->
+      wides.bring b p d to
+        |> keep_seconds b odd d
+        |> encoder.packed b packed.pack_bytes d (encoder.register d)
+    // The result can take the register of q, so that one is read first.
+    | false ->
+      wides.bring b q second to
+        |> keep_seconds b odd second
+        |> wides.bring b p d
+        |> keep_seconds b odd d
+        |> encoder.packed b packed.pack_bytes d (encoder.register second)
+
+let keep_seconds : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b odd d to -> (
+    let ready := match odd with
+      | 0 -> packed.shift_number b packed.to_left 1 d 8 to
+      | _ -> to;
+    packed.shift_number b packed.to_right 1 d 8 ready
+  )
 
 // One vector moved by whole bytes, with zeros coming in, takes one instruction. The other
 // vector has to be a literal of zeros. A vector in half of a register that another one fills
