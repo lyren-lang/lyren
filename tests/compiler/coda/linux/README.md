@@ -75,6 +75,12 @@ x86-64 handler for a short branch to reach only an earlier branch to it. `short`
 runs out there before writing C. `even` pays and finishes with AB. In `padded`
 the first payment after the call is already too much. Redirecting the jump
 in front of the function to a trap loses the message about the empty budget.
+The [mistake table](x64_linux.wrong.txt) replaces the first matching
+bytes on one line. Backslashes are literal. Include the binding in
+`zero_flag_behind_streak` so the edit skips the shift group in
+[fused.lyr](../../../../coda/arch/x64/fused.lyr) and reaches
+[bursts.lyr](../../../../coda/arch/x64/bursts.lyr). In the same file,
+`shift_between_two_bytes` edits the first range update in the fast path.
 In [payments](../graph/modules/payments.coda) the last payment reaches the
 handler through four earlier conditional branches and a jump in the padding.
 `even` has exactly enough for Y. `last` spends one unit before the call, so
