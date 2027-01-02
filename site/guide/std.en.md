@@ -60,14 +60,15 @@ Try changing `hex.lower` to `hex.upper` on paper. The first line becomes `48C3A9
 
 ```lyren full
 let env.core.(
-  effect.(attempt),
+  effect.(attempt, fail),
+  failure.(oom),
   mem.(alloc),
   result.(err, ok),
   text.(str, string),
 )
 let env.std.encoding.hex
 
-let read : str -> string / alloc :=
+let read : str -> string / alloc, fail oom :=
   | digits ->
     let text := with attempt hex.problem
       hex.text digits
@@ -76,7 +77,7 @@ let read : str -> string / alloc :=
       | err why  -> "[${digits}] ${hex.message why}"
 ```
 
-The signature of `hex.text` lists `alloc` and `fail problem`. The handler `with attempt hex.problem` gives the match an `ok` or an `err`. Both arms produce a string, so only `alloc` remains in the signature of `read`.
+The signature of `hex.text` lists `alloc`, `fail problem` and `fail oom`. The handler `with attempt hex.problem` gives the match an `ok` or an `err`. The handler only takes `problem`, so `alloc` and `fail oom` remain in the signature of `read`. Writing the message with `hex.message` allocates too and can raise `oom`.
 
 Count from zero in the input digits. In `48c3a`, the final `a` is at position 4 and needs a partner at 5. In `48 c3 a9`, the reader finds a space where the next digit should be, at 2. The [test cases](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/cases.lyr) also try `0x66`. The reader accepts the first zero and stops at the `x` at 1.
 
