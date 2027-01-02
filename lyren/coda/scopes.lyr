@@ -13,6 +13,8 @@
 //
 //   -16 what the body waits for   -12 failure   -8 place for the next state   -4 first made
 //   0 last made   4 handlers   8 provider   12 first that waits   16 last that waits
+//
+// Where an address has eight bytes, each word has as many, see wide_word.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -45,9 +47,9 @@ let scope_tasks :
       let around := load_word f st_scope_off;
       let start  := round_up (load_word f fr_used_off) 8;
       let rec    := heap_addr_at e f (fr_alloc_slot e f (scope_record_bytes f) 8 at)
-        16 at;
+        (wide_word f 16) at;
       let _      := store_word f row (inst_cur f);
-      let _      := store_word f (row + 4) (start + 24);
+      let _      := store_word f (row + 4) (start + 8 + wide_word f 16);
       let _      := store_word f (row + 8) around;
       let needs  := st_new_name e f;
       let _      := store_word f (st_function e f needs + 8) 1;
@@ -83,16 +85,17 @@ let scope_tasks :
 let scope_open : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f rec needs at -> (
     let none  := emit_const32 e f 0 at;
-    let _     := scope_put e f rec scope_want   none at;
-    let _     := scope_put e f rec scope_failed none at;
-    let _     := scope_put e f rec 4 none at;
-    let _     := emit_store32 e f rec rec at;
-    let _     := emit_put32 e f rec 12 none at;
-    let _     := emit_store32 e f (heap_addr_at e f rec 16 at) rec at;
+    let empty := emit_ptr_from_u32 e f none at;
+    let _     := scope_put_ptr e f rec scope_want   empty at;
+    let _     := scope_put     e f rec scope_failed none  at;
+    let _     := scope_put_ptr e f rec 4 empty at;
+    let _     := emit_store_ptr e f rec rec at;
+    let _     := emit_put_ptr e f rec 12 empty at;
+    let _     := emit_put_ptr e f rec 16 rec   at;
     let _     := turn_note e f rec at;
     let room  := scope_room e f needs at;
-    let place := emit_binary e f op_add (load_word f st_below_off) room at;
-    scope_put e f rec scope_place place at
+    let place := ptr_add_u32 e f (load_word f st_below_off) room at;
+    scope_put_ptr e f rec scope_place place at
   )
 
 let scope_room : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -102,12 +105,17 @@ let scope_room : bytes -> bytes -> u32 -> u32 -> u32 :=
     room
   )
 
-// The words in front of a record or a task.
+// The words in front of a record or a task. Those at 4, 8, 12 and 20 of a task hold an
+// address, and so do those at 4, 8 and 16 of a record.
+let scope_put_ptr : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f of back value at ->
+    emit_store_ptr e f (scope_front e f of back at) value at
+
 let scope_put : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f of back value at -> emit_store32 e f (scope_front e f of back at) value at
 
 let scope_front : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f of back at -> emit_bin_k e f op_sub of back at
+  | e f of back at -> emit_bin_pk e f op_sub of (wide_word f back) at
 
 // The value of the body waits until no task does.
 let scope_wait : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
@@ -120,10 +128,10 @@ let scope_wait : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
       let done := ir_empty_block_at e f at;
       let _    := ir_jump f head;
       let _    := ir_enter_block f head;
-      let left := emit_field32 e f rec 12 at;
-      let _    := ir_end_test e f left more 0 0 done 0 0;
+      let left := emit_field_ptr e f rec 12 at;
+      let _    := host_when_ptr e f left more done;
       let _    := ir_enter_block f more;
-      let _    := scope_put e f rec scope_want (emit_const32 e f scope_all at) at;
+      let _    := scope_put_ptr e f rec scope_want (emit_const_ptr e f scope_all at) at;
       let _    := turn_give_own e f head at;
       let _    := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
       ir_enter_block f done
@@ -141,8 +149,8 @@ let scope_gone : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _     := ir_enter_block f gone;
     let count := dr_mark f;
     let snap  := dr_save_snap e f count at;
-    let code  := scope_get e f rec scope_failed at;
-    let slot  := scope_get e f rec scope_want   at;
+    let code  := scope_get     e f rec scope_failed at;
+    let slot  := scope_get_ptr e f rec scope_want   at;
     let _     := lost_overruled e f code at;
     let _     := scope_raise b e f k (code, slot) 0 at;
     let _     := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
@@ -152,6 +160,9 @@ let scope_gone : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> 0
       | true  -> ir_enter_block f next
   )
+
+let scope_get_ptr : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f of back at -> emit_load_ptr e f (scope_front e f of back at) at
 
 let scope_get : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f of back at -> emit_load32 e f (scope_front e f of back at) at
@@ -183,7 +194,7 @@ let scope_raise_one :
       let hit  := emit_binary e f op_eq code this at;
       let _    := ir_end_test e f hit own 0 0 next 0 0;
       let _    := ir_enter_block f own;
-      let (vs, vc) := heap_load_value e f ty slot turn_result at;
+      let (vs, vc) := heap_load_value e f ty slot (turn_result f) at;
       let _ := eff_raise_error e f ty vs vc at;
       let _ := ir_enter_block f next;
       scope_raise_one b e f row (code, slot) first (j + 1) at
@@ -239,29 +250,30 @@ let scope_add : bytes -> bytes -> bytes -> (u32, u32, u32, u32) -> bool -> u32 -
     let slot  := heap_addr_at e f (fr_alloc_slot e f most align at) front at;
     let rec   := scope_address e f at;
     let none  := emit_const32 e f 0 at;
-    let _     := scope_put e f slot 20 rec at;
+    let empty := emit_ptr_from_u32 e f none at;
+    let _     := scope_put_ptr e f slot 20 rec at;
     let _     := scope_put e f slot 16 (emit_const32 e f index at) at;
     let _     := match inputs with
       | 0 -> 0
-      | _ -> scope_put e f slot 12 input at;
+      | _ -> scope_put_ptr e f slot 12 input at;
     let _ := scope_put e f slot scope_left none at;
-    let _ := scope_put e f slot 4 none at;
+    let _ := scope_put_ptr e f slot 4 empty at;
     let _ := emit_store32 e f slot none at;
-    let _ := emit_put32 e f slot 12 none at;
+    let _ := emit_put_ptr e f slot 12 empty at;
     let _ := scope_copy e f rec slot 4 at;
     let _ := match fr_has_scopes f with
       | false -> 0
       | true  -> scope_copy e f rec slot 8 at;
-    let _ := scope_put e f (emit_load32 e f rec at) 4 slot at;
-    let _ := emit_store32 e f rec slot at;
+    let _ := scope_put_ptr e f (emit_load_ptr e f rec at) 4 slot at;
+    let _ := emit_store_ptr e f rec slot at;
     let _ := scope_queue e f rec slot at;
     let _ := match turn_stops e f row with
       | false -> 0
       | true  -> (
-        let place := scope_get e f rec scope_place at;
-        let _     := scope_put e f slot scope_place place at;
-        let next  := emit_binary e f op_add place (scope_room e f id at) at;
-        let _     := scope_put e f rec scope_place next at;
+        let place := scope_get_ptr e f rec scope_place at;
+        let _     := scope_put_ptr e f slot scope_place place at;
+        let next  := ptr_add_u32 e f place (scope_room e f id at) at;
+        let _     := scope_put_ptr e f rec scope_place next at;
         store_word f (scope + 16) (st_need_both e f id (load_word f (scope + 16)))
       );
     let _ := turn_give e f row 1 at;
@@ -272,8 +284,7 @@ let scope_add : bytes -> bytes -> bytes -> (u32, u32, u32, u32) -> bool -> u32 -
 let scope_address : bytes -> bytes -> u32 -> u32 :=
   | e f at -> (
     let scope := st_scope_row (load_word f st_scope_off - 1);
-    emit_binary e f op_add (load_word f fr_fvid_off)
-      (emit_const32 e f (load_word f (scope + 4) - 8) at) at
+    emit_bin_pk e f op_add (load_word f fr_fvid_off) (load_word f (scope + 4) - 8) at
   )
 
 // The largest payload of a failure, or the result.
@@ -287,17 +298,17 @@ let scope_size : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let scope_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f from to off at -> (
-    let word := emit_field32 e f from off at;
-    emit_put32 e f to off word at
+    let word := emit_field_ptr e f from off at;
+    emit_put_ptr e f to off word at
   )
 
 // Put a task behind the others that wait for a turn.
 let scope_queue : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f rec slot at -> (
-    let end  := heap_addr_at e f rec 16 at;
-    let last := emit_load32 e f end at;
-    let _    := emit_put32 e f last 12 slot at;
-    emit_store32 e f end slot at
+    let end  := heap_addr_at e f rec (wide_word f 16) at;
+    let last := emit_load_ptr e f end at;
+    let _    := emit_put_ptr e f last 12 slot at;
+    emit_store_ptr e f end slot at
   )
 
 // Give turns until the task has its result, and take that.
@@ -322,7 +333,7 @@ let scope_await : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let ready := emit_bin_k e f op_eq state turn_done at;
         let _     := ir_end_test e f ready done 0 0 more 0 0;
         let _     := ir_enter_block f more;
-        let _     := scope_put e f (scope_get e f slot 20 at) scope_want slot at;
+        let _     := scope_ask e f slot at;
         let _     := turn_give_own e f head at;
         let _     := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
         let _     := ir_enter_block f done;
@@ -331,13 +342,18 @@ let scope_await : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let _     := match rec with
           | 0 -> 0
           | _ -> (
-            let _ := scope_put e f last 4 (emit_const32 e f 0 at) at;
-            let _ := emit_store32 e f rec last at;
-            scope_put e f rec scope_place place at
+            let _ := scope_put_ptr e f last 4 (emit_const_ptr e f 0 at) at;
+            let _ := emit_store_ptr e f rec last at;
+            scope_put_ptr e f rec scope_place place at
           );
-        heap_load_value e f (coda_node_type b e node) slot turn_result at
+        heap_load_value e f (coda_node_type b e node) slot (turn_result f) at
       )
   )
+
+// Say that the body waits for this task.
+let scope_ask : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f slot at ->
+    scope_put_ptr e f (scope_get_ptr e f slot 20 at) scope_want slot at
 
 // An immediate await keeps the new task last until it is done. Save the
 // tail and the next state address after evaluating the argument. A failed
@@ -362,8 +378,8 @@ let scope_receiver :
           | false -> (0, 0, 0, 0)
           | true  -> (
             let rec   := scope_address e f at;
-            let last  := emit_load32 e f rec at;
-            let place := scope_get e f rec scope_place at;
+            let last  := emit_load_ptr e f rec at;
+            let place := scope_get_ptr e f rec scope_place at;
             (scope_add b e f made false at, rec, last, place)
           )
       )
@@ -380,7 +396,7 @@ let scope_drop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _    := scope_put e f slot scope_left (emit_const32 e f 1 at) at;
     let _    := ir_jump f next;
     let _    := ir_enter_block f done;
-    let (vs, vc) := heap_load_value e f ty slot turn_result at;
+    let (vs, vc) := heap_load_value e f ty slot (turn_result f) at;
     let _ := dr_drop_value e f ty vs vc at;
     let _ := ir_jump f next;
     ir_enter_block f next

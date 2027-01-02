@@ -149,8 +149,18 @@ There is no second option to choose, and no second kind of memory.
   the build, like its alignment on a target, and a proof about its size has to name it.
 - **Small programs keep what they have.** Four-byte pointers and accesses without a check
   stay the default. A build without wide addresses must not change by one byte.
+- **The module has the memory that was asked for**, also if it uses less. The pages decide
+  the width for the verifier, so a program without a heap cannot state fewer.
+- **Records of the run time** have words as wide as an address: those of tasks and scopes
+  ([scopes.lyr](scopes.lyr)), of handlers ([links.lyr](links.lyr)), and the header of the
+  heap. Each offset doubles, see `wide_word` in [wide.lyr](wide.lyr). Frames lie below
+  4 GiB, as [`room`](../../coda/.x/spec/host.md) is an i32. So the tables of
+  [net_waits.lyr](net_waits.lyr) keep four bytes for their addresses.
 - **Refused:** a component, a WASI command and a target with 32 bits that state more than
-  4 GiB. The build says so before it compiles, with the limit in the message.
+  4 GiB. The build says so before it compiles, with the limit in the message. Two parts of
+  a program are refused at their place with `unsupported memory`: `find_host`, whose
+  [search](names_code.lyr) has words of 32 bits, and a function with a
+  [place](place_inputs.lyr) for an input where its type wants the value.
 
 Built across all stages ([#10572](https://github.com/lyren-lang/lyren/issues/10572)):
 Coda text, Wire v2, verifier, interpreter, optimizer, x86-64 and aarch64 native lowerers,
