@@ -152,6 +152,9 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
    `stack.array`), places (`x`, `p.f`, `xs[i]`, assignments), and slices
    (`xs[a..b]`, `slice.len`/`get`/`at`). [exchanges.lyr](exchanges.lyr) lowers
    `mem.replace` and `mem.swap` for the same places.
+   [made_places.lyr](made_places.lyr) lets an array literal or an empty vec in the first
+   value of a `mut` place, or in another literal, write its items where they stay. A program
+   with states copies them from a slot of their own, since it keeps no address over a stop.
    [header_words.lyr](header_words.lyr) keeps the buffer and the length of a vec over a
    store of a number, as in `xs[i] := a; xs[i + 1] := b`. The types tell that such a store
    never writes a header, which Coda cannot see. It looks at one block at a time.
