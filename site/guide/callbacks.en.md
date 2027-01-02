@@ -66,6 +66,9 @@ let main :=
     four + nothing
 ```
 
+Write `|>` before each stage. A line break alone would make `or` and `0`
+more arguments to `map`.
+
 The [pipeline rule](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/rules.md) places the incoming value last. Read the first two stages together as `map grow (some 4)`. Passing the result on gives `or 0 (some 41)`. Writing `map (some 4) grow` would put the option where the function belongs.
 
 Now trace the lower pipeline. Nothing calls `grow` here, and the fallback is 7. Despite their names, `four` and `nothing` hold the numbers 41 and 7 by the time the addition runs.

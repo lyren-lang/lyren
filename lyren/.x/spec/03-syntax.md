@@ -190,6 +190,10 @@ let weight :=
     | _ -> 3
 ```
 
+A deeper line continues the expression under the ordinary grammar. It never
+inserts [`|>`](02-language.md#stage-boundaries-and-partial-application).
+For example, `x` followed by an indented `f` still applies `x` to `f`.
+
 A step can hold a block, continue on deeper lines and end in a pipe:
 
 ```text

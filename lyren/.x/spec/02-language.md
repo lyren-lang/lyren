@@ -144,6 +144,11 @@ This changes earlier parses of `map .name` as `map.name` (invalidate affected pa
 
 ### Stage boundaries and partial application
 
+Every pipeline edge requires a written `|>`. A line break, indentation or a
+group cannot supply it. In `x |> f g`, moving `g` to a continuation line
+still gives one stage. Write `x |> f |> g` for two. A formatter must preserve
+the distinction and a checker must never retry a failed call as a pipeline.
+
 Pipelines read left to right: each stage receives one more explicit input after its written arguments, while selection and postfix operators keep their lexical boundaries regardless of types:
 
 ```lyren
