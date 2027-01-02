@@ -1,0 +1,95 @@
+// Lanes of 64 bits where SSE2 only has instructions for 32. All of it stays in registers: a
+// half of a vector that has just been stored would hold up a load of the whole one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.arch.encoder
+
+let env.package.arch.packed
+
+let env.package.arch.layout
+
+let env.package.arch.literals
+
+let env.package.arch.wides
+
+let first  := wides.first
+
+let second := wides.second
+
+// An operand that stays where it is while both registers of the lowerer change: in its
+// own register, or in the memory for one that has none.
+let steady : bytes -> u32 -> u32 -> u32 -> (encoder.place, u32) :=
+  | b v address to -> match wides.register b v with
+    | 16 -> (
+      let (r, next) := wides.in_register b v second to;
+      (encoder.fixed address, packed.set_out b r address next)
+    )
+    | r  -> (encoder.register r, to)
+
+let both_steady : bytes -> u32 -> u32 -> u32 -> (encoder.place, encoder.place, u32) :=
+  | b x y to -> (
+    let (p, then) := steady b x layout.lanes to;
+    let (q, next) := steady b y (layout.lanes + 16) then;
+    (p, q, next)
+  )
+
+// `op r, q` with what stands at p in r.
+let on_copy : bytes -> u32 -> u32 -> encoder.place -> encoder.place -> u32 -> u32 :=
+  | b op r p q to ->
+    encoder.packed b packed.move r p to |> encoder.packed b op r q
+
+// The product of two words of 64 bits is that of their lower halves, and both products of
+// a lower half and an upper one, 32 bits further up. What lies above is lost.
+let {pub} product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y d to -> (
+    let (p, q, ready) := both_steady b x y to;
+    let crossed := upper_by b first p q ready
+      |> upper_by b second q p
+      |> encoder.packed b packed.add_long first (encoder.register second)
+      |> packed.shift_number b packed.to_left 3 first 32;
+    let lower := match wides.register b y = d with
+      | true  -> encoder.packed b packed.mul_long d p crossed
+      | false -> on_copy b packed.mul_long d p q crossed;
+    encoder.packed b packed.add_long d (encoder.register first) lower
+  )
+
+// The products of the upper halves of p and the lower ones of q.
+let upper_by : bytes -> u32 -> encoder.place -> encoder.place -> u32 -> u32 :=
+  | b r p q to ->
+    encoder.packed b packed.move r p to
+      |> packed.shift_number b packed.to_right 3 r 32
+      |> encoder.packed b packed.mul_long r q
+
+// Whether x is less than y in lanes of 64 bits. The upper bit of these words says so:
+//
+//   (y & ~x) | ((x - y) & ~(x ^ y))      without signs
+//   (x & ~y) | ((x - y) & ~(x ^ y))      with signs
+//
+// If both have the same upper bit, the one of the difference decides. Otherwise the smaller
+// one does not have it, or has it if it is a sign.
+let {pub} less : bytes -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b with_sign x y d to -> (
+    let (p, q, ready) := both_steady b x y to;
+    let same := on_copy b (packed.sub + 3) first p q ready
+      |> on_copy b packed.xor second p q
+      |> encoder.packed b packed.and_not second (encoder.register first);
+    let all := match with_sign with
+      | true  -> on_copy b packed.and_not first q p same
+      | false -> on_copy b packed.and_not first p q same;
+    encoder.packed b packed.or first (encoder.register second) all
+      |> packed.shift_number b packed.signed_to_right 2 first 31
+      |> packed.spread b d first 245
+  )
+
+// The new form compares such lanes with signs. Without them it does if both upper bits are
+// turned around first.
+let {pub} lower : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y d to -> (
+    let (p, q, ready) := both_steady b x y to;
+    literals.ones b second ready
+      |> packed.shift_number b packed.to_left 3 second 63
+      |> encoder.three b packed.xor 0 first second p
+      |> encoder.packed b packed.xor second q
+      |> encoder.three_of b 2 packed.greater_longs d second (encoder.register first)
+  )

@@ -1,6 +1,6 @@
 // A shuffle on x86-64. If it moves groups of four bytes, one to three instructions choose
 // them. The processors without SSSE3 have nothing for single bytes, so any other shuffle
-// takes the longest pieces that it can out of the memory.
+// goes by lanes of 16 bits if it can, or else takes its bytes out of the memory.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
@@ -406,18 +406,45 @@ let by_words : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
+// The bytes of both vectors stand in the memory, one behind the other, and the result gets
+// them in pairs. Writing it there in pieces would hold up the load of the whole.
 let by_bytes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at x y d to -> (
     let (r, then) := wides.in_register b x second to;
     let (s, more) :=
       packed.set_out b r layout.lanes then |> wides.in_register b y second;
     let next := packed.set_out b s (layout.lanes + 16) more;
-    match run_from b at 0 16 with
-      | true  ->
-        encoder.packed b packed.load_from d
-          (encoder.fixed (layout.lanes + get (b, at))) next
-      | false -> pieces b at 0 next |> packed.take_in b d layout.made_lanes
+    match true with
+      | _ when run_from b at 0 8 ->
+        encoder.load_float b 1 d (stands b at 0) next |> upper_half b at d
+      | _ when run_from b at 0 4 ->
+        encoder.load_float b 0 d (stands b at 0) next |> pairs_from b at d 2
+      | _ ->
+        encoder.clear_float b d next |> pairs_from b at d 0
   )
+
+let stands : bytes -> u32 -> u32 -> encoder.place :=
+  | b at n -> encoder.fixed (layout.lanes + get (b, at + n))
+
+let upper_half : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at d to -> match run_from b at 8 8 with
+    | true  -> encoder.packed b packed.fill_upper d (stands b at 8) to
+    | false -> pairs_from b at d 4 to
+
+// `pinsrw` takes two bytes from the memory if they stand there in order, or else from the
+// register of the lowerer.
+let pairs_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at d k to -> match k with
+    | 8 -> to
+    | _ -> match run_from b at (2 * k) 2 with
+      | true  ->
+        packed.put_half_from b d (stands b at (2 * k)) k to |> pairs_from b at d (k + 1)
+      | false ->
+        encoder.load_byte b bank.spare (stands b at (2 * k + 1)) to
+          |> encoder.shift_number b encoder.left 0 bank.spare 8
+          |> encoder.put_byte b bank.spare (stands b at (2 * k))
+          |> packed.put_half b d bank.spare k
+          |> pairs_from b at d (k + 1)
 
 // Whether so many bytes from byte n on stand in the memory in this order.
 let run_from : bytes -> u32 -> u32 -> u32 -> bool :=
@@ -426,28 +453,3 @@ let run_from : bytes -> u32 -> u32 -> u32 -> bool :=
     | _ -> match get (b, at + n + 1) = get (b, at + n) + 1 with
       | true  -> run_from b at (n + 1) (count - 1)
       | false -> false
-
-let pieces : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at n to -> match n with
-    | 16 -> to
-    | _  -> (
-      let count := longest b at n 8;
-      piece b count (get (b, at + n)) n to |> pieces b at (n + count)
-    )
-
-let longest : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at n count -> match n % count with
-    | 0 when run_from b at n count -> count
-    | _                            -> longest b at n (count / 2)
-
-let piece : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b count from n to -> (
-    let place  := encoder.fixed (layout.lanes + from);
-    let target := encoder.fixed (layout.made_lanes + n);
-    let r      := bank.spare;
-    match count with
-      | 8 -> encoder.load b 1 r place to |> encoder.store b 1 r target
-      | 4 -> encoder.load b 0 r place to |> encoder.store b 0 r target
-      | 2 -> encoder.load_two_bytes b r place to |> encoder.store_two_bytes b r target
-      | _ -> encoder.load_byte b r place to |> encoder.store_byte b r target
-  )

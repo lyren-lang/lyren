@@ -147,7 +147,8 @@ result that takes the register of a call, whose lowering in turns has to equal t
 | Operation | Lowering |
 | --- | --- |
 | `vmul` (`i8`, `i32`) | Odd/even lane products recombined |
-| `vmul`, `vlt_s`, `vlt_u` (`i64`) | Scalar word ops lane by lane |
+| `vmul` (`i64`) | Three `pmuludq`: both lower halves, and each lower half with the other upper one, 32 bits further up ([long_lanes.lyr](long_lanes.lyr)) |
+| `vlt_s`, `vlt_u` (`i64`) | The upper bit of `(y & ~x) \| ((x - y) & ~(x ^ y))`, with `x & ~y` in front for signs, spread over the lane. AVX2 has `vpcmpgtq`, without signs after both sign bits are flipped |
 | `vshr_s` (`i64`) | `vshr_u` with sign bit flipped before and after |
 | `i8` shifts | 16-bit shifts on separated low/high bytes |
 | `vlt_u` (`i8`) | Compare `pmaxub(x, y)` with `x` and invert. If the result replaces `x`, compare `pminub(x, y)` with `y` instead. |
@@ -157,7 +158,14 @@ result that takes the register of a call, whose lowering in turns has to equal t
 | 4-byte `shuffle` | 1–3 of `shufps`/`pshufd`/`unpcklps` ([shuffles.lyr](shuffles.lyr)) |
 | Contiguous 16-byte `shuffle` | `vpalignr` (AVX), else two byte shifts + `por` |
 | `shuffle` of 2-byte lanes of one vector, also with both bytes of each lane exchanged, if each half takes lanes of one half | `psllw` + `psrlw` + `orps` for the bytes, then up to one each of `pshufd`, `pshuflw` and `pshufhw`. So a byte reversal in lanes of 16 bits takes 3 instructions and a copy, in lanes of 32 or 64 bits 5, and of the whole vector 6 |
-| Other `shuffle` | Longest contiguous chunks via memory (no SSSE3 `pshufb`) |
+| Other `shuffle` | Both inputs to the memory, then eight bytes each by `movq` and `movhps` or two each by `pinsrw` into the result (no SSSE3 `pshufb`). Two bytes that are apart meet in r11 first. The result never goes back through the memory |
+
+A load of a word or a vector that parts of it have just been stored to waits until all of these
+have left the store buffer, which takes a dozen cycles. So nothing above puts a result
+together in the memory, except for one byte that `vset_lane` changes. For the same reason
+a literal of 64 bits that no instruction holds goes to its slot in one store from r11
+([values.lyr](values.lyr)). Only an atomic access and a place without a free register still get
+both halves.
 
 ### Words that are the bits of a float
 
@@ -567,7 +575,7 @@ Variant lists: [x64_linux.files](../../targets/x64_linux.files), [x64_windows.fi
 | [forms.lyr](forms.lyr), [compute.lyr](compute.lyr), [conditions.lyr](conditions.lyr), [quotients.lyr](quotients.lyr), [products.lyr](products.lyr), [zeros.lyr](zeros.lyr) | Power-of-two rewrites, ALU/cmp, magic division, `rax`/`rcx`/`rdx` + `mul` fusion, `extend_u` elision |
 | [distances.lyr](distances.lyr), [scales.lyr](scales.lyr), [segments.lyr](segments.lyr), [chains.lyr](chains.lyr), [covers.lyr](covers.lyr), [fused.lyr](fused.lyr), [updates.lyr](updates.lyr), [extracts.lyr](extracts.lyr), [wide_folds.lyr](wide_folds.lyr) | [Addressing distances](#distances), [scaled sums](#scaled-sums)/rotations, [sums with a carry](#sums-of-long-numbers), [access-covered checks](#checks-that-an-access-makes), load fusion, [updates in place](#updates-in-place), [parts of words](#parts-of-words) |
 | [behind.lyr](behind.lyr), [literals.lyr](literals.lyr), [early.lyr](early.lyr) | [Large literals](#large-literals)/NaN repairs/jump tables behind functions; vector literals; loop float literal hoisting (`flt`/`fle`) |
-| [cpu.lyr](cpu.lyr), [joins.lyr](joins.lyr), [vex.lyr](vex.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr), [hashing.lyr](hashing.lyr) | [AVX2](#avx2) detection, `ymm` pairing, VEX, SSE2/float/vector/shuffle lowering |
+| [cpu.lyr](cpu.lyr), [joins.lyr](joins.lyr), [vex.lyr](vex.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [vectors.lyr](vectors.lyr), [long_lanes.lyr](long_lanes.lyr), [shuffles.lyr](shuffles.lyr), [hashing.lyr](hashing.lyr) | [AVX2](#avx2) detection, `ymm` pairing, VEX, SSE2/float/vector/shuffle lowering |
 | [references.lyr](references.lyr), [atomics.lyr](atomics.lyr), [actions.lyr](actions.lyr), [deferred.lyr](deferred.lyr), [ranges.lyr](ranges.lyr) | Indirect calls, [atomics](#atomic-forms), memory/I/O/check/charge actions, `copy`/`fill` |
 | [trail.lyr](trail.lyr), [trail.kept.lyr](trail.kept.lyr) | [Which bytes an instruction became](../../targets/origins.md), for a lowerer that says so |
 | [debts.lyr](debts.lyr), [rooms.lyr](rooms.lyr), [streaks.lyr](streaks.lyr), [bursts.lyr](bursts.lyr), [streams.lyr](streams.lyr) | Deferred units/room, byte streaks, I/O buffers and `send`/`stop` |

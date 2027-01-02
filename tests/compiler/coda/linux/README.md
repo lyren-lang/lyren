@@ -234,6 +234,12 @@ Give that table the plain module. [needing.lyr](../graph/needing.lyr) adds
 `!need(x64.avx2)` to its second copy of every function. A function that already
 has it would get two such clauses and fail assembly before either path runs.
 
+[long_lanes](../graph/modules/long_lanes.coda) multiplies and compares lanes of 64 bits whose
+halves are at their ends, where a carry, a sign or an upper half that is left out shows.
+[long_lanes_new](../graph/modules/long_lanes_new.coda) has the same in both forms.
+[loose_bytes](../graph/modules/loose_bytes.coda) has orders that need single bytes, pairs and
+runs of eight.
+
 Every target runs [features.txt](../graph/runs.md), whose functions
 [need AVX2](../../../../coda/graph/features.md) behind a test. `asks` says whether the
 programs of a target ask their processor. Then `/proc/cpuinfo` says which way they have to
