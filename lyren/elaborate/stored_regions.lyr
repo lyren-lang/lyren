@@ -1,0 +1,226 @@
+// The regions of what a call stores. In
+//
+//   let put : mut (ref {q} t) -> ref {q} t -> () / state
+//
+// both loans have the region q, so put may leave the second where the first lies. Each
+// call chooses what q is, and the unifier lets every argument choose on its own. So
+// this file asks what the loans in the storage are of, asks the same of what may go
+// there, and wants one region of the caller for both, as region_calls.lyr does for a
+// result. A region that is bound here needs no question: fits_region has compared it.
+//
+// A local place may hold any loan, as its rows tell which places it lends. A loan that
+// a caller gave has no row, so a place whose type names a region of the caller has to
+// keep that promise, as it has to where it is written itself.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// What argument_region tells, and lone_loan for one loan that no region names. Two
+// such loans may be of two regions, even in one place.
+let lone_loan := 3
+
+// What a call may put into the storage of input n: what came in with input m, or only
+// what lies there already if m is zero. First stand the first argument and the callee,
+// and a finding stands at the last node.
+let stored_call := new (u32, u32, u32, u32, u32)
+
+// Whether the regions let the loans of a source into the storage. False without a
+// finding leaves the answer to the rules for a loan that no region names.
+let regions_allow : bytes -> bytes -> stored_call -> bool :=
+  | b e call -> match load_word e 84 with
+    | 0 -> true
+    | _ -> (
+      let stored_call (_, callee, n, _, _) := call;
+      let first := load_word e 60;
+      let _     := begin_walk e;
+      let _     := list_regions e (storage_in e (given_input e callee n)) first;
+      let agree := rows_allow b e call first (load_word e 60);
+      let _     := store_word e 60 first;
+      agree
+    )
+
+let rows_allow : bytes -> bytes -> stored_call -> u32 -> u32 -> bool :=
+  | b e call row last -> match true with
+    | _ when row = last -> true
+    | _ when region_bound e (load_word e row) -> rows_allow b e call (row + 8) last
+    | _ when store_allows b e call (load_word e row) ->
+      rows_allow b e call (row + 8) last
+    | _                                              -> false
+
+let store_allows : bytes -> bytes -> stored_call -> u32 -> bool :=
+  | b e call region -> (
+    let stored_call (argument, callee, n, _, node) := call;
+    let at    := node_start b node;
+    let input := given_input e callee n;
+    let into  := nth_argument b argument n;
+    // A captured place counts, too. The function around keeps the rows of that one.
+    let own   := storage_behind b e into (storage_in e input) 0 = 0;
+    let had   := fixed_region e region;
+    let held  := place_region b e input into region own;
+    let place := same_region had held;
+    let free  := match own with
+      | true  -> held = no_argument
+      | false -> false;
+    let given := source_region b e call region (region_bound e place) own;
+    let kept  := match region_bound e place with
+      | false -> false
+      | true  -> match given = no_argument with
+        | true  -> true
+        | false -> given = place;
+    let one := match region_bound e held with
+      | true  -> held
+      | false -> all_regions;
+    match true with
+      | _ when elaborate_failed e -> true
+      // The rows of such a place tell all that is known of what it holds.
+      | _ when free               -> true
+      | _ when kept               -> true
+      | _ when opposite own       -> refuse_store e had held given at
+      | _ when loosen_place b e into one -> true
+      | _                                -> refuse_store e had held given at
+  )
+
+// had is what the callee has kept, held what the place says.
+let refuse_store : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | e had held given at -> (
+    let place := same_region had held;
+    match true with
+      | _ when place = untold_argument -> unclear_store e at
+      | _ when given = untold_argument -> unclear_store e at
+      | _ when place = 0 -> match region_bound e had with
+        | true  -> refuse_region e had held at
+        | false -> unclear_store e at
+      | _ when given = no_argument  -> true
+      | _ when region_bound e place -> refuse_region e place given at
+      | _                           -> false
+  )
+
+// The region of the loans that come in with input m where it names this one. An argument
+// that the call does not have yet may bring any, which the storage of a caller that
+// promises one may not take. For a local place the function that the call gives owes a
+// loan of that region, see owed_regions.lyr. A text in the source outlives every region.
+let source_region : bytes -> bytes -> stored_call -> u32 -> bool -> bool -> u32 :=
+  | b e call region promised own -> (
+    let stored_call (argument, callee, _, m, _) := call;
+    let (source, from) := match m with
+      | 0 -> (0, 0)
+      | _ -> (given_input e callee m, nth_argument b argument m);
+    match true with
+      | _ when source = 0 -> no_argument
+      | _ when opposite (mentions_region e source region) -> no_argument
+      | _ when from = 0 -> match promised with
+        | false -> no_argument
+        | true  -> match own with
+          | true  -> no_argument
+          | false -> untold_argument
+      | _ when node_kind b (unwrapped b from) = tree_text -> no_argument
+      | _ when shows_storage e source region ->
+        place_region b e source from region false
+      | _                                    -> input_region b e source from region
+  )
+
+// The type of an input as the callee has it, so that a letter still shows.
+let given_input : bytes -> u32 -> u32 -> u32 :=
+  | e callee n -> type_first e (after_inputs e callee (n - 1))
+
+let unclear_store : bytes -> u32 -> bool :=
+  | e at -> 0 < unclear_region e reason_stored_loan at
+
+// The words are those for a loan that is written there without a call.
+let refuse_region : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e wanted found at -> (
+    let _ := note_reason e reason_expects 0 0;
+    let _ := note_apart e wanted found;
+    match regions_noted e with
+      | true  -> 0 < reject_rule   e rule_type at
+      | false -> 0 < loan_conflict e false     at
+  )
+
+// What the arguments that a function has already taken say of its region, see
+// kept_for. flip x keeps the region of x for
+//
+//   let flip : ref {q} t -> mut (ref {q} t) -> () / state
+let fixed_region : bytes -> u32 -> u32 :=
+  | e region -> (
+    let kept := kept_region region;
+    match true with
+      | _ when region = region_ends   -> untold_argument
+      | _ when region = region_untold -> untold_argument
+      | _ when kept = 0               -> no_argument
+      | _ when region_bound e kept    -> kept
+      | _                             -> untold_argument
+  )
+
+// Whether an input shows storage that names the region, and is not just a loan of it.
+let shows_storage : bytes -> u32 -> u32 -> bool :=
+  | e input region -> match storage_in e input with
+    | 0 -> false
+    | held when loan_region e (resolve e input) = region -> false
+    | held -> mentions_region e held region
+
+// The region of the loans that lie where the storage of an input names this one. The
+// argument is that place or a loan of it, see takes_loan in unify.lyr.
+let place_region : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b e input argument region own -> (
+    let asked := storage_in e input;
+    let taken := type_kind e (resolve e input);
+    let node  := lent_node b e argument;
+    let whole := match noted_type e node with
+      | 0  -> selected_type b e node
+      | ty -> ty;
+    let kind := type_kind e whole;
+    let held := match true with
+      | _ when 1 < taken - type_ref       -> whole
+      | _ when kind = taken               -> type_first e whole
+      | _ when opposite (kind = type_mut) -> whole
+      | _ when type_kind e (resolve e asked) = type_mut -> whole
+      | _                                               -> type_first e whole;
+    match whole with
+      | 0 -> untold_argument
+      | _ -> lying_part e asked held (region, own) no_argument
+  )
+
+// What a result has where that place is an argument of the call, as m in m := same_mut s.
+// Zero says that the place promises no region.
+let region_lent : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e input argument region -> (
+    let found := place_region b e input argument region false;
+    match true with
+      | _ when found = lone_loan   -> 0
+      | _ when found = no_argument -> 0
+      | _                          -> found
+  )
+
+// The same for a part of both types, together with what the parts before it told.
+let lying_part : bytes -> u32 -> u32 -> (u32, bool) -> u32 -> u32 :=
+  | e asked held wanted found -> (
+    let (region, own) := wanted;
+    let t    := resolve e asked;
+    let o    := resolve e held;
+    let kind := type_kind e t;
+    match true with
+      | _ when opposite (mentions_region e t region) -> found
+      | _ when opposite (kind = type_kind e o)       -> untold_argument
+      | _ when row_mentions e (names_of (latent_effects e t)) region -> untold_argument
+      | _ when opposite (branch e 0) -> untold_argument
+      | _ -> (
+        let here := match loan_region e t = region with
+          | true  -> met_region e (loan_region e o) own found
+          | false -> found;
+        let first := lying_part e (type_first e t) (type_first e o) wanted here |>
+          ascend e;
+        match holds_second kind with
+          | true  -> lying_part e (type_second e t) (type_second e o) wanted first
+          | false -> first
+      )
+  )
+
+// One more loan that lies there. A local place promises nothing for one that no region
+// of a caller names.
+let met_region : bytes -> u32 -> bool -> u32 -> u32 :=
+  | e region own found -> match true with
+    | _ when region_bound e region -> same_region found region
+    | _ when own -> found
+    | _ when region = region_untold -> same_region found untold_argument
+    | _ when found = no_argument    -> lone_loan
+    | _                             -> 0

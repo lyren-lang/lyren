@@ -1,0 +1,250 @@
+// What a function that has a place already may still take. In
+//
+//   let put : mut (ref {q} t) -> ref {q} t -> () / state
+//
+// put s stores its next loan in s. Where the type of s names the region p, that loan has
+// to be one of p, which the type of put s says with owed_to p in place of q. Other than
+// kept_for p in masks.lyr, no call may give it a loan of another region, as what the
+// earlier ones promised about s would be wrong then.
+//
+// So each call asks this of its own callee and of the functions that go into it. A call
+// that brings another loan is still fine if the place can do without its region, see
+// local_regions.lyr, and nothing that the function gives names that.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The region of the caller that the places among the arguments of this call promise for
+// one of the callee, or zero. Later arguments of that owe a loan of it.
+let promised_region : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e callee argument region -> match writes_state e callee with
+    | false -> 0
+    | true  -> (
+      let (held, others) :=
+        told_apart b e callee argument region (no_argument, no_argument);
+      match true with
+        | _ when opposite (region_bound e held) -> 0
+        | _ when same_region held others = held -> held
+        | _                                     -> 0
+    )
+
+// What the places say of the region, and what the other arguments do.
+let told_apart : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+  | b e callee argument region told -> match resolve e callee with
+    | _ when argument = 0            -> told
+    | f when opposite (is_arrow e f) -> told
+    | _ when opposite (elaborate_step e 0) -> told
+    | f -> (
+      let (held, others) := told;
+      let input := type_first e f;
+      let more  := match shows_storage e input region with
+        | true  -> (
+          let own := storage_behind b e argument (storage_in e input) 0 = 0;
+          (same_region held (place_region b e input argument region own), others)
+        )
+        | false -> (held, same_region others (input_region b e input argument region));
+      told_apart b e (type_second e f) (next_sibling b argument) region more
+    )
+
+// call is the head, the first argument and the row where the loans of the call start.
+let check_owed : bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 :=
+  | b e call callee -> match load_word e 84 with
+    | 0 -> 0
+    | _ -> (
+      let first := load_word e 60;
+      let _     := begin_walk e;
+      let _     := list_regions e callee first;
+      let _     := list_told e (load_word e elaborate_told) first;
+      let _     := pay_rows b e call callee first (load_word e 60);
+      store_word e 60 first
+    )
+
+// A row for each region of the callee that a function among the arguments owes.
+let list_told : bytes -> u32 -> u32 -> u32 :=
+  | e note first -> match note with
+    | 0 -> 0
+    | _ when opposite (elaborate_step e 0) -> 0
+    | _ -> (
+      let told := type_second  e note;
+      let owed := type_effects e told;
+      let _    := match owed with
+        | 0 -> 0
+        | _ -> add_row e (type_first e told) owed;
+      list_told e (type_effects e note) first
+    )
+
+let pay_rows : bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | b e call callee row last -> match true with
+    | _ when row = last         -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let owed := load_word e (row + 4);
+      let _    := match is_owed owed with
+        | true  -> pay_owed b e call callee (load_word e row) owed
+        | false -> 0;
+      pay_rows b e call callee (row + 8) last
+    )
+
+// Where the callee names the region, every argument has to bring loans of the one owed.
+let pay_owed : bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | b e call callee region owed -> (
+    let (head, argument, base) := call;
+    let wanted := kept_region owed;
+    let pays   := match is_region region with
+      // A callback without a region takes a loan of any.
+      | false -> false
+      | true  -> all_pay b e callee argument region owed;
+    let gives := gives_region e callee owed;
+    match true with
+      | _ when pays               -> 0
+      | _ when elaborate_failed e -> 0
+      | _ when gives -> unclear_region e reason_stored_loan (node_start b head)
+      | _ when functions_give b e argument owed  ->
+        unclear_region e reason_stored_loan (node_start b head)
+      | _ when loosen_lent b e base wanted false -> 0
+      | _ -> unclear_region e reason_stored_loan (node_start b head)
+  )
+
+let all_pay : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e callee argument region owed -> match resolve e callee with
+    | _ when argument = 0            -> true
+    | f when opposite (is_arrow e f) -> false
+    | _ when opposite (elaborate_step e 0) -> false
+    | f -> match one_pays b e (type_first e f) argument region owed with
+      | false -> false
+      | true  ->
+        all_pay b e (type_second e f) (next_sibling b argument) region owed
+
+// A loan of a place of this computation has a row, which tells how long it lasts.
+let one_pays : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e input argument region owed -> (
+    let node   := lent_node b e argument;
+    let wanted := kept_region owed;
+    let told   := input_region b e input argument region;
+    let given  := match true with
+      | _ when node_kind b (unwrapped b argument) = tree_text -> no_argument
+      | _ when opposite (told = untold_argument)              -> told
+      | _ -> lying_part e input (noted_type e node) (region, false) no_argument;
+    match given with
+      | _ when given = no_argument -> true
+      | _ when given = wanted      -> true
+      | _ -> loan_region e (resolve e (noted_type e node)) = owed
+  )
+
+// Whether what a function gives in the end names the region.
+let gives_region : bytes -> u32 -> u32 -> bool :=
+  | e callee region -> (
+    let t := resolve e callee;
+    match type_kind e t = type_arrow with
+      | false -> mentions_region e t region
+      | true  -> gives_region e (type_second e t) region
+  )
+
+let functions_give : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e argument region -> match argument with
+    | 0 -> false
+    | _ -> (
+      let ty    := resolve e (noted_type e (unwrapped b argument));
+      let gives := match type_kind e ty = type_arrow with
+        | true  -> gives_region e ty region
+        | false -> mentions_region e ty region;
+      match gives with
+        | true  -> true
+        | false -> functions_give b e (next_sibling b argument) region
+    )
+
+// Each place that this call has an exclusive loan of and that promises the region does
+// without it from here on.
+let loosen_lent : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | b e i region found -> match i < loan_count e with
+    | false -> found
+    | true  -> (
+      let local := match true with
+        | _ when 0 < loan_holder e i -> 0
+        | _ when opposite (mask_has (loan_flags e i) loan_exclusive) -> 0
+        | _ -> lent_name (loan_place e i);
+      let promises := match local with
+        | 0 -> false
+        | _ -> mentions_region e (binding_type e (local - 1)) region;
+      match true with
+        | _ when opposite promises               -> loosen_lent b e (i + 1) region found
+        | _ when loosen_local b e local region 0 -> loosen_lent b e (i + 1) region true
+        | _                                      -> false
+    )
+
+// A written type of a local names no region for an input that takes any loan. In
+//
+//   let fill : ref t -> () / state := put s;
+//
+// fill still owes what put s does. So the local has the written type with the debts of its
+// value, where that is a call or a name. Each call of fill asks for them.
+let checked_with_debts : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e value goal -> (
+    let around := (load_word e owing_value, load_word e owing_type);
+    let owes   := match load_word e 84 with
+      | 0 -> false
+      | _ -> is_arrow e (resolve e goal);
+    let node := match owes with
+      | true  -> unwrapped b value
+      | false -> 0;
+    let _       := store_word e owing_value node;
+    let _       := store_word e owing_type  goal;
+    let checked := checked_as b e value goal;
+    let made    := load_word e owing_type;
+    let (outer_value, outer_type) := around;
+    let _ := store_word e owing_value outer_value;
+    let _ := store_word e owing_type  outer_type;
+    match made = goal with
+      | true  -> checked
+      | false -> made
+  )
+
+let meets_written : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e node expected found -> (
+    let goal := owing_goal b e node expected found;
+    meets_computed b e goal (node_start b node) found
+  )
+
+let owing_goal : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node expected found -> match load_word e owing_value = unwrapped b node with
+    | false -> expected
+    | true  -> (
+      let made := with_debts e expected found;
+      let _    := store_word e owing_type made;
+      made
+    )
+
+let with_debts : bytes -> u32 -> u32 -> u32 :=
+  | e written given -> (
+    let goal  := resolve e written;
+    let value := resolve e given;
+    match true with
+      | _ when opposite (is_arrow e goal)    -> written
+      | _ when opposite (is_arrow e value)   -> written
+      | _ when opposite (elaborate_step e 0) -> written
+      | _ -> (
+        let input := with_debt  e (type_first  e goal) (type_first  e value);
+        let rest  := with_debts e (type_second e goal) (type_second e value);
+        let made  := rebuilt e goal (noted_word e goal) input rest nowhere;
+        match made = goal with
+          | true  -> written
+          | false -> made
+      )
+  )
+
+// An input that takes a loan directly. One that stands deeper has to agree, as before.
+let with_debt : bytes -> u32 -> u32 -> u32 :=
+  | e written given -> (
+    let input := resolve e written;
+    let owed  := loan_region e (resolve e given);
+    let kind  := type_kind e input;
+    match true with
+      | _ when opposite (is_owed owed)                -> written
+      | _ when 0 < named_region (loan_region e input) -> written
+      | _ when kind - type_ref < 2 ->
+        rebuilt e input (noted_word e input) (type_first e input) owed nowhere
+      | _ when shared_loan e input ->
+        new_type e (noted_word e input) (type_first e input) (type_second e input)
+          owed nowhere
+      | _                          -> written
+  )

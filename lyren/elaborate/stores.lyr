@@ -1,13 +1,12 @@
-// What a call may store. A callee that is lent a cell or takes an exclusive
-// loan may put a loan there that came in beside it, which then lasts as long
-// as the place. The type of the callee tells which, as for a result: one that
-// came in as the same type parameter or with the same named region. A loan type
-// without a region has one of its own in each input, so a declared function or
-// callback stores nothing there, which the check of its body ensures. The type
-// of a function does not say what that captured, so storage with room for one
-// takes any loan. Any other callee, cell.set above all, may store each loan
-// that its inputs leave room for. A function among the inputs may store what the callee
-// hands it, see through_functions.lyr.
+// What a call may store. A callee that is lent a cell or takes an exclusive loan may
+// put a loan there that came in beside it, which then lasts as long as the place. The
+// type of the callee tells which, as for a result: one that came in as the same type
+// parameter or with the same named region, which is one region of the caller, see
+// stored_regions.lyr. A loan type without a region has one of its own in each input, so
+// a declared function or callback stores nothing there, which the check of its body
+// ensures. The type of a function does not say what that captured, so storage with room
+// for one takes any loan. Any other callee, as cell.set, may store each loan that fits.
+// Functions among the inputs are in through_functions.lyr.
 //
 // A local cell takes on loans stored into it, and one bound before the lent
 // place owes that loan until it ends. A store into storage that belongs to a
@@ -100,7 +99,8 @@ let check_stores : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> meet_stores e (node_start b head + 2);
     let _ := match writes with
       | false -> 0
-      | true  -> store_targets b e head base (loan_count e) base;
+      | true  -> store_targets b e head base (loan_count e) base
+        + check_owed b e (head, argument, base) callee;
     match true with
       | _ when opposite writes -> 0
       | _ when opposite (lends_storage e callee) -> 0
@@ -285,6 +285,9 @@ let store_inputs : bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32
           | _ -> match lent with
             | 0 -> 0
             | _ -> store_callee_into b e target ty base room head (lent = 1);
+        let _ := match target with
+          | 0 -> true
+          | _ -> regions_allow b e (stored_call (argument, callee, n, 0, target));
         store_sources b e call callee held n room 1
       );
     match true with
@@ -377,29 +380,39 @@ let store_between :
       | _ when into = 0        -> meet_stores e 1
       | _ when from = 0 -> match storage_of b e into ty with
         | 0 -> (
+          let _ := regions_allow b e (stored_call (argument, callee, n, m, head));
           let _ := meet_stores e 1;
           mark_argument_target e base (loan_count e) (argument_number n)
         )
         | _ -> unsupported e missing_region (node_start b head)
       | _ -> (
-        let at := node_start b from;
-        match storage_of b e into ty with
+        let at    := node_start b from;
+        let place := storage_of b e into ty;
+        let asks  := match place with
+          | 0 -> true
+          | _ -> named;
+        let allowed := match true with
+          | _ when 0 < lent -> true
+          | _ when asks     ->
+            regions_allow b e (stored_call (argument, callee, n, m, from))
+          | _               -> false;
+        match place with
           | 0 -> match lent with
             | 0 -> 0
             | _ -> store_rows e base (loan_count e)
               (argument_number m, input, room) (target_local b e into, at)
           | 1 -> match lent with
-            | 0 -> store_hidden b e into from named true at
+            | 0 -> store_hidden b e into from allowed true at
             | 1 -> unclear_region e reason_stored_loan at
             | _ -> loan_conflict e false at
           | _ -> match lent with
-            | 0 -> store_hidden b e into from named false at
+            | 0 -> store_hidden b e into from allowed false at
             | _ -> unclear_region e reason_stored_loan at
       )
   )
 
 let store_hidden : bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
-  | b e into from named is_given at -> (
+  | b e into from allowed is_given at -> (
     // The inputs that matter are those of each clause value around the store
     // that captured the storage. If the store runs in a clause value or a
     // future, the function around may give that away, and then its inputs
@@ -425,9 +438,8 @@ let store_hidden : bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
           | 0 -> store_word e store_body_state 1
           | _ -> mark_capture_target e 0 (loan_count e) local
       );
-    // A loan from a caller may go into the storage of another caller if a region
-    // or a type parameter of the storage names it. The unifier has compared them.
-    match named with
+    // A loan from a caller may go into the storage of another if both have a region.
+    match allowed with
       | true  -> 0
       | false -> (
         let inner := unwrapped b from;
@@ -596,7 +608,11 @@ let captured_cell : bytes -> bytes -> u32 -> u32 :=
 // The storage of type ty that an argument leads to (0 own, 1 given, 2 other). A
 // name of this computation owns it unless a loan in it leads on to another one.
 let storage_of : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e argument ty -> (
+  | b e argument ty -> storage_behind b e argument ty (capture_floor e)
+
+// The same where a local below the floor counts as another one.
+let storage_behind : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e argument ty floor -> (
     let whole := lent_node b e argument;
     let found := find_local b e (projected_place b e whole);
     let held  := match type_kind e ty = type_cell with
@@ -607,14 +623,14 @@ let storage_of : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when selects_loan b e whole -> 2
       | _ -> match type_kind e (resolve e (binding_type e (found - 1))) with
         // The place of best in let best := mut (ref a); is lent, and not what a is.
-        | 8 when lends_place e found ty -> match found - 1 < capture_floor e with
+        | 8 when lends_place e found ty -> match found - 1 < floor with
           | true  -> 2
           | false -> 0
         | 8 -> lent_storage e (found - 1)
         | 9 -> lent_storage e (found - 1)
-        | _ when found - 1 < capture_floor e -> 2
-        | _ when free_of e held a_store      -> 0
-        | _                                  -> 2
+        | _ when found - 1 < floor      -> 2
+        | _ when free_of e held a_store -> 0
+        | _                             -> 2
   )
 
 // Whether what a callee can change is the place of a local that holds a shared loan.
