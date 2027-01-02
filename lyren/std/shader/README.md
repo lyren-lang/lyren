@@ -14,6 +14,7 @@ both stages. [glsl.lyr](glsl.lyr) emits GLSL ES 3.00 with explicit float
 precision. The driver compiles the generated sources and checks the link.
 
 ~~~lyren
+let env.s0.io.(read)
 let env.std.shader.glsl.(shader, vertex, fragment, vec2)
 
 let main :=
