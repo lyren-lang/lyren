@@ -36,7 +36,8 @@ one with an effect before extending reduction to more functions.
 
 ## Order of work
 
-These are the dispositions of [#10971](https://github.com/lyren-lang/lyren/issues/10971).
+These are the dispositions of [#10971](https://github.com/lyren-lang/lyren/issues/10971),
+with what has landed since.
 They order work under the [existing contracts](spec/contracts.md). They grant no
 new reduction, syntax or authority. Apply the [three measures](spec/00-design.md#three-measures)
 to each step. A proof should work for user definitions, show which evidence it
@@ -65,14 +66,22 @@ uses and leave no work in the program when its use is erased.
 
 ### B. Writing a proof
 
-- **B1 · Later.** Try one scoped rewrite once the elaborator can report the
-  rule, direction and instantiated premises. Replay the resulting term under
-  [chapter 13](spec/13-solver.md). An out-of-scope rule must do nothing.
+- **B1 · Done** in the dependent dialect, by [`simp (p, q)`](../compiler/dependent/search.md#rewriting)
+  ([#11002](https://github.com/lyren-lang/lyren/pull/11002)). The kernel checks
+  the resulting term. Only the arguments are rules, each from left to right, so
+  an equality that is in scope but not named [rewrites nothing](tests/evidence/search/simp.lyr).
+  **Later:** report the rule, direction and instantiated premises of each step,
+  and rewrite under [chapter 13](spec/13-solver.md) in a full program, where the
+  word has no meaning yet (`N30`).
 - **B2 · Later.** Translate clauses to [eliminators](../compiler/dependent/sums.md)
   after checking coverage and the motive at each constructor. Compare with a
   handwritten term, including a missing arm and a wrong result index.
-- **B3 · Later.** Extend arithmetic search when the client can reconstruct a
-  term in the exact carrier. A natural identity alone cannot settle overflow.
+- **B3 · Done** for linear facts about `nat` in the dependent dialect, by
+  [`omega`](../compiler/dependent/search.md#numbers) (#11002). It writes a term
+  over `nat` that the kernel checks. **Later:** extend the search to words and
+  integers when the client can reconstruct a term in the exact carrier. A
+  natural identity alone cannot settle overflow, so `omega` [refuses](../compiler/dependent/search.md#limits)
+  a goal about `u32` (`E71`). A full program does not have the word yet.
 - **B4 · Later.** Wait for [kernel replay](../../tono/kernel.md) of the word
   operations and a checked translation of the goal. A solver answer alone
   cannot discharge it.
