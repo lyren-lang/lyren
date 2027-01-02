@@ -201,6 +201,12 @@ in its second suite, for which [vectors.lyr](vectors.lyr) sets `only_vectors`:
   place where an operation on vectors can read one, also on both sides, and `most` has more
   of them than x86-64 keeps [behind a function](../../../../coda/arch/x64/README.md#large-literals).
 
+In `floats`, keep the first lane of the addition literal one step above
+`1.5`. The sum still rounds to `3`, but the literal gets its own place after
+the two doubles. With the AVX2 mistake `literal_for_one_half`, the comparison
+reads one byte too far. Its last byte then comes from the addition literal
+instead of padding or the next function.
+
 [reversed_groups](../graph/modules/reversed_groups.coda) checks byte and halfword
 reversals within words and a four-word reversal. Changing the last index to read
 the other input must change only the last output byte. The `tables` entry
