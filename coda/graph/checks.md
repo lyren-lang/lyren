@@ -276,6 +276,33 @@ A `w`-byte access at `y` fits iff every admitted index satisfies `y < mem_size -
 - **Preheader 2:** Checks 64-bit peak `p + step*(rounds - 1) + offset < limit` (or `< limit + 1` for zero-offset inclusive `<=u`; positive-offset `p + k <=u limit` reduces to `p + (k - 1) <u limit`) for each limit (ensures no `2^32` wrap).
 - **Fast copy:** Runs without hoisted tests, exiting to the original loop header so post-loop SSA values remain valid (header may load but not store; early exits stay if no post-loop block reads their values). Only one clone per loop. See `strided_checks` in [passes.txt](../../tests/compiler/coda/graph/passes.txt) and [rewrites.txt](../../tests/compiler/coda/graph/rewrites.txt).
 
+### Two loops for two sides of a number
+
+A counted loop can ask in every round whether its counter `i` is below a steady number `c`,
+with a way for each answer that stays in the loop. The counter is below the end of the loop
+in each round and goes up, so it never begins again at 0 and the answer changes at most
+once. [thresholds.lyr](thresholds.lyr) finds such a switch for `ahead`:
+
+- In front of the loop comes `m = min(c, end)`, without a branch.
+- The copy runs while `i < m` and only has the way for the first answer. Blocks that only
+  the other way leads to have no copy.
+- When `i` reaches `m`, the loop itself goes on. Either `i` is not below `c` and stays so, or
+  it is not below the end and the loop is over. So its question compares `i` with itself,
+  and `fold` drops it.
+
+`c < i` has the other order, with `c + 1` in place of `c`. That cannot wrap where `c` is below
+the end. No test decides between the two loops, so this needs no promise about any input
+and comes before a [fast copy](#checks-in-front-of-a-loop) for the same switch. A loop
+with further tests for limits still gets that one instead.
+
+The loop needs a strict `<u` header, and a literal end if the step is not 1. It stays as it
+is if the question is about anything but the counter itself or stands in the first block,
+which runs once more at the end, if a literal `c` is below 8, or if the loop has more than
+96 instructions. Every copy still has at least eight possible rounds. Each of the two can
+then get lanes or a fast copy of its own. On the program of
+[#10888](https://github.com/lyren-lang/lyren/issues/10888) this took 1.62 billion
+instructions in place of 2.86 on an Apple M-series processor, with 0.70 times the cycles.
+
 ### Filling the available part of a buffer
 
 When no loop gets a fast copy, [appends.lyr](appends.lyr) can use
@@ -347,6 +374,6 @@ In the lowerer, [spans.lyr](../machine/spans.lyr) re-recognizes 64-bit pre-loop 
 | --- | --- |
 | [loads.lyr](loads.lyr), [copies.lyr](copies.lyr), [checks.lyr](checks.lyr), [stand.lyr](stand.lyr) | Memory states/dominating facts, copy/fill optimization, check merging/elision & dead loads, action/limit rewrites |
 | [gather.lyr](gather.lyr), [word_parts.lyr](word_parts.lyr), [bytewise.lyr](bytewise.lyr), [scatter.lyr](scatter.lyr) | Multi-byte/halfword load, comparison and store coalescing |
-| [ahead.lyr](ahead.lyr), [even.lyr](even.lyr), [fast.lyr](fast.lyr) | Pre-loop check hoisting, affine induction tracking, loop cloning |
+| [ahead.lyr](ahead.lyr), [even.lyr](even.lyr), [fast.lyr](fast.lyr), [thresholds.lyr](thresholds.lyr) | Pre-loop check hoisting, affine induction tracking, loop cloning, split bounds |
 
 Test modules `loads`, `reread`, `rechecked`, `unread_loads`, and `ahead` live in [suite passes](../../tests/compiler/coda/graph/README.md#passes).

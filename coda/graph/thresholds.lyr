@@ -1,0 +1,184 @@
+// Make two loops of one that changes its way at one number (L10 in
+// coda/optimizations/loops.md).
+//
+//   block h (i, p)   i < end, or out of the loop
+//                    i < c: p + f i, or else p + g i
+//                    jump h (i + 1, p)
+//
+// The counter never begins again at 0, since it is below `end` in every round. So the answer
+// changes at most once, and m = min c end splits the rounds:
+//
+//   first (i, p)     m = min c end, and a jump to the next block
+//   fast (i, p)      i < m, or jump h (i, p)
+//                    p + f i
+//
+// The ways into the loop lead to the first of them. When i reaches m, the loop itself does
+// the other rounds. Either i is not below c there and stays so, or i is not below `end` and
+// the loop ends at once. So its answer is fixed, too. If c < i is asked, then c + 1 takes the
+// place of c. ahead.lyr has the tables, and fast.lyr writes the blocks.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.stand.(definition, is_i32_literal, is_operation, word_of)
+
+let env.package.graph.rings
+
+let env.package.graph.even
+
+// The place of the comparison in four bytes, its number c, and 1 if it asks for c < i. No
+// limit is noted at the same time.
+let {pub} question := even.limits
+
+let {pub} number   := even.limits + 4
+
+let {pub} is_late  := even.limits + 6
+
+// Where fast.lyr keeps the end of the first loop.
+let {pub} least := even.limits + 8
+
+// The switch is the only test that is left out, and has no limit.
+let {pub} is_found : bytes -> bool :=
+  | b -> match cells.load b even.limit_count with
+    | 0 -> cells.load b even.test_count = 1
+    | _ -> false
+
+// A copy of a loop with more instructions does not pay for one comparison in each round.
+let {pub} most_steps := 96
+
+// With a lower number the first loop would have almost no rounds.
+let fewest := 8
+
+// Look at the blocks of a loop that has a counter, from the last one on. Take the first
+// switch that stays in the loop on both ways and asks which side of a steady number the
+// counter is on. If ahead.lyr has noted another test, that one stays.
+let {pub} find : bytes -> u32 -> u32 -> bool :=
+  | b h total -> match is_rising b with
+    | false -> false
+    | true  -> each_member b h total
+
+// The counter goes up to `end` and cannot pass it. A longer step than 1 needs a literal
+// there, and then even.match_header knows that the sum stays below 2^32.
+let is_rising : bytes -> bool :=
+  | b -> match cells.load b even.shape = even.strict_up with
+    | false -> false
+    | true  -> match cells.load b even.from = even.nothing with
+      | true  -> false
+      | false -> match cells.load4 b even.stride with
+        | 1 -> true
+        | _ -> cells.load b even.to |> is_i32_literal b
+
+let each_member : bytes -> u32 -> u32 -> bool :=
+  | b h k -> match k with
+    | 0 -> false
+    | _ -> (
+      let n := rings.member b (k - 1);
+      match n with
+        | _ when n = h -> each_member b h (k - 1)
+        | _ -> match flow.ending b n |> asks b h with
+          | true  -> true
+          | false -> each_member b h (k - 1)
+    )
+
+let asks : bytes -> u32 -> u32 -> bool :=
+  | b h last -> match has_two_ways b last with
+    | false -> false
+    | true  -> (
+      let v := cells.load b (last + 2);
+      let d := definition b v;
+      match is_operation b d 16 with
+        | false -> false
+        // The first block runs once more when a loop ends, and then the answer can be another.
+        | true  -> match homes.block b v with
+          | _ when homes.block b v = h -> false
+          | _                          -> note b last d
+    )
+
+// Whether a switch has one case, which is zero, and both ways stay in the loop.
+let has_two_ways : bytes -> u32 -> bool :=
+  | b last -> match code.operation b last with
+    | 24 when cells.load b (last + 4) = 1 -> match cells.load4 b (last + 6) with
+      | 0 -> (
+        let other := code.after_edge b (last + 10);
+        match cells.load b (last + 10) |> even.is_inside b with
+          | false -> false
+          | true  -> cells.load b other |> even.is_inside b
+      )
+      | _ -> false
+    | _                                   -> false
+
+let note : bytes -> u32 -> u32 -> bool :=
+  | b last d -> (
+    let i := cells.load b even.from;
+    let x := cells.load b (d + 2);
+    let y := cells.load b (d + 4);
+    match true with
+      | _ when x = i -> keep b last d y 0
+      | _ when y = i -> keep b last d x 1
+      | _            -> false
+  )
+
+// fast.lyr takes the other way for a zero if the test has a 1.
+let keep : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b last d c late -> match true with
+    | _ when misses (is_useful b c) -> false
+    | _ when is_other_noted b last  -> false
+    | _ -> (
+      let _ := cells.store4 b question d;
+      let _ := cells.store  b number   c;
+      let _ := cells.store  b is_late  late;
+      let _ := cells.store4 b even.tests last;
+      let _ := put (b, even.test_zero, late);
+      let _ := cells.store b even.test_count  1;
+      let _ := cells.store b even.limit_count 0;
+      true
+    )
+
+let is_other_noted : bytes -> u32 -> bool :=
+  | b last -> match cells.load b even.test_count with
+    | 0 -> false
+    | _ -> misses (cells.load4 b even.tests = last)
+
+let is_useful : bytes -> u32 -> bool :=
+  | b c -> match even.is_steady b c with
+    | false -> false
+    | true  -> match is_i32_literal b c with
+      | false -> true
+      | true  -> misses (word_of b c < fewest)
+
+// Whether no round of a copy comes to block n: every way there begins with the one of a
+// switch that the copy never takes.
+let {pub} is_passed_by : bytes -> u32 -> bool :=
+  | b n -> any_passes b n (cells.load b even.test_count)
+
+let any_passes : bytes -> u32 -> u32 -> bool :=
+  | b n left -> match left with
+    | 0 -> false
+    | _ -> match passes b n (left - 1) with
+      | true  -> true
+      | false -> any_passes b n (left - 1)
+
+let passes : bytes -> u32 -> u32 -> bool :=
+  | b n k -> (
+    let last := cells.load4 b (even.tests + 4 * k);
+    match code.operation b last with
+      | 24 -> (
+        let edge := match get (b, even.test_zero + k) with
+          | 0 -> last + 10
+          | _ -> code.after_edge b (last + 10);
+        let to := cells.load b edge;
+        match rings.first_way b to |> rings.next_way b with
+          | 0 -> flow.dominates b to n
+          | _ -> false
+      )
+      | _  -> false
+  )
