@@ -1,0 +1,491 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.path.(symm, trans, cong)
+let env.sequence.(list, nil, cons)
+let env.lawful_monads.(
+  lawful, map, id_map, comp_map, ap, pure_seq, map_pure, ap_interchange, ap_composition,
+  compose, option, some, optional, listed,
+)
+
+// Applicative functors with the laws that Lean states for them. They run effects in a
+// fixed order, but unlike monads they cannot choose the next effect by a result. Two
+// of them compose (Functor.Comp), each lawful monad of lawful_monads.lyr gives one, and
+// so does a monoid that only collects (Functor.Const). Their effects need not commute.
+// traversals.lyr traverses lists with them.
+
+// LawfulApplicative with the laws of LawfulFunctor, as Lean states them. map applies a
+// function inside, pure makes a value without effects, and seq runs the effects of a
+// function and then those of its argument.
+let {pub} applicative : (type 0 -> type 0) -> type 1 :=
+  | f -> (
+    map      : ∀ (a b : type 0) -> (a -> b) -> f a -> f b,
+    pure     : ∀ (a : type 0) -> a -> f a,
+    seq      : ∀ (a b : type 0) -> f (a -> b) -> f a -> f b,
+    id_map   : ∀ (a : type 0) (x : f a) -> map a a (| (y : a) -> y) x = x,
+    comp_map :
+      ∀ (a b c : type 0) (k : a -> b) (l : b -> c) (x : f a) ->
+        map a c (| (y : a) -> l (k y)) x = map b c l (map a b k x),
+    pure_seq :
+      ∀ (a b : type 0) (k : a -> b) (x : f a) ->
+        seq a b (pure (a -> b) k) x = map a b k x,
+    map_pure :
+      ∀ (a b : type 0) (k : a -> b) (y : a) -> map a b k (pure a y) = pure b (k y),
+    seq_pure :
+      ∀ (a b : type 0) (u : f (a -> b)) (y : a) ->
+        seq a b u (pure a y) = map (a -> b) b (| (h : a -> b) -> h y) u,
+    seq_assoc :
+      ∀ (a b c : type 0) (x : f a) (u : f (a -> b)) (v : f (b -> c)) ->
+        seq b c v (
+          seq a b u x
+        ) = seq a c (
+          seq (a -> b) (a -> c) (map (b -> c) ((a -> b) -> a -> c) (compose a b c) v) u
+        ) x,
+  )
+
+// Functions that agree at each value map alike.
+let mapped :
+  ∀ (f : type 0 -> type 0) (s : applicative f) (a b : type 0) (k l : a -> b)
+      (x : f a) ->
+    (∀ (y : a) -> k y = l y) -> s.map a b k x = s.map a b l x := opaque
+      | f s a b k l x h -> (| i -> s.map a b (| (y : a) -> h y i) x)
+
+// map_seq: a map after seq composes with the functions.
+let {pub} map_seq :
+  ∀ (f : type 0 -> type 0) (s : applicative f) (a b c : type 0) (k : b -> c)
+      (u : f (a -> b)) (x : f a) ->
+    s.map b c k (s.seq a b u x)
+      = s.seq a c (s.map (a -> b) (a -> c) (compose a b c k) u) x :=
+  opaque
+    | f s a b c k u x ->
+      trans (symm (s.pure_seq b c k (s.seq a b u x))) (
+        trans (s.seq_assoc a b c x u (s.pure (b -> c) k)) (
+          cong (| (w : f (a -> c)) -> s.seq a c w x) (
+            trans (
+              cong (
+                | (w : f ((a -> b) -> a -> c)) -> s.seq (a -> b) (a -> c) w u
+              ) (s.map_pure (b -> c) ((a -> b) -> a -> c) (compose a b c) k)
+            ) (s.pure_seq (a -> b) (a -> c) (compose a b c k) u)
+          )
+        )
+      )
+
+// seq_map_assoc: a map of the argument moves to the functions.
+let {pub} seq_map :
+  ∀ (f : type 0 -> type 0) (s : applicative f) (a b c : type 0) (k : a -> b)
+      (u : f (b -> c)) (x : f a) ->
+    s.seq b c u (s.map a b k x)
+      = s.seq a c (s.map (b -> c) (a -> c) (| (h : b -> c) -> compose a b c h k) u) x :=
+  opaque
+    | f s a b c k u x ->
+      trans (cong (| (w : f b) -> s.seq b c u w) (symm (s.pure_seq a b k x))) (
+        trans (s.seq_assoc a b c x (s.pure (a -> b) k) u) (
+          cong (| (w : f (a -> c)) -> s.seq a c w x) (
+            trans (
+              s.seq_pure (a -> b) (a -> c) (
+                s.map (b -> c) ((a -> b) -> a -> c) (compose a b c) u
+              ) k
+            ) (
+              symm (
+                s.comp_map (b -> c) ((a -> b) -> a -> c) (a -> c) (compose a b c) (
+                  | (q : (a -> b) -> a -> c) -> q k
+                ) u
+              )
+            )
+          )
+        )
+      )
+
+// Functor.Comp: the effects of f around those of g. seq runs the outer effects of the
+// function and of its argument and combines the inner ones with seq of g.
+let {pub} comp_seq :
+  ∀ (f g : type 0 -> type 0) (s : applicative f) (t : applicative g) (a b : type 0) ->
+    f (g (a -> b)) -> f (g a) -> f (g b) :=
+  | f g s t a b u x ->
+    s.seq (g a) (g b) (s.map (g (a -> b)) (g a -> g b) (t.seq a b) u) x
+
+let comp_id_map :
+  ∀ (f g : type 0 -> type 0) (s : applicative f) (t : applicative g) (a : type 0)
+      (x : f (g a)) ->
+    s.map (g a) (g a) (t.map a a (| (y : a) -> y)) x = x := opaque
+      | f g s t a x ->
+        trans (
+          mapped f s (g a) (g a) (t.map a a (| (y : a) -> y)) (| (z : g a) -> z) x (
+            | (z : g a) -> t.id_map a z
+          )
+        ) (s.id_map (g a) x)
+
+let comp_comp_map :
+  ∀ (f g : type 0 -> type 0) (s : applicative f) (t : applicative g) (a b c : type 0)
+      (k : a -> b) (l : b -> c) (x : f (g a)) ->
+    s.map (g a) (g c) (t.map a c (| (y : a) -> l (k y))) x
+      = s.map (g b) (g c) (t.map b c l) (s.map (g a) (g b) (t.map a b k) x) :=
+  opaque
+    | f g s t a b c k l x ->
+      trans (
+        mapped f s (g a) (g c) (t.map a c (| (y : a) -> l (k y))) (
+          | (z : g a) -> t.map b c l (t.map a b k z)
+        ) x (| (z : g a) -> t.comp_map a b c k l z)
+      ) (s.comp_map (g a) (g b) (g c) (t.map a b k) (t.map b c l) x)
+
+let comp_pure_seq :
+  ∀ (f g : type 0 -> type 0) (s : applicative f) (t : applicative g) (a b : type 0)
+      (k : a -> b) (x : f (g a)) ->
+    comp_seq f g s t a b (s.pure (g (a -> b)) (t.pure (a -> b) k)) x
+      = s.map (g a) (g b) (t.map a b k) x :=
+  opaque
+    | f g s t a b k x ->
+      trans (
+        cong (| (w : f (g a -> g b)) -> s.seq (g a) (g b) w x) (
+          s.map_pure (g (a -> b)) (g a -> g b) (t.seq a b) (t.pure (a -> b) k)
+        )
+      ) (
+        trans (s.pure_seq (g a) (g b) (t.seq a b (t.pure (a -> b) k)) x) (
+          mapped f s (g a) (g b) (t.seq a b (t.pure (a -> b) k)) (t.map a b k) x (
+            | (z : g a) -> t.pure_seq a b k z
+          )
+        )
+      )
+
+let comp_map_pure :
+  ∀ (f g : type 0 -> type 0) (s : applicative f) (t : applicative g) (a b : type 0)
+      (k : a -> b) (y : a) ->
+    s.map (g a) (g b) (t.map a b k) (s.pure (g a) (t.pure a y))
+      = s.pure (g b) (t.pure b (k y)) :=
+  opaque
+    | f g s t a b k y ->
+      trans (s.map_pure (g a) (g b) (t.map a b k) (t.pure a y)) (
+        cong (| (z : g b) -> s.pure (g b) z) (t.map_pure a b k y)
+      )
+
+let comp_seq_pure :
+  ∀ (f g : type 0 -> type 0) (s : applicative f) (t : applicative g) (a b : type 0)
+      (u : f (g (a -> b))) (y : a) ->
+    comp_seq f g s t a b u (s.pure (g a) (t.pure a y))
+      = s.map (g (a -> b)) (g b) (t.map (a -> b) b (| (h : a -> b) -> h y)) u :=
+  opaque
+    | f g s t a b u y ->
+      trans (
+        s.seq_pure (g a) (g b) (
+          s.map (g (a -> b)) (g a -> g b) (t.seq a b) u
+        ) (t.pure a y)
+      ) (
+        trans (
+          symm (
+            s.comp_map (g (a -> b)) (g a -> g b) (g b) (t.seq a b) (
+              | (w : g a -> g b) -> w (t.pure a y)
+            ) u
+          )
+        ) (
+          mapped f s (g (a -> b)) (g b) (
+            | (z : g (a -> b)) -> t.seq a b z (t.pure a y)
+          ) (t.map (a -> b) b (| (h : a -> b) -> h y)) u (
+            | (z : g (a -> b)) -> t.seq_pure a b z y
+          )
+        )
+      )
+
+// Both sides of seq_assoc for the composite map v to a function of three arguments.
+let left_side :
+  ∀ (f g : type 0 -> type 0) (s : applicative f) (t : applicative g) (a b c : type 0)
+      (x : f (g a)) (u : f (g (a -> b))) (v : f (g (b -> c))) ->
+    comp_seq f g s t b c v (
+      comp_seq f g s t a b u x
+    ) = s.seq (g a) (g c) (
+      s.seq (g (a -> b)) (g a -> g c) (
+        s.map (g (b -> c)) (g (a -> b) -> g a -> g c) (
+          | (w : g (b -> c)) (z : g (a -> b)) (y : g a) -> t.seq b c w (t.seq a b z y)
+        ) v
+      ) u
+    ) x :=
+  opaque
+    | f g s t a b c x u v ->
+      trans (
+        s.seq_assoc (g a) (g b) (g c) x (
+          s.map (g (a -> b)) (g a -> g b) (t.seq a b) u
+        ) (s.map (g (b -> c)) (g b -> g c) (t.seq b c) v)
+      ) (
+        cong (| (w : f (g a -> g c)) -> s.seq (g a) (g c) w x) (
+          trans (
+            seq_map f s (g (a -> b)) (g a -> g b) (g a -> g c) (t.seq a b) (
+              s.map (g b -> g c) (
+                (g a -> g b) -> g a -> g c
+              ) (compose (g a) (g b) (g c)) (
+                s.map (g (b -> c)) (g b -> g c) (t.seq b c) v
+              )
+            ) u
+          ) (
+            cong (
+              | (w : f (g (a -> b) -> g a -> g c)) ->
+                s.seq (g (a -> b)) (g a -> g c) w u
+            ) (
+              trans (
+                cong (
+                  | (w : f ((g a -> g b) -> g a -> g c)) ->
+                    s.map ((g a -> g b) -> g a -> g c) (g (a -> b) -> g a -> g c) (
+                      | (h : (g a -> g b) -> g a -> g c) ->
+                        compose (g (a -> b)) (g a -> g b) (g a -> g c) h (t.seq a b)
+                    ) w
+                ) (
+                  symm (
+                    s.comp_map (g (b -> c)) (g b -> g c) (
+                      (g a -> g b) -> g a -> g c
+                    ) (t.seq b c) (compose (g a) (g b) (g c)) v
+                  )
+                )
+              ) (
+                symm (
+                  s.comp_map (g (b -> c)) (
+                    (g a -> g b) -> g a -> g c
+                  ) (g (a -> b) -> g a -> g c) (
+                    | (w : g (b -> c)) -> compose (g a) (g b) (g c) (t.seq b c w)
+                  ) (
+                    | (h : (g a -> g b) -> g a -> g c) ->
+                      compose (g (a -> b)) (g a -> g b) (g a -> g c) h (t.seq a b)
+                  ) v
+                )
+              )
+            )
+          )
+        )
+      )
+
+let right_side :
+  ∀ (f g : type 0 -> type 0) (s : applicative f) (t : applicative g) (a b c : type 0)
+      (x : f (g a)) (u : f (g (a -> b))) (v : f (g (b -> c))) ->
+    comp_seq f g s t a c (
+      comp_seq f g s t (a -> b) (a -> c) (
+        s.map (g (b -> c)) (g ((a -> b) -> a -> c)) (
+          t.map (b -> c) ((a -> b) -> a -> c) (compose a b c)
+        ) v
+      ) u
+    ) x = s.seq (g a) (g c) (
+      s.seq (g (a -> b)) (g a -> g c) (
+        s.map (g (b -> c)) (g (a -> b) -> g a -> g c) (
+          | (w : g (b -> c)) (z : g (a -> b)) (y : g a) ->
+            t.seq a c (
+              t.seq (a -> b) (a -> c) (
+                t.map (b -> c) ((a -> b) -> a -> c) (compose a b c) w
+              ) z
+            ) y
+        ) v
+      ) u
+    ) x :=
+  opaque
+    | f g s t a b c x u v ->
+      cong (| (w : f (g a -> g c)) -> s.seq (g a) (g c) w x) (
+        trans (
+          map_seq f s (g (a -> b)) (g (a -> c)) (g a -> g c) (t.seq a c) (
+            s.map (g ((a -> b) -> a -> c)) (
+              g (a -> b) -> g (a -> c)
+            ) (t.seq (a -> b) (a -> c)) (
+              s.map (g (b -> c)) (g ((a -> b) -> a -> c)) (
+                t.map (b -> c) ((a -> b) -> a -> c) (compose a b c)
+              ) v
+            )
+          ) u
+        ) (
+          cong (
+            | (w : f (g (a -> b) -> g a -> g c)) -> s.seq (g (a -> b)) (g a -> g c) w u
+          ) (
+            trans (
+              cong (
+                | (w : f (g (a -> b) -> g (a -> c))) ->
+                  s.map (g (a -> b) -> g (a -> c)) (g (a -> b) -> g a -> g c) (
+                    compose (g (a -> b)) (g (a -> c)) (g a -> g c) (t.seq a c)
+                  ) w
+              ) (
+                symm (
+                  s.comp_map (g (b -> c)) (g ((a -> b) -> a -> c)) (
+                    g (a -> b) -> g (a -> c)
+                  ) (
+                    t.map (b -> c) ((a -> b) -> a -> c) (compose a b c)
+                  ) (t.seq (a -> b) (a -> c)) v
+                )
+              )
+            ) (
+              symm (
+                s.comp_map (g (b -> c)) (g (a -> b) -> g (a -> c)) (
+                  g (a -> b) -> g a -> g c
+                ) (
+                  | (w : g (b -> c)) ->
+                    t.seq (a -> b) (a -> c) (
+                      t.map (b -> c) ((a -> b) -> a -> c) (compose a b c) w
+                    )
+                ) (compose (g (a -> b)) (g (a -> c)) (g a -> g c) (t.seq a c)) v
+              )
+            )
+          )
+        )
+      )
+
+let comp_seq_assoc :
+  ∀ (f g : type 0 -> type 0) (s : applicative f) (t : applicative g) (a b c : type 0)
+      (x : f (g a)) (u : f (g (a -> b))) (v : f (g (b -> c))) ->
+    comp_seq f g s t b c v (comp_seq f g s t a b u x)
+      = comp_seq f g s t a c (
+        comp_seq f g s t (a -> b) (a -> c) (
+          s.map (g (b -> c)) (g ((a -> b) -> a -> c)) (
+            t.map (b -> c) ((a -> b) -> a -> c) (compose a b c)
+          ) v
+        ) u
+      ) x :=
+  opaque
+    | f g s t a b c x u v ->
+      trans (left_side f g s t a b c x u v) (
+        trans (
+          cong (
+            | (w : f (g (a -> b) -> g a -> g c)) ->
+              s.seq (g a) (g c) (s.seq (g (a -> b)) (g a -> g c) w u) x
+          ) (
+            mapped f s (g (b -> c)) (g (a -> b) -> g a -> g c) (
+              | (w : g (b -> c)) (z : g (a -> b)) (y : g a) ->
+                t.seq b c w (t.seq a b z y)
+            ) (
+              | (w : g (b -> c)) (z : g (a -> b)) (y : g a) ->
+                t.seq a c (
+                  t.seq (a -> b) (a -> c) (
+                    t.map (b -> c) ((a -> b) -> a -> c) (compose a b c) w
+                  ) z
+                ) y
+            ) v (
+              | (w : g (b -> c)) ->
+                (| i -> | (z : g (a -> b)) (y : g a) -> t.seq_assoc a b c y z w i)
+            )
+          )
+        ) (symm (right_side f g s t a b c x u v))
+      )
+
+// Comp.instLawfulApplicative: applicative functors compose.
+let {pub} composed :
+  ∀ (f g : type 0 -> type 0) ->
+    applicative f -> applicative g -> applicative (| (a : type 0) -> f (g a)) :=
+  | f g s t -> (
+    | a b k x -> s.map (g a) (g b) (t.map a b k) x,
+    | a y     -> s.pure (g a) (t.pure a y),
+    comp_seq       f g s t,
+    comp_id_map    f g s t,
+    comp_comp_map  f g s t,
+    comp_pure_seq  f g s t,
+    comp_map_pure  f g s t,
+    comp_seq_pure  f g s t,
+    comp_seq_assoc f g s t,
+  )
+
+// LawfulMonad extends LawfulApplicative: seq is ap of lawful_monads.lyr, which runs the
+// function first.
+let monad_seq_assoc :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b c : type 0) (x : m a) (u : m (a -> b))
+      (v : m (b -> c)) ->
+    ap m t b c v (
+      ap m t a b u x
+    ) = ap m t a c (
+      ap m t (a -> b) (a -> c) (
+        map m t (b -> c) ((a -> b) -> a -> c) (compose a b c) v
+      ) u
+    ) x :=
+  opaque
+    | m t a b c x u v ->
+      trans (symm (ap_composition m t a b c v u x)) (
+        cong (
+          | (w : m ((a -> b) -> a -> c)) -> ap m t a c (ap m t (a -> b) (a -> c) w u) x
+        ) (pure_seq m t (b -> c) ((a -> b) -> a -> c) (compose a b c) v)
+      )
+
+let {pub} from_monad : ∀ (m : type 0 -> type 0) -> lawful m -> applicative m :=
+  | m t -> (
+    map m t,
+    t.pure,
+    ap m t,
+    id_map m t,
+    comp_map m t,
+    pure_seq m t,
+    map_pure m t,
+    | a b u y ->
+      trans (ap_interchange m t a b u y) (
+        pure_seq m t (a -> b) b (| (h : a -> b) -> h y) u
+      ),
+    monad_seq_assoc m t,
+  )
+
+// Optional lists of results. Each computation may fail, and else gives several results.
+let {pub} options_of_lists : applicative (| (a : type 0) -> option (list a)) :=
+  composed option list (from_monad option optional) (from_monad list listed)
+
+// Two functions and one argument give two results.
+let {pub} both_results : options_of_lists.seq nat nat (
+  some (
+    cons (
+      | (n : nat) -> n + 1,
+      cons (
+        | (n : nat) -> n + n,
+        nil
+      )
+    )
+  )
+) (some (cons (3, nil))) = some (cons (4, cons (6, nil))) := refl
+
+// An associative operation with a unit.
+let {pub} monoid : type 1 := (
+  c         : type 0,
+  one       : c,
+  mul       : c -> c -> c,
+  one_mul   : ∀ (x : c) -> mul one x = x,
+  mul_one   : ∀ (x : c) -> mul x one = x,
+  mul_assoc : ∀ (x y z : c) -> mul x (mul y z) = mul (mul x y) z,
+)
+
+// Functor.Const: a computation only collects an element of a monoid, whatever the
+// type of its values. It is applicative but has no bind that would pass a value on.
+let {pub} const : monoid -> type 0 -> type 0 :=
+  | m a -> m.c
+
+let {pub} collecting : ∀ (m : monoid) -> applicative (const m) :=
+  | m -> (
+    | a b k x     -> x,
+    | a y         -> m.one,
+    | a b u x     -> m.mul u x,
+    | a x         -> refl,
+    | a b c k l x -> refl,
+    | a b k x     -> m.one_mul x,
+    | a b k y     -> refl,
+    | a b u y     -> m.mul_one u,
+    | a b c x u v -> m.mul_assoc v u x,
+  )
+
+// The effects of two computations may run in either order.
+let {pub} commutes : ∀ (f : type 0 -> type 0) -> applicative f -> type 1 :=
+  | f s ->
+    ∀ (a b : type 0) (u : f a) (v : f b) ->
+      s.seq b (a, b) (s.map a (b -> (a, b)) (| (x : a) (y : b) -> (x, y)) u) v
+        = s.seq a (a, b) (s.map b (a -> (a, b)) (| (y : b) (x : a) -> (x, y)) v) u
+
+// Collecting in a commutative monoid commutes.
+let {pub} commuting :
+  ∀ (m : monoid) ->
+    (∀ (x y : m.c) -> m.mul x y = m.mul y x) -> commutes (const m) (collecting m) :=
+  opaque
+    | m h a b u v -> h u v
+
+// Functions from nat to nat under composition.
+let {pub} turning : monoid := (
+  nat -> nat,
+  | (n : nat) -> n,
+  | (k l : nat -> nat) (n : nat) -> k (l n),
+  | k     -> refl,
+  | k     -> refl,
+  | k l q -> refl,
+)
+
+// Adding 1 after doubling gives 1 at 0, and doubling after adding 1 gives 2, so the
+// order of the effects matters. 1 ≤ 0 is void of cases.lyr.
+let {pub} not_commuting : commutes (const turning) (collecting turning) -> 1 ≤ 0 :=
+  opaque
+    | h ->
+      elim (| (z : nat) (q : 1 = z) -> z ≤ 1) refl (
+        cong (| (k : nat -> nat) -> k 0) (
+          h nat nat (| (n : nat) -> n + 1) (| (n : nat) -> n + n)
+        )
+      )
