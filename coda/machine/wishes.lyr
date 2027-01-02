@@ -77,7 +77,6 @@ let {pub} function : bytes -> u32 -> u32 -> u32 :=
     let list  := code.inputs b at;
     let _     := arrivals b 0 (cells.load b list) passing.nothing;
     let _     := look b reached 0;
-    let _     := counts.wish b;
     let _     := match bank.changes_first with
       | true  -> carry_wishes b count
       | false -> 0;
@@ -110,13 +109,27 @@ let carry_one : bytes -> u32 -> u32 -> u32 :=
 
 let carry_pair : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v at to -> match code.operation b at |> words.arithmetic_of with
-    | words.add -> carry_both b v at to
-    | words.mul -> carry_both b v at to
-    | words.and -> carry_both b v at to
-    | words.or  -> carry_both b v at to
-    | words.xor -> carry_both b v at to
-    | words.sub -> carry_operand b v (cells.load b (at + 2)) to
-    | _         -> 0
+    | words.add   -> carry_both b v at to
+    | words.mul   -> carry_both b v at to
+    | words.and   -> carry_both b v at to
+    | words.or    -> carry_both b v at to
+    | words.xor   -> carry_both b v at to
+    | words.sub   -> carry_operand b v (cells.load b (at + 2)) to
+    | words.shl   -> match is_scale b at with
+      | true  -> 0
+      | false -> carry_operand b v (cells.load b (at + 2)) to
+    | words.shr_u -> carry_operand b v (cells.load b (at + 2)) to
+    | words.shr_s -> carry_operand b v (cells.load b (at + 2)) to
+    | _           -> 0
+
+// A shift left by up to 3 goes to any register without a copy, as an address does.
+let is_scale : bytes -> u32 -> bool :=
+  | b at -> (
+    let count := cells.load b (at + 4);
+    match constants.is_known b count with
+      | false -> false
+      | true  -> constants.low b count < 4
+  )
 
 let carry_float : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v at to -> match code.operation b at |> words.floating_of with
@@ -170,14 +183,30 @@ let wish : bytes -> u32 -> u32 -> u32 :=
       | _ -> 0
   )
 
-// The spot that a value wishes, or 0.
+// An input of the first block of a loop has its spot before the values of the loop, so a
+// wish for that says more than one for a value that gets its spot later.
+let wish_first : bytes -> u32 -> u32 -> u32 :=
+  | b v to -> (
+    let place := tables.wishes + 2 * v;
+    match cells.load b place with
+      | had when had - 1 < 255 -> 0
+      | _                      -> cells.store b place to
+  )
+
+// The spot that a value wishes, or 0. If the other value has none yet, its own wish says
+// where it will probably go.
 let {pub} of : bytes -> u32 -> u32 :=
-  | b v -> (
+  | b v -> follow b v 3
+
+let follow : bytes -> u32 -> u32 -> u32 :=
+  | b v left -> (
     let to := cells.load b (tables.wishes + 2 * v);
     match to with
       | _ when to < 256 -> to
-      | _               -> tables.spot b (to - 256)
-  )
+      | _ -> match tables.spot b (to - 256) with
+        | 0 when 0 < left -> follow b (to - 256) (left - 1)
+        | spot            -> spot
+    )
 
 // The first inputs of a function and results of a call arrive in the first
 // registers.
@@ -210,7 +239,7 @@ let look : bytes -> u32 -> u32 -> u32 :=
       let _    := body b (code.after_list b list) last v here;
       let _    := ending b last;
       let (way, left) := code.first_edge b last;
-      let _ := edges b way left;
+      let _ := edges b way left (flow.order b n);
       look b reached (k + 1)
     )
 
@@ -516,25 +545,30 @@ let ending : bytes -> u32 -> u32 :=
   )
 
 // An operand of an edge and the input that gets it wish each other's spot.
-let edges : bytes -> u32 -> u32 -> u32 :=
-  | b way left -> match left with
+let edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b way left own -> match left with
     | 0 -> 0
     | _ -> (
       let (following, rest) := code.next_edge b way left;
-      let input := cells.load b way |> flow.first_value b;
-      let _     := given b (way + 4) (code.after_edge b way) input;
-      edges b following rest
+      let to   := cells.load b way;
+      let back := own < flow.order b to + 1;
+      let _ := given b (way + 4) (code.after_edge b way) (flow.first_value b to) back;
+      edges b following rest own
     )
 
-let given : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop input -> match at with
+let given : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b at stop input back -> match at with
     | _ when at = stop -> 0
     | _ -> (
       let v := cells.load b at;
       let _ := need_moved b v;
-      let _ := wish b v     (input + 256);
-      let _ := wish b input (v     + 256);
-      given b (at + 2) stop (input + 1)
+      let _ := match back with
+        | true  -> wish_first b v (input + 256)
+        | false -> wish b v (input + 256);
+      let _ := match constants.is_known b v with
+        | true  -> 0
+        | false -> wish b input (v + 256);
+      given b (at + 2) stop (input + 1) back
     )
 
 // A value lives across a call if one stands between its definition and its last use in some
