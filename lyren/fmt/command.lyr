@@ -88,14 +88,23 @@ let laid_in : formatters -> source_dialect -> u32 -> u32 -> u32 -> u32 :=
     | in_full -> format_source full (page_form margin) path source
     | in_s0   -> format_source plain form path source
 
+let layout_columns  := 88
+
+let minimum_columns := 8
+
+let page_form_bytes := 2
+
+let page_tag        := 253
+
 // lyren/fmt/next.lyr reads the columns of a line behind a byte that UTF-8 does not hold.
 let page_form : u32 -> bytes :=
   | margin -> (
-    let form := alloc 2;
-    let _    := put (form, 0, 253);
+    let form := alloc page_form_bytes;
+    let _    := put (form, 0, page_tag);
     let _    := match margin with
-      | _ when margin < 80 -> put (form, 1, 88 - margin)
-      | _                  -> put (form, 1, 8);
+      | _ when margin < layout_columns - minimum_columns ->
+        put (form, 1, layout_columns - margin)
+      | _ -> put (form, 1, minimum_columns);
     form
   )
 
@@ -105,13 +114,13 @@ let format_source : u32 -> bytes -> u32 -> u32 -> u32 :=
   | image form path source ->
     match end_of (run_image image (append (literal form) source)) with
       | finished text -> text
-      | stopped text  -> match get (form, 0) with
-        | 253 -> match true with
+      | stopped text  -> match get (form, 0) = page_tag with
+        | true  -> match length text with
+          | 0 -> rejected path 0 0
           | _ when starts text "N15@" ->
             rejected path source (append (literal "\x02") text)
-          | _ when length text = 0    -> rejected path 0 0
           | _                         -> rejected path 0 (cat path (literal ": ") text)
-        | _   -> rejected path source (s0_reason text)
+        | false -> rejected path source (s0_reason text)
 
 // A stopped S0 formatter has only one explicit refusal, from reordering.lyr.
 // Past 65,535 input bytes it copies the source as it reads, so even that
@@ -224,7 +233,18 @@ let set_groups : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // The formatter has fuel for one run, so the sources of a batch together stay below what
 // it can lay out: half of the source limit of 128 KiB. It ran out at 221 KiB.
-let batch_bytes := 65536
+let batch_bytes      := 65536
+
+let batch_tag        := 252
+
+let blocks_tag       := 255
+
+let layout_separator := 255
+
+// A column count before the source and a separator after it.
+let frame_bytes := 2
+
+let s0_capacity := 65536
 
 // The source handles, a window for the request and then the reply, the first file
 // and the number of source bytes. The driver frees nothing before the lane ends.
@@ -242,7 +262,7 @@ let lay_out_group : formatters -> u32 -> u32 -> u32 -> u32 :=
     )
     | _ -> (
       let waiting := alloc (group_files * 4);
-      let window  := alloc (1 + batch_bytes + group_files * 2);
+      let window  := alloc (1 + batch_bytes + group_files * frame_bytes);
       gather_sources forms fd (source_batch (waiting, window, i, 0)) i end
     )
 
@@ -274,7 +294,7 @@ let queue_source :
       | true  -> flush_batch forms fd pending i
       | false -> pending;
     let source_batch (waiting, window, start, used) := here;
-    let at := 1 + used + (i - start) * 2;
+    let at := 1 + used + (i - start) * frame_bytes;
     match pack_source forms path source window at with
       | false -> (
         let _    := lay_batch forms fd here i;
@@ -300,22 +320,22 @@ let flush_batch : formatters -> u32 -> source_batch -> u32 -> source_batch :=
 // The folder determines the dialect of all its sources except the configuration.
 // --blocks needs the edit buffer for a second pass over one source.
 let pack_source : formatters -> u32 -> u32 -> bytes -> u32 -> bool :=
-  | (formatters (_, _, form, (_, choice, shown))) path source b at -> match true with
+  | (formatters (_, _, form, (_, choice, shown))) path source b at -> match path with
     | _ when written_in (slice path shown (length path)) ".md" -> false
     | _ when is (basename path) ".config.lyr" -> false
     | _ when batch_bytes < length source      -> false
-    | _ when get (form, 0) = 255              -> false
+    | _ when get (form, 0) = blocks_tag       -> false
     | _ -> (
       let fits := match dialect_of choice path with
         | in_full -> true
-        | in_s0   -> length source < 65536;
+        | in_s0   -> length source < s0_capacity;
       match fits with
         | false -> false
         | true  -> (
           let end := at + 1 + length source;
-          let _   := put (b, at, get (page_form 0, 1));
+          let _   := put (b, at, layout_columns);
           let _   := read_store (source + 4) b (at + 1) (length source);
-          let _   := put (b, end, 255);
+          let _   := put (b, end, layout_separator);
           plain_bytes b (at + 1) end
         )
     )
@@ -350,15 +370,15 @@ let lay_batch : formatters -> u32 -> source_batch -> u32 -> u32 :=
       let image   := match dialect with
         | in_full -> full
         | in_s0   -> plain;
-      let _      := put (window, 0, 252);
-      let inputs := record_bytes window 0 (1 + total + count * 2);
+      let _      := put (window, 0, batch_tag);
+      let inputs := record_bytes window 0 (1 + total + count * frame_bytes);
       match end_of (try_image image inputs) with
         | stopped _     -> lay_alone forms fd waiting first first past
         | finished laid -> (
           let ends := alloc (count * 4);
           // Older S0 filters preserve an unknown batch as malformed UTF-8.
           // Its separators match, but its opening byte and widths are not source.
-          match true with
+          match laid with
             | _ when same inputs laid -> lay_alone forms fd waiting first first past
             | _ when layout_ends laid window ends 0 0 = count ->
               settle_batch forms dialect fd waiting laid ends first first past 0
@@ -374,7 +394,7 @@ let layout_ends : u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
     | left -> (
       let n    := chunk (left, batch_bytes);
       let _    := read_store (laid + 4 + at) window 0 n;
-      let _    := put (window, n, 255);
+      let _    := put (window, n, layout_separator);
       let more := mark_layouts window ends at 0 n count;
       layout_ends laid window ends (at + n) more
     )
