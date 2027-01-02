@@ -60,8 +60,9 @@ let path := (
   | invalid
 )
 
-let {pub} choose : bytes -> u32 -> u32 -> bool -> u32 :=
-  | b left table known -> match left with
+// `spread` says whether an accessor may go to calls outside of loops too.
+let {pub} choose : bytes -> u32 -> u32 -> bool -> bool -> u32 :=
+  | b left table known spread -> match left with
     | 0 -> 0
     | _ -> (
       let at    := starts.at b (left - 1);
@@ -84,14 +85,14 @@ let {pub} choose : bytes -> u32 -> u32 -> bool -> u32 :=
           | _                                -> false;
       let cost := scored b table at list count raw eligible;
       let _    := match cost with
-        | 0 -> match opens b at f list count with
+        | 0 -> match opens b at f list count spread with
           | 0 -> guarded b at f list count (work - 16 * count)
           | _ -> 0
         | _ -> (
           let _ := names.set_values b f work;
           names.set_mark b f (flag + 256 * cost + count)
         );
-      choose b (left - 1) table known
+      choose b (left - 1) table known spread
     )
 
 // Credit a single-result loop at its only ordinary call, as well as
@@ -208,14 +209,20 @@ let body : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
 // and the call stays for all others. The entry may compute and read,
 // so it can run twice without threads. Block one is closed, so what it
 // does happens once. It has to do something: one that only returns a
-// literal or an input leaves before the work, and hardly ever runs. Both run in any case, and the price is only the
-// size of the code. In a loop each accessor may go. Elsewhere it has
-// to give a tag that is 0 here and another literal on a later return,
+// literal or an input leaves before the work, and hardly ever runs.
+// Both run in any case, and the price is only the size of the code. In
+// a loop each accessor may go. Elsewhere it has to weigh less and to
+// give a tag that is 0 here and another literal on a later return,
 // since the test of the tag goes with the call then.
-let most_accessor := 24
+// A word from behind two pointers under a shift and a mask weighs 19.
+// A rotation or a few more steps come to 25 to 32, and in a loop that
+// still saves the call, its moves and the test of its tag.
+let most_accessor := 32
 
-let opens : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at f list count -> match true with
+let most_spread   := 24
+
+let opens : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b at f list count spread -> match true with
     | _ when count < 4                 -> 0
     | _ when 64 < count                -> 0
     | _ when 4 < cells.load b (at + 2) -> 0
@@ -236,15 +243,21 @@ let opens : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             | _ when most_accessor < weight              -> 0
             // An exit that computes nothing, before the work.
             | _ when weight = cost -> 0
-            | _                    -> mark_accessor b at f list count stop weight
+            | _                    -> mark_accessor b at f list count stop weight spread
         )
     )
 
-let mark_accessor : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at f list count stop weight -> (
+let mark_accessor :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b at f list count stop weight spread -> (
     let behind := code.after_ending b stop;
-    let fails  := fails_behind b list behind (count - 2);
-    let plan   := match tag_of b list stop with
+    let light  := match most_spread < weight with
+      | true  -> false
+      | false -> spread;
+    let fails := match light with
+      | true  -> fails_behind b list behind (count - 2)
+      | false -> false;
+    let plan := match tag_of b list stop with
       | 1 when fails -> accessor + direct_blocks + anywhere
       | _            -> accessor + direct_blocks;
     let _ := names.set_values b f ((behind - at) / 2 + extra_work);

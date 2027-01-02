@@ -281,9 +281,13 @@ changed CD and JSON, with no clear gain. Without the bonus all twelve
 other optimized modules stayed byte-identical.
 
 Charge the full work at every site. Limit growth to half the incoming
-work, the available space and the request budget. Apply the existing
-block budget as well. Both counting and writing consult
-[guest_marks.regular](guest_marks.lyr) with the same call site.
+work and to 1,333,333 units in all, which is what the later passes can
+go over without [`wide`](groups.md#a-wide-request). A larger module, or
+one within a sixteenth of that, may grow by a sixteenth if its request
+is `wide`. `absorb` has the same rule. Keep to the space of the code
+buffer and to the request budget. Apply the existing block budget too.
+Both counting and writing consult [guest_marks.regular](guest_marks.lyr)
+with the same call site.
 
 ## Guarded return paths
 
@@ -350,8 +354,8 @@ Block 0 may hold computations and plain reads and no other action, for it runs a
 call. With threads it may not read, since another one could write in between. Its last
 comparison leads to block 1 if it holds and to block 2 if not, without arguments. Block 1
 makes no call and returns what it has computed. So both run in any case, and the copy takes as many steps as the
-callee does, less the call. Its price is the size of the code alone: a weight of 24 at most,
-with three for the blocks.
+callee does, less the call. Its price is the size of the code alone: a weight of 32 at most
+in a loop and of 24 elsewhere, with three for the blocks.
 
 A block 1 that only returns a literal or an input is no near answer. It leaves before the work,
 as where a range does not fit, and hardly ever runs. Copied, it would put its question in
@@ -377,6 +381,18 @@ went, but the program took 2,372 instead of 2,366 million instructions on the M2
 many cycles, and its file grew from 133 to 166 KB. A leaf with many callers repays only the
 call and its moves, about ten instructions, where the copy of an accessor also takes the
 test of the tag away.
+
+A word from a table behind two pointers weighs 19 with its shift and its mask, and the
+program of #10870 had all of its loops open with a limit of 24. Near ways that also rotate or
+scale the word weigh 25 to 32. With such a read in that program, whose module is above 80,000
+units, its loops kept their calls. They take 3,557 instead of 3,951 million instructions on
+an Apple silicon Mac now, with the same answer, and the object grew by 240 bytes. With a
+limit of 32 for the calls elsewhere too it had 13 KB more.
+
+Until 2027-01-02 a module above 1,333,333 units got no copy at all. The same program with 50
+times as many functions has 1.19 million cells at the first `nest`, and the same gain now for
+as many bytes in 2.1 MB. Such a module has room for its loops only. Cold calls have thousands of
+places there, and the first functions would take all of the room.
 
 ### Shared returns
 
