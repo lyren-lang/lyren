@@ -44,12 +44,12 @@ let entered :
       next
     )
 
-let asked : string -> ref (map string string) -> () / log :=
+let asked : string -> ref (map string string) -> () / log, alloc, fail oom :=
   | name book -> match map.get by_name name book with
     | some phone -> log "${name} has ${string.view phone}"
     | none       -> log "${name} has none"
 
-let listed : () -> ref string -> ref string -> () / log :=
+let listed : () -> ref string -> ref string -> () / log, alloc, fail oom :=
   | _ name phone -> log "${string.view name}: ${string.view phone}"
 $ lyr run phones.lyr
 instead of 555 0102
@@ -109,12 +109,13 @@ No other function of the library does that by itself.
 ```text
 $ cat squares.lyr
 // square writes a line for each time that it runs.
-let env.core.effect.(attempt, log)
-let env.core.mem.(mut, ref)
+let env.core.effect.(attempt, fail, log)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, mut, ref)
 let env.core.num.(u32)
 let env.std.(cmp, memo, memo.(memo))
 
-let square : ref u32 -> u32 / log :=
+let square : ref u32 -> u32 / log, alloc, fail oom :=
   | n -> (
     log "square ${n}";
     u32 n * u32 n
