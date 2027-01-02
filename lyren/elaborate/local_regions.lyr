@@ -1,0 +1,98 @@
+// What a local place promises of the loans in it. In
+//
+//   let read : ref {p} t -> ref {r} t -> u32 / state :=
+//     | a x -> (
+//       let s := mut a;
+//       put s x;
+//       look s
+//     )
+//
+// the type of s names p, as its first loan does. After put it may hold a loan of r. No
+// reader of s needs to know which one as long as neither leaves read. So from there on
+// the type of s names no region, and s no longer fits where one of p has to go. What was
+// read before has its own type and was a loan of p.
+//
+// The call has an exclusive loan of the place, so nobody else reads that by the type
+// that it had. Two kinds of contents do not allow this: what others may write too, as a
+// cell in the place, and a function, whose inputs would then take any loan.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// A clause value may run again, and then it reads what its last run left in a place around
+// it. Its body is checked once. So there the place can do without its region only if the
+// body did not use it before, see count_use.
+
+// Every region of a caller in the type, in place of a single one.
+let all_regions := 0
+
+// The words of a log entry from here on say that a region goes, see bind_log_rows in
+// regions.lyr. Those below are of arenas.
+let first_loss := 131072
+
+// Whether the local behind an argument can do without a region, which then goes.
+let loosen_place : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e into region -> match target_local b e into with
+    | 0     -> false
+    | found -> match lent_exclusively e (found - 1) with
+      | true  -> loosen_local b e found region 1
+      | false -> loosen_local b e found region 0
+
+// own_uses are those that the call itself has made.
+let loosen_local : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e found region own_uses -> (
+    let slot := binding_row (found - 1) + 4;
+    let ty   := load_word e slot;
+    match true with
+      | _ when opposite (free_of e ty a_store)        -> false
+      | _ when opposite (free_of e ty a_function)     -> false
+      | _ when opposite (free_of e ty a_later_future) -> false
+      | _ -> (
+        let change := match region with
+          | 0 -> first_loss
+          | _ -> first_loss + region - first_region + 1;
+        let made := without_region b e ty change;
+        match true with
+          | _ when elaborate_failed e -> false
+          | _ when made = ty          -> true
+          | _ when own_uses < uses_inside e (found - 1) -> false
+          | _ -> (
+            let _ := note_binding_write e found ty change slot made;
+            note_loss e found change ty made
+          )
+      )
+  )
+
+let without_region : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e ty change -> (
+    let region := match change - first_loss with
+      | 0 -> all_regions
+      | n -> n + first_region - 1;
+    changed_regions b e (by_loss region) ty
+  )
+
+// The type of a local after a change that a log entry tells.
+let type_after_entry : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e ty change -> match change < first_loss with
+    | true  -> placed b e 0 0 ty change nowhere
+    | false -> without_region b e ty change
+
+// What binding_used holds for a local: whether anything used it, and twice how often a body
+// that may run later did, up to two times. No path takes that back.
+let count_use : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> (
+    let uses := uses_inside e index;
+    let _    := match index < capture_floor e with
+      | true  -> lose_again b e (index + 1)
+      | false -> 0;
+    let more := match true with
+      | _ when opposite (index < capture_floor e) -> uses
+      | _ when uses = 2 -> uses
+      | _               -> uses + 1;
+    put (e, binding_used + index, more * 2 + 1)
+  )
+
+let uses_inside : bytes -> u32 -> u32 :=
+  | e index -> match index < capture_floor e with
+    | true  -> get (e, binding_used + index) / 2
+    | false -> 0

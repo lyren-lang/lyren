@@ -215,6 +215,12 @@ attack now, and without them the checker accepts it:
 | `reached_by_loan` in [field_moves.lyr](../../lyren/elaborate/field_moves.lyr), before a field leaves a local | `field_of_ref_named`, `field_of_mut_named`, `field_of_stored_ref_named`, `field_of_stored_mut_named` and the other forms with `field_of_ref` |
 | `store_between` in [stores.lyr](../../lyren/elaborate/stores.lyr), where the loan is not known for certain | `result_kept_in_cell`, `result_kept_in_given_cell`, `result_kept_in_captured_cell` |
 | `store_between`, with a loan and the storage of another function | `loan_kept_in_captured_cell` |
+| `store_allows` in [stored_regions.lyr](../../lyren/elaborate/stored_regions.lyr), for another region than that of the storage | `region_stored_by_call` and the others with `region_stored`, and `region_stored_by_partial` for one that a partial call has kept |
+| `store_allows`, where the storage has two regions or none that is known | `region_stored_in_pair`, `region_stored_by_partial_unnamed` |
+| `loosen_local` in [local_regions.lyr](../../lyren/elaborate/local_regions.lyr), which takes the region out of the type of a local | `region_stored_in_local` and the others with `region_stored_in_local`. `region_stored_in_local_in_loop` needs the log of the loop, and `region_stored_in_local_by_second_run` the count of uses |
+| `close_losses` in [arm_losses.lyr](../../lyren/elaborate/arm_losses.lyr), which joins what the arms of a match did, and `lose_again` for a function that may run again | `region_stored_in_local_in_arm`, `region_stored_in_local_in_inner_arm` and `region_stored_in_local_then_next`, and `region_stored_in_local_by_arms_twice` and `region_stored_in_local_by_loops_twice` |
+| `check_owed` in [owed_regions.lyr](../../lyren/elaborate/owed_regions.lyr) | `region_stored_by_partial_in_local`, `region_stored_by_partial_later`, `region_stored_by_partial_callback`, and `region_stored_by_partial_noted` for a local with a written type |
+| `keeps_kept` in [function_regions.lyr](../../lyren/elaborate/function_regions.lyr), for a function that owes a loan | `region_stored_by_partial_annotated` |
 | `meet_stores`, with the call before the store | `function_stored_by_given_writer` |
 | `check_written` in [updates.lyr](../../lyren/elaborate/updates.lyr) | `loan_written_behind_mut`, `option_keeps_box_of_arena` |
 | `synth_linear` in [duties.lyr](../../lyren/elaborate/duties.lyr), for a box | `ticket_of_box` |

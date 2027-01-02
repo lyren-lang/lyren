@@ -51,13 +51,15 @@ let loan_goes_in : bytes -> u32 -> u32 -> bool :=
 
 // What gives a type other regions: a call with its callee, its first argument and its
 // result, the end of a clause with this result, a use of a declaration that is still
-// being checked, whose signature a region of the caller is no longer bound by, or a
-// callback that a call passes on, with the first row of what it chose.
+// being checked, whose signature a region of the caller is no longer bound by, a
+// callback that a call passes on, with the first row of what it chose, or a place that
+// no longer promises this region, see local_regions.lyr.
 let region_change := (
   | by_call   (u32, u32, u32)
   | by_clause u32
   | by_use    (u32, u32)
   | by_choice u32
+  | by_loss   u32
 )
 
 // The same with the first of the rows that say what stands for each region.
@@ -125,7 +127,8 @@ let decide_regions : bytes -> bytes -> region_change -> u32 -> u32 -> u32 :=
           | by_call call     -> region_of_call b e call region
           | by_clause result -> region_of_clause e result region
           | by_use use       -> region_of_use    e use    region
-          | by_choice rows   -> region_of_choice e rows   region;
+          | by_choice rows   -> region_of_choice e rows   region
+          | by_loss lost     -> region_of_loss   e lost   region;
         let _ := store_word e (row + 4) after;
         decide_regions b e change (row + 8) last
       )
@@ -200,7 +203,8 @@ let put_regions : bytes -> region_rows -> u32 -> u32 -> u32 :=
       | by_call _   -> 0
       | by_clause _ -> last_unknown e ty
       | by_use _    -> 0
-      | by_choice _ -> 0;
+      | by_choice _ -> 0
+      | by_loss _   -> 0;
     match true with
       | _ when made = ty          -> ty
       | _ when unknown = 0        -> made
@@ -271,6 +275,13 @@ let region_of_clause : bytes -> u32 -> u32 -> u32 :=
     | _ when names_region e result region in_inputs -> region
     | _                                             -> 0
 
+let region_of_loss : bytes -> u32 -> u32 -> u32 :=
+  | e lost region -> match true with
+    | _ when region = lost         -> 0
+    | _ when 0 < lost              -> region
+    | _ when region_bound e region -> 0
+    | _                            -> region
+
 let region_of_use : bytes -> (u32, u32) -> u32 -> u32 :=
   | e use region -> (
     let (whole, shift) := use;
@@ -296,7 +307,11 @@ let region_of_call : bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 :=
       | _ when region = region_untold -> region
       | _ -> (
         let told := region_told b e callee argument region;
+        let owed := match is_owed region with
+          | true  -> told
+          | false -> promised_region b e callee argument region;
         match told with
+          | _ when region_bound e owed -> owed_to owed
           | 1 -> region
           | _ when names_region e result region in_inputs -> match told with
             | 0 -> region_ends
@@ -346,7 +361,8 @@ let row_after : bytes -> region_rows -> u32 -> u32 :=
       | by_call _   -> false
       | by_clause _ -> true
       | by_use _    -> false
-      | by_choice _ -> false;
+      | by_choice _ -> false
+      | by_loss _   -> true;
     match true with
       | _ when stays -> word
       | _ when row_changes e change (names_of word) ->
@@ -401,6 +417,7 @@ let told_effects : bytes -> region_rows -> u32 -> u32 :=
       | by_clause _ -> 0
       | by_use _    -> 0
       | by_choice _ -> 0
+      | by_loss _   -> 0
   )
 
 // The one region that the arguments give to that of the callee, or zero where they do
@@ -419,25 +436,32 @@ let argument_region : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | f when opposite (is_arrow e f) -> 0
     | _ when opposite (elaborate_step e 0) -> 0
     | f -> (
-      let input := first_type e f;
-      let names := match type_kind e input - type_ref < 2 with
-        | true  -> type_second e input = region
-        | false -> false;
-      let within := below_loan e input region;
-      let same   := match written_names e (type_first e f) region with
-        | true  -> false
-        | false -> functions_name e input region;
-      let found := match true with
-        | _ when same -> told_through e input region
-        | _ when mentions_region e within region ->
-          told_inside b e input argument region names
-        | _ when names -> lent_region b e input argument
-        | _            -> no_argument;
+      let input := type_first e f;
+      let found := input_region b e input argument region;
       match found = untold_argument with
         | true  -> untold_argument
         | false -> argument_region b e (type_second e f) (next_sibling b argument)
           region |> same_region found
     )
+
+// The same for one input, whose type is as the callee has it, and its argument.
+let input_region : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e declared argument region -> (
+    let input := resolve e declared;
+    let names := match type_kind e input - type_ref < 2 with
+      | true  -> type_second e input = region
+      | false -> false;
+    let within := below_loan e input region;
+    let same   := match written_names e declared region with
+      | true  -> false
+      | false -> functions_name e input region;
+    match true with
+      | _ when same -> told_through e input region
+      | _ when mentions_region e within region ->
+        told_inside b e input argument region names
+      | _ when names -> lent_region b e input argument
+      | _            -> no_argument
+  )
 
 // A function in the argument has told its region when it met the input. Another value
 // tells it by how it is made, unless the input is itself a loan of this region.
@@ -448,7 +472,10 @@ let told_inside : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
       | false -> told
       | true  -> match names with
         | true  -> untold_argument
-        | false -> region_inside b e input argument region
+        | false -> match region_inside b e input argument region with
+          | 2 when shows_storage e input region ->
+            region_lent b e input argument region
+          | found -> found
   )
 
 // The region of the caller that protects what an argument lends to an input, by the
