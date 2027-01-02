@@ -1,5 +1,5 @@
 let env.core.num.(u32)
-let env.s0.mem.(alloc)
+let env.s0.mem.(alloc, bytes, put4)
 
 // The number of a refusal, which no other result of these cases equals.
 let none := 999
@@ -81,7 +81,7 @@ let payload_seen : rc -> u32 :=
 let weakly_released : weak -> u32 :=
   | handle -> match weak_release handle with
     | weak_handles_left count -> count
-    | record_freed            -> 0
+    | record_freed            -> 100
     | not_a_weak_handle       -> none
 
 // The payload 8 takes the record of 7. The handles of 7 are still at hand.
@@ -120,6 +120,70 @@ let at_limit : u32 -> u32 :=
       | _ -> strong * 10 + weaks
   )
 
+// The payloads 5 and 6 in the two records of one table.
+let two_records : u32 -> u32 :=
+  | step -> (
+    let table  := table_of 36 4;
+    let first  := owner_of 5 table;
+    let second := owner_of 6 table;
+    match step with
+      | 0 -> rc_free_records table
+      | 1 -> payload_seen first
+      | 2 -> payload_seen second
+      | _ -> new_payload 7 table
+  )
+
+let new_payload : u32 -> rc_table -> u32 :=
+  | payload table -> match rc_new table payload with
+    | rc_ready owner -> payload_seen owner
+    | no_free_record -> none
+
+// Lay out a region again while handles of both records are at hand.
+let after_layout : u32 -> u32 :=
+  | step -> (
+    let region := alloc 36;
+    let table  := table_in region;
+    let first  := owner_of 5 table;
+    let handle := weak_of first;
+    let second := owner_of 6 table;
+    let again  := table_in region;
+    match step with
+      | 0 -> rc_free_records again
+      | 1 -> weakly_released handle
+      | 2 -> released first
+      | _ -> released second
+  )
+
+let table_in : bytes -> rc_table :=
+  | region -> match rc_table_in region 4 with
+    | rc_table_ready table -> table
+    | rc_table_refused     -> rc_table (alloc 4)
+
+// Set the generation of the only record, the fourth word of the region.
+let at_generation : u32 -> u32 -> u32 :=
+  | generation step -> (
+    let region := alloc 20;
+    let table  := table_in region;
+    let _      := put4 (region, 12, generation);
+    match step with
+      | 0 -> rc_free_records table
+      | _ -> new_payload 7 table
+  )
+
+// Release two weak handles, and then one of them again, beside an owner.
+let beside_owner : u32 -> u32 :=
+  | step -> (
+    let owner  := table_of 20 4 |> owner_of 7;
+    let first  := weak_of owner;
+    let second := weak_of owner;
+    let one    := weakly_released first;
+    let none_  := weakly_released second;
+    match step with
+      | 0 -> one
+      | 1 -> none_
+      | _ -> weakly_released second
+  )
+
 let laid_out : u32 -> u32 -> u32 :=
   | space limit -> match rc_table_in (alloc space) limit with
     | rc_table_ready table -> rc_free_records table
@@ -137,7 +201,7 @@ env.test (
     | expect (after_owner 0) to_be 71
     | expect (after_owner 1) to_be 0
     | expect (after_owner 2) to_be 1000
-    | expect (after_owner 3) to_be 0
+    | expect (after_owner 3) to_be 100
     | expect (after_owner 4) to_be 1
 
   | it "refuses the handles of an earlier payload in the same record"
@@ -153,8 +217,32 @@ env.test (
     | expect (at_limit 2) to_be 999
     | expect (at_limit 3) to_be 22
 
+  | it "keeps the payloads of two records apart, and refuses a third"
+    | expect (two_records 0) to_be 0
+    | expect (two_records 1) to_be 5
+    | expect (two_records 2) to_be 6
+    | expect (two_records 3) to_be 999
+
+  | it "frees every record when a region is laid out again"
+    | expect (after_layout 0) to_be 2
+    | expect (after_layout 1) to_be 999
+    | expect (after_layout 2) to_be 999
+    | expect (after_layout 3) to_be 999
+
+  | it "retires a record at its last generation"
+    | expect (at_generation 4294967294 0) to_be 1
+    | expect (at_generation 4294967294 1) to_be 7
+    | expect (at_generation 4294967295 0) to_be 0
+    | expect (at_generation 4294967295 1) to_be 999
+
+  | it "releases weak handles without freeing the record of an owner"
+    | expect (beside_owner 0) to_be 1
+    | expect (beside_owner 1) to_be 0
+    | expect (beside_owner 2) to_be 999
+
   | it "lays out a record for every 16 bytes after the limit"
     | expect (laid_out 3     1) to_be 999
+    | expect (laid_out 4     1) to_be 0
     | expect (laid_out 20    0) to_be 999
     | expect (laid_out 19    1) to_be 0
     | expect (laid_out 20    1) to_be 1
