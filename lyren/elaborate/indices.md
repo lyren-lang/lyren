@@ -192,6 +192,13 @@ In `h |> f x` the input `h` is checked before `x`, against the type that `f x` t
 before its check, so `h |> f len k` with a local `k` is still refused where `f len k h`
 is accepted.
 
+A pipeline reads its written arguments twice, first for the type that `h` meets and then
+for the call. That is one evaluation, so in `c |> f (g n) c` both readings give `g n` one
+number. The [list of these numbers](open_numbers.lyr) ends with the call. In
+`c |> f (g 1)` and then `c |> f (g 2)`, or twice `g n`, each call has its own number and
+the second one is `rejected type`. See
+[PRF.REL.103–109](../.x/tests/evidence/relations/calls.lyr).
+
 Some arguments tell their types before the call checks them. They meet inputs that still
 have the names of the signature, as `option (array u8 u)` for the `c` of `f x c`. An
 open `c` would keep `u` and then refuse `x`. So an input tells nothing if it names an
