@@ -1,0 +1,196 @@
+// An array literal that is a part of the first value of a place, or of another literal:
+//   let s := mut (board (rows := [true, false], free := vec.empty (), size := 2));
+// It is written where it ends up, so nobody copies it. The same holds for an empty vec. Its place is chosen in front of the
+// value. Nothing can read that before the value is there, and a value that fails leaves no
+// place behind.
+//
+// A row lies in the table while the value around the literal is lowered: the literal, the
+// place around it, the offset there, and one more than the address once it is written. A
+// literal without a row, as one behind a full table, has a place of its own as before.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let made_count_off : u32 := fr_wide_pages_off + 4
+
+let made_rows : u32 := made_count_off + 4
+
+let made_limit := 16
+
+// The place for a value with such literals, plus one, or 0 for any other value. A state
+// keeps no address over a stop.
+let made_place : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f value ty at -> (
+    let held := made_count f;
+    let _    := made_note b e f value 0 0 at;
+    match true with
+      | _ when elaborate_failed e  -> 0
+      | _ when made_count f = held -> 0
+      | _ -> (
+        let size  := larger 1 (coda_layout_size e ty at);
+        let align := coda_layout_align e ty at;
+        let addr  := cl_alloc_place e f ty size align at;
+        let _     := made_based f held addr;
+        addr + 1
+      )
+  )
+
+let made_count : bytes -> u32 :=
+  | f -> load_word f made_count_off
+
+let made_based : bytes -> u32 -> u32 -> u32 :=
+  | f i base -> match i < made_count f with
+    | false -> 0
+    | true  -> (
+      let _ := store_word f (made_row i + 4) base;
+      made_based f (i + 1) base
+    )
+
+let made_row : u32 -> u32 :=
+  | i -> made_rows + i * 16
+
+// Note the literals of a value that goes to this offset of a place. The fields of a record
+// lie in the same place, and a literal notes its own parts once it has an address.
+let made_note : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node base off at -> (
+    let made := unwrapped b node;
+    match node_kind b made with
+      | _ when st_on f -> 0
+      | 29 -> match made_is_sized e (coda_node_type b e made) at with
+        | true  -> made_add f made base off
+        | false -> 0
+      | 7  -> match made_given b e made with
+        | 0     -> match made_is_vec b e made with
+          | true  -> made_add f made base off
+          | false -> 0
+        | given -> made_note_fields b e f (coda_node_type b e made) given base off at
+      | _  -> 0
+  )
+
+let made_add : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f node base off -> (
+    let count := made_count f;
+    match count < made_limit with
+      | false -> 0
+      | true  -> (
+        let row := made_row count;
+        let _   := store_word f row node;
+        let _   := store_word f (row + 4)  base;
+        let _   := store_word f (row + 8)  off;
+        let _   := store_word f (row + 12) 0;
+        made_release f (count + 1)
+      )
+  )
+
+// Forget the rows behind the first ones.
+let made_release : bytes -> u32 -> u32 :=
+  | f held -> store_word f made_count_off held
+
+// Whether a type is that of an array whose literal takes bytes. Any other one is refused or
+// has no place.
+let made_is_sized : bytes -> u32 -> u32 -> bool :=
+  | e ty at -> match type_kind e ty = type_array with
+    | false -> false
+    | true  -> match closed_index (index_of e ty) with
+      | false -> false
+      | true  -> 0 < coda_layout_size e ty at
+
+// Whether a call is vec.empty or vec.empty_in, which writes the words of an empty vec.
+let made_is_vec : bytes -> bytes -> u32 -> bool :=
+  | b e call -> (
+    let head   := first_child b call;
+    let family := first_child b head;
+    match true with
+      | _ when opposite (cl_is_prelude_select b e head)     -> false
+      | _ when opposite (coda_prelude_code b e family = 46) -> false
+      | _ -> match member_of b (next_sibling b family) with
+        | makes_empty -> true
+        | makes_here  -> true
+        | _           -> false
+  )
+
+// The first field that a call of a record gives, or 0 for any other call.
+let made_given : bytes -> bytes -> u32 -> u32 :=
+  | b e call -> (
+    let head := first_child b call;
+    match made_calls_record b e head with
+      | false -> 0
+      | true  -> match record_argument_of b (next_sibling b head) with
+        | field_group given -> given
+        | _                 -> 0
+  )
+
+let made_calls_record : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match node_kind b head = tree_name with
+    | false -> false
+    | true  -> match marked_meaning e head with
+      | means_declared index -> made_record e index
+      | _                    -> false
+
+let made_record : bytes -> u32 -> bool :=
+  | e index -> (
+    let ty := resolve e (declaration_type e index);
+    match true with
+      | _ when opposite (declaration_kind e index = 1)  -> false
+      | _ when opposite (type_kind e ty = type_nominal) -> false
+      | _ when 0 < constructors_of e ty                 -> false
+      | _                                               -> 0 < fields_of e ty
+  )
+
+let made_note_fields :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f ty given base off at -> match given with
+    | 0 -> 0
+    | _ when opposite (node_kind b given = tree_assignment) -> 0
+    | _ -> (
+      let label := first_child b given;
+      let field := coda_layout_field_off b e ty label at;
+      let _     := made_note b e f (next_sibling b label) base (off + field) at;
+      made_note_fields b e f ty (next_sibling b given) base off at
+    )
+
+// Note the literals among the items of an array at this address.
+let made_note_items :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f item base off stride at -> match item with
+    | 0 -> 0
+    | _ -> (
+      let _ := made_note b e f item base off at;
+      made_note_items b e f (next_sibling b item) base (off + stride) stride at
+    )
+
+// The address for a literal from its row, plus one, or 0 if it has none.
+let made_address : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f node at -> match made_find f node (made_count f) with
+    | 0   -> 0
+    | row -> (
+      let base := load_word f (row + 4);
+      let addr := heap_addr_at e f base (load_word f (row + 8)) at;
+      let _    := store_word f (row + 12) (addr + 1);
+      addr + 1
+    )
+
+let made_find : bytes -> u32 -> u32 -> u32 :=
+  | f node count -> match count with
+    | 0 -> 0
+    | _ when load_word f (made_row (count - 1)) = node -> made_row (count - 1)
+    | _                                                -> made_find f node (count - 1)
+
+// Whether the array at this address is a literal that was written at this offset already.
+let made_there : bytes -> u32 -> u32 -> u32 -> bool :=
+  | f base off addr -> made_among f base off (addr + 1) (made_count f)
+
+let made_among : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | f base off want count -> match count with
+    | 0 -> false
+    | _ -> (
+      let row := made_row (count - 1);
+      match true with
+        | _ when opposite (load_word f (row + 12) = want) ->
+          made_among f base off want (count - 1)
+        | _ when opposite (load_word f (row + 4) = base)  ->
+          made_among f base off want (count - 1)
+        | _ when opposite (load_word f (row + 8) = off)   ->
+          made_among f base off want (count - 1)
+        | _                                               -> true
+    )

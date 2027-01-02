@@ -32,6 +32,9 @@ memory is at the start.
   the reverse order of the scopes, and an `attempt` inside of the body leaves it alone.
 - A `box`, a `string.copy` or a text with holes asks the provider that the word names when
   it runs. So a function or a closure asks where it runs, regardless of where it was made.
+- `main` starts with a word of 0. If no name in the program stands for it, nothing calls it
+  below a scope, so its code outside of each scope has no provider. `scope_can_stand` tells
+  the [output of a command](command.md), which then makes no text of what it writes.
 
 ## A request
 
