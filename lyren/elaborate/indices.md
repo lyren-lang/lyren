@@ -178,8 +178,11 @@ A declaration of a natural numeral can supply that same value. After
 `let len : nat := 3`, the second argument of `pick len 2` has bound three
 for `pick : (n : nat) -> fin n -> fin n`. The [checker](runtime_indices.lyr)
 uses the declaration marked on the argument. A local named `len` keeps its
-own identity even if its initializer is also three. A call or an arithmetic
-expression in value position still gets a fresh index. See
+own identity even if its initializer is also three. Where the input is a `nat`,
+`nat.copy x` has the index of `x` and `x + 1` or `x * y` the sum or product of the
+indices, as in [PRF.REL.072–075](../.x/tests/evidence/relations/witnesses.lyr). A
+machine integer can wrap there, so its sum gets a fresh index, and so does any other
+call or expression in value position. See
 [TYP.INDEX.132–157](../.x/tests/types/indices/constants.lyr).
 
 A clause under a type with `(n : nat)` or `(f : nat -> nat)` gets a copy of that type

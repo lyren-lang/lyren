@@ -189,11 +189,14 @@ and `transitive r`, and `full_eq r` as the product of `partial_eq r` and
 
 The three component laws are opaque here. The checker can pass their witnesses
 through a product, but cannot apply them as quantified functions. An instance
-`r x y` requires stable natural indices and keeps their order. Neither an
+`r x y` requires stable natural indices and keeps their order. A call puts its
+argument into these [indices](indices.md) as it does in `fin u`, and two instances
+agree if the relation is the same and the indices are equal. Neither an
 instance nor a law supplies a path for [a cast](#moving-a-value-along-a-proof).
 The numeric prover still requires numeric arguments. It checks a written proof
 before reporting that limit, so [PRF.REL.010](../.x/tests/evidence/relations/laws.lyr)
-fails at the witness. See the [controls](../.x/tests/evidence/relations/witnesses.lyr).
+fails at the witness. See the [controls](../.x/tests/evidence/relations/witnesses.lyr)
+and what [calls](../.x/tests/evidence/relations/calls.lyr) do with an instance.
 
 An explicit `(a : type 0)` introduces a rigid type for the inputs that follow.
 Equality at that type has no decision procedure. An independent guard on
