@@ -14,7 +14,7 @@ unsupported and what stands next to it, with the columns of the
 | [atomic_alias](cases/atomic_alias.lyr) | atomic_open_late | An order under another name is known when the program is compiled, which this fragment does not evaluate, so `acquire` alone is unsupported and not out of scope. |
 | [atomic_chosen](cases/atomic_chosen.lyr) | atomic_alias | A match that gives an order is no order by its name. |
 | [atomic_partial](cases/atomic_partial.lyr) | atomic_chosen | A load without its order may be a function in full Lyren, whose type would hold the order. |
-| [atomic_member](cases/atomic_member.lyr) | atomic_partial | `atomic.clear` is no operation of chapter 22, which does not say that there are no others. |
+| [atomic_member](cases/atomic_member.lyr) | atomic_partial | `atomic.clear` is no operation of chapter 22, which has all of them, so the name is unknown. |
 | [atomic_plain](cases/atomic_plain.lyr) | atomic_member | `a + 1` reads the cell as an ordinary place. |
 | [atomic_top](cases/atomic_top.lyr) | atomic_plain | Every thread shares a top-level value. No chapter says that an atomic cell may be one. |
 | [atomic_shared](cases/atomic_shared.lyr) | atomic_top | A cell of a `u8` and one of a `u16` take the number that one function gives. Without a signature the function has one type here, so this is unsupported and no type error. |

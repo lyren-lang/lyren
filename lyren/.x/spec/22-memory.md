@@ -76,6 +76,9 @@ ever holds another number.
 | swap, fetch_add, fetch_sub, fetch_and, fetch_or, fetch_xor, fetch_min, fetch_max | all five |
 | fence | acquire, release, acq_rel, seq_cst |
 
+With `new` and the two comparisons below, these are all members of `atomic`. Any other
+name behind its dot is unknown.
+
 Swap and fetch return the previous value. Arithmetic wraps at the cell
 width. Min and max use the declared signedness. RMW acquire orders the
 read half, release the write half, acq_rel both. A fence requires the
