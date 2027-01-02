@@ -271,14 +271,15 @@ let des_enqueue : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       )
       | _ when cyclic -> unsupported e missing_memory at
       | _ -> (
-        let (_, _) := des_instance e f decl ty at;
+        let (_, _) := des_instance e f decl ty true at;
         0
       )
   )
 
 // The function that the destructor of a record is for these arguments, and its arrow.
-let des_instance : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | e f decl ty at -> (
+// Pass `make = false` after lowering to look up an already-emitted instance only.
+let des_instance : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f decl ty make at -> (
     let arrow := resolve e (declaration_type e decl);
     let sp    := load_word f inst_tmp_sp_off;
     match sp < inst_tmp_depth_lim with
@@ -294,12 +295,14 @@ let des_instance : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         let _    := inst_match_type e f fr (type_first e arrow) ty at;
         let made := match inst_frame_complete e f fr at with
           | false -> (unsupported e missing_generic at, 0)
-          | true  -> (
-            let _     := inst_load_tmp_into_e e f fr;
-            let given := coda_subst_type e arrow;
-            let _     := inst_restore_cur e f;
-            inst_intern e f decl fr given at
-          );
+          | true  -> match make with
+            | false -> inst_lookup e f decl fr
+            | true  -> (
+              let _     := inst_load_tmp_into_e e f fr;
+              let given := coda_subst_type e arrow;
+              let _     := inst_restore_cur e f;
+              inst_intern e f decl fr given at
+            );
         let _ := store_word f inst_tmp_sp_off sp;
         made
       )
@@ -310,26 +313,27 @@ let des_instance : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 // destructor here.
 let des_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f ty vs at -> (
-    let decl   := des_find e f ty - 1;
-    let plain  := type_kind e (resolve e ty) = type_nominal;
-    let queued := match plain with
-      | true  -> get (f, inst_base + inst_decl_q_pos + decl) % 2
-      | false -> 2;
-    match queued with
-      | 0 -> match links_asked f with
+    let decl  := des_find e f ty - 1;
+    let plain := type_kind e (resolve e ty) = type_nominal;
+    let (id, arrow) := match plain with
+      | true  -> match get (f, inst_base + inst_decl_q_pos + decl) % 2 with
+        | 0 -> (0, 0)
+        | _ -> (decl + 1, declaration_type e decl)
+      | false -> (
+        let (made, given) := des_instance e f decl ty false at;
+        match made with
+          | 0 -> (0, 0)
+          | _ -> (made + 1, given)
+      );
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when id = 0 -> match links_asked f with
         | false -> unsupported e missing_memory (des_place f decl)
         | true  -> (
           let _ := ir_end_trap f;
           ir_empty_block_at e f at |> ir_enter_block f
         )
-      | 1 -> des_give e f decl (declaration_type e decl) vs
-        (coda_flat_count e f ty at) at
-      | _ -> (
-        let (id, arrow) := des_instance e f decl ty at;
-        match elaborate_failed e with
-          | true  -> 0
-          | false -> des_give e f id arrow vs (coda_flat_count e f ty at) at
-      )
+      | _             -> des_give e f (id - 1) arrow vs (coda_flat_count e f ty at) at
   )
 
 // Call a function with the input of a destructor of type `ty`. What lies in memory moves to
