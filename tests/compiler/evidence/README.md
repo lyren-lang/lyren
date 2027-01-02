@@ -283,6 +283,9 @@ Closed-evidence mutations are documented in [mutations.md](mutations.md) and [gl
 
 [arithmetic.lyr](../../../lyren/compiler/dependent/tests/arithmetic.lyr) verifies [numbers.md](../../../lyren/compiler/dependent/numbers.md) by part byte (printing `K`): `0–21` (30 tree pairs each), `22` (60 up-to-7-limb pairs mod `65521`/`251` & successors, `(10^720 - 1)^2` and `* 10^720`), `23` (standalone factor, disjoint sums, `(2x+3y+5)(7x+11y+13)` with `xy` coeff `43` vs. `42`/`44`, 36 diagonals + 630 pairs, 12 squares of 10 / `E39` with 1,000 records left, 324 reversed terms in 325 words, 40-term fallback + 4 doubled in 46 records), `24–27` (12 order-proof pairs each). Checks equality (3 points mod `65521`), below/proofs (64 points `0..3`), order, and damaged non-normal records; validated against 22 hand-written arithmetic faults and 9 proof-rule faults.
 
+Part 23 also checks `2 * f x + 47` against `z + 2 * f x + 47` with no free arena
+records. The extra slot permits the order and rules out equality.
+
 Join each standalone benchmark after the core. The [identity probe](../../../lyren/compiler/dependent/tests/identity_bench.lyr)
 checks a 200-row form 10,000 times and rejects a difference of one.
 All thirteen inputs to the [product probe](../../../lyren/compiler/dependent/tests/product_bench.lyr)
