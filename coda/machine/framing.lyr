@@ -9,6 +9,11 @@
 // opens the frame. No way leads from a heavy block back to a light one, so a run opens the
 // frame once, also in a function with loops.
 //
+// If each way out needs registers that a call keeps, the entry can save the first few of
+// them alone, up to the last one of the way that needs the fewest. Then a block that needs
+// no more than these is light too, and the rest of the frame opens late. Only x86-64 does
+// that, where the saves are pushes in one order and the slots stand below them.
+//
 // An edge moves the inputs of a block before the block starts. So where a block that
 // opens the frame has an input in such a place, each edge to it opens the frame first.
 // The same holds for a block that a heavy one leads to as well, as the first block of a
@@ -35,6 +40,8 @@ let env.package.machine.seats
 
 let env.package.machine.registers
 
+let env.package.machine.sizes
+
 let env.package.machine.tables
 
 let env.package.arch.frame
@@ -42,6 +49,8 @@ let env.package.arch.frame
 // What a block is, in a byte for each block: 0 for one that has the frame from the
 // start, 1 for a light one, 2 for one that opens the frame, and 3 while it is heavy. One
 // with 4 has the frame already on some ways in, so each edge from a light block opens it.
+// Before that it is the last register that the block or one in front of it needs, at least
+// the last free one, or `all` if that is the whole frame.
 let light   := 1
 
 let opening := 2
@@ -49,6 +58,8 @@ let opening := 2
 let heavy   := 3
 
 let joined  := 4
+
+let all     := 255
 
 let row : u32 -> u32 :=
   | n -> tables.framing + n
@@ -59,10 +70,14 @@ let {pub} mark_of : bytes -> u32 -> u32 :=
 let set : bytes -> u32 -> u32 -> u32 :=
   | b n mark -> put (b, row n, mark)
 
-// Remember how many bytes the frame has that opens late, if it does.
+// Remember how many bytes the frame has that opens late, if it does. Otherwise nothing is
+// saved apart from it.
 let {pub} note : bytes -> bool -> u32 -> u32 :=
   | b later room -> match later with
-    | false -> cells.store4 b tables.opened 0
+    | false -> (
+      let _ := cells.store b tables.early bank.last_free;
+      cells.store4 b tables.opened 0
+    )
     | true  -> cells.store4 b tables.opened (room + 1)
 
 // Whether an edge from the block at hand to block n opens the frame.
@@ -87,26 +102,33 @@ let {pub} on_edges : bytes -> u32 -> bool :=
   | b n -> match mark_of b n with
     | 2 -> (
       let first := flow.first_value b n;
-      kept_from b first (first + (flow.start b n |> cells.load b))
+      let stop  := first + (flow.start b n |> cells.load b);
+      need_from b first stop (cells.load b tables.early) 0 = all
     )
     | 4 -> true
     | _ -> false
 
-// Mark the reached blocks of the function at this place for a frame of so many bytes,
-// and return whether the frame opens late. Only then are the marks there.
-let {pub} plan : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
-  | b at reached room allow_acyclic -> match room with
+// Mark the reached blocks of the function at this place for a frame with slots of so many
+// bytes, and return whether the frame opens late. Only then are the marks there, and
+// `tables.early` has the last register that the entry saves. It is at most `last`, which is
+// the last free one for a processor that opens its frame at once.
+let {pub} plan : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b at reached room last allow_acyclic -> match room + sizes.kept b with
     | 0 -> false
     | _ -> match frame.opens_late with
       | false -> false
-      | true  -> plan_kind b at reached allow_acyclic
+      | true  -> plan_kind b at reached room last allow_acyclic
 
-let plan_kind : bytes -> u32 -> u32 -> bool -> bool :=
-  | b at reached allow_acyclic -> match calls_itself b (cells.load b at) reached 0 with
-    | true  -> code.blocks b at |> cells.load b |> within b reached false
-    | false -> match allow_acyclic with
-      | false -> false
-      | true  -> code.blocks b at |> cells.load b |> within b reached true
+let plan_kind : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b at reached room last allow_acyclic -> (
+    let again := calls_itself b (cells.load b at) reached 0;
+    let count := code.blocks b at |> cells.load b;
+    match again with
+      | true  -> within b reached room last false count
+      | false -> match allow_acyclic with
+        | false -> false
+        | true  -> within b reached room last true count
+  )
 
 let calls_itself : bytes -> u32 -> u32 -> u32 -> bool :=
   | b f reached k -> match k with
@@ -137,56 +159,62 @@ let calls_to : bytes -> u32 -> u32 -> u32 -> bool :=
         | false -> code.after b at |> calls_to b f last
     )
 
-let within : bytes -> u32 -> bool -> u32 -> bool :=
-  | b reached need_opening count -> match count with
+let within : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
+  | b reached room last need_opening count -> match count with
     | _ when most < count -> false
-    | _                   -> decide b reached need_opening count
+    | _                   -> decide b reached room last need_opening count
 
 let most := 4096
 
-let decide : bytes -> u32 -> bool -> u32 -> bool :=
-  | b reached need_opening count -> (
-    let _ := weigh b reached count 0;
+// The return with the fewest registers needs at least those of the entry, which all blocks
+// are behind. What is not saved with these has to leave something for the late frame.
+let decide : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
+  | b reached room last need_opening count -> (
+    let _ := weigh b reached count last 0;
     let _ := spread b reached 0 false;
-    match flow.nth b reached 0 |> mark_of b with
-      | 0 -> match lighten b reached 0 false with
-        | false -> false
-        | true  -> opened b reached 0 need_opening false
-      | _ -> false
+    match fewest b reached 0 all with
+      | 255 -> false
+      | n   -> match room + sizes.kept_from b (n + 1) 0 with
+        | 0 -> false
+        | _ -> (
+          let _ := cells.store b tables.early n;
+          let _ := lighten b reached n 0;
+          opened b reached 0 need_opening false
+        )
   )
 
-let weigh : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b reached count k -> match k with
+let weigh : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count last k -> match k with
     | _ when k = reached -> 0
     | _ -> (
-      let n    := flow.nth b reached k;
-      let last := flow.ending b n;
-      let mark := match is_heavy b n count last with
-        | true  -> heavy
-        | false -> 0;
-      let _ := set b n mark;
-      weigh b reached count (k + 1)
+      let n := flow.nth b reached k;
+      let _ := flow.ending b n |> need b n count last |> set b n;
+      weigh b reached count last (k + 1)
     )
 
-let is_heavy : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b n count last -> (
+let need : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n count last ending -> (
     let stop  := flow.after_values b n count;
     let start := flow.start b n |> code.after_list b;
-    match kept_from b (flow.first_value b n) stop with
-      | true  -> true
-      | false -> calls b start last
+    match need_from b (flow.first_value b n) stop last bank.last_free with
+      | 255  -> all
+      | some -> match calls b start ending with
+        | true  -> all
+        | false -> some
   )
 
-// Whether one of these values lives where the frame has to be.
-let kept_from : bytes -> u32 -> u32 -> bool :=
-  | b v stop -> match v with
-    | _ when v = stop -> false
+// The last register of these values if it is behind the one found before, or `all` if a
+// value lives in a slot or behind the last register that the entry may save.
+let need_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v stop last found -> match v with
+    | _ when v = stop -> found
     | _ -> match tables.spot b v |> seats.home_of with
-      | registers.slot     _ -> true
-      | registers.register n -> match bank.last_free < n with
-        | true  -> true
-        | false -> kept_from b (v + 1) stop
-      | _                    -> kept_from b (v + 1) stop
+      | registers.slot     _ -> all
+      | registers.register n -> match n with
+        | _ when last < n  -> all
+        | _ when found < n -> need_from b (v + 1) stop last n
+        | _                -> need_from b (v + 1) stop last found
+      | _                    -> need_from b (v + 1) stop last found
 
 // Whether an instruction of the body leaves to code that returns here. A call right in
 // front of a trap does not count, since nothing runs after it.
@@ -224,7 +252,7 @@ let asks : words.action -> bool :=
     | words.filling -> true
     | _             -> false
 
-// Each block behind a heavy one is heavy as well. Go round until nothing changes, since
+// Each block needs what those in front of it need. Go round until nothing changes, since
 // a loop can lead back to a block in front.
 let spread : bytes -> u32 -> u32 -> bool -> u32 :=
   | b reached k changed -> match k with
@@ -233,12 +261,13 @@ let spread : bytes -> u32 -> u32 -> bool -> u32 :=
       | false -> 0
     | _ -> (
       let n    := flow.nth b reached k;
-      let more := match mark_of b n with
-        | 3 -> (
+      let mark := mark_of b n;
+      let more := match bank.last_free < mark with
+        | true  -> (
           let (way, left) := flow.ending b n |> code.first_edge b;
-          mark_all b way left heavy changed
+          mark_all b way left mark changed
         )
-        | _ -> changed;
+        | false -> changed;
       spread b reached (k + 1) more
     )
 
@@ -258,23 +287,33 @@ let mark_all : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
         | false -> mark_all b following rest mark changed
     )
 
-// Mark what is left as light, and return whether one of these returns.
-let lighten : bytes -> u32 -> u32 -> bool -> bool :=
-  | b reached k returns -> match k with
-    | _ when k = reached -> returns
+// What the block needs that needs least of those that return, or `all`.
+let fewest : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n      := flow.nth b reached k;
+      let mark   := mark_of b n;
+      let leaves := match flow.ending b n |> code.finish b with
+        | words.return   -> mark < found
+        | words.tail     -> mark < found
+        | words.tail_ref -> mark < found
+        | _              -> false;
+      match leaves with
+        | true  -> fewest b reached (k + 1) mark
+        | false -> fewest b reached (k + 1) found
+    )
+
+// Mark each block as light if the registers up to this one are enough for it.
+let lighten : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached early k -> match k with
+    | _ when k = reached -> 0
     | _ -> (
       let n := flow.nth b reached k;
-      match mark_of b n with
-        | 0 -> (
-          let _      := set b n light;
-          let leaves := match flow.ending b n |> code.finish b with
-            | words.return   -> true
-            | words.tail     -> true
-            | words.tail_ref -> true
-            | _              -> returns;
-          lighten b reached (k + 1) leaves
-        )
-        | _ -> lighten b reached (k + 1) returns
+      let _ := match early < mark_of b n with
+        | true  -> set b n heavy
+        | false -> set b n light;
+      lighten b reached early (k + 1)
     )
 
 // The heavy targets of light blocks open the frame. Return whether at least one opens it

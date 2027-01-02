@@ -360,7 +360,13 @@ Where a block transfers multiple stream bytes with only pure compute between the
 [rooms.lyr](rooms.lyr) defers updating `r14` for `enter`/`leave` until calls, `room` reads, or returns (assuming balanced functions, as in C0; otherwise updated eagerly). Leaf functions never touch `r14`; `enter` checks bounds only if a higher bound wasn't already checked on the path, merging subtraction when a call or `room` follows.
 
 [framing.lyr](../../machine/framing.lyr) can delay the frame until a block needs it. A path that returns
-before that point skips the pushes, the pops and the slots. An edge that fills
+before that point skips the pushes, the pops and the slots. If every way out needs registers
+that a call keeps, the entry pushes the first ones, up to the last one of the way out that
+needs the fewest. The other pushes and the slots follow where a block needs more, and a
+way out pops what is there. So the short way of `probe` in
+[early_saves.coda](../../../tests/compiler/coda/graph/modules/early_saves.coda) has one push
+and one pop in place of five each and two changes of `rsp`. A short way that
+needs a slot or a call still has the whole frame. An edge that fills
 a saved register or a slot of an opening block opens the frame before its moves. So does an
 edge into a block that can also be reached with the frame already open, as the first block
 of a [loop on the cold side](../../../tests/compiler/coda/graph/modules/late_loops.coda). This changes neither the maximum frame size nor the checks on

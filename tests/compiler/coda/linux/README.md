@@ -27,6 +27,14 @@ The longer one needs a retry. For input B, the load at 66 × 4 yields `*`.
 Leaving the address marked as deferred across the retry scales the index
 twice and reads 64 at 1056, producing `BB` in the altered lowerer.
 
+In [early_saves.coda](../graph/modules/early_saves.coda) the short ways of four functions
+need one or two registers that a call keeps, and the others all of them and slots. The rest of
+the [frame](../../../../coda/arch/x64/README.md#room) opens in a block (`probe`), on an edge that fills
+its registers and in front of a call of itself (`again`), on two edges into a loop (`joined`)
+and behind a loop (`around`). `kept` has values in all these registers while it calls them
+both ways. A lowerer that does not count the register of a short way leaves it changed
+there, so the sum is wrong and `checks` traps.
+
 The file of a target also says what starts a program. For another processor that is
 QEMU from the package `qemu-user-static` of Debian or Ubuntu, with the program as its
 argument. The suite finds QEMU on the
