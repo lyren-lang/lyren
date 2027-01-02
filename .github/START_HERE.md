@@ -96,13 +96,14 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
   Run `./x cli_tests` on Linux for the split versions of
   [MEM.PLACE.441–443](../lyren/.x/tests/ownership/places/grants.lyr)
   in [mixed.lyr](../lyren/build/tests/mixed.lyr). The [client](../lyren/build/tests/grants/app/owned.lyr)
-  can pass an option, a fresh `payload (u32 1)` or a record holding a
-  box directly to `enter`. Before the move, cancellation closes the stream
-  first. After the move the payload drops first on all three exits.
-  Next, in the direct case try `let p := payload (u32 1); let s := enter p;`.
-  The named input still gives N31. Check the cleanup that
-  [follow_owner](../lyren/elaborate/owned_locals.lyr) plans for `p` before
-  the checker resolves the generic call.
+  can pass an option, a fresh payload or a named payload to `enter`.
+  Before `enter`, cancellation or failure drops only the payload, even
+  with a move to another name after a pause. Once the stream owns it,
+  cancellation closes the stream first. After the buffer moves out, the
+  payload drops first on all three exits.
+  Next, in the named case change `let s := enter p;` to
+  `let s := p |> enter;`. Both `new u32` and a record holding a box
+  still give N31 at `s.buffer`. Check the plan for the pipeline result.
 - [Nested fields in destructors](../lyren/elaborate/owned_paths.md#moving-a-field)
   follow [chapter 26](../lyren/.x/spec/26-destruction.md#the-checked-interface).
   After `./x boot`, [replay](../lyren/.x/tests/reproduce.md)

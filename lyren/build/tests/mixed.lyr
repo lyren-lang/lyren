@@ -348,23 +348,37 @@ let split_pauses : u32 -> u32 -> u32 -> u32 :=
 // whose fields own storage. Only the first goes through some.
 let owned_buffers : u32 -> u32 -> u32 :=
   | driver work -> (
-    let _      := owned_pauses driver (copy_fixture work "grants" "owned buffer");
-    let direct := copy_fixture work "grants" "direct buffer";
-    let _ := edit direct "app/owned.lyr" "some (payload (u32 1))" "payload (u32 1)";
-    let _ := owned_pauses driver direct;
-    let record := copy_fixture work "grants" "record buffer";
-    let path   := "app/owned.lyr";
+    let _ := owned_pauses driver (copy_fixture work "grants" "owned buffer") false;
+    let _ := bare_buffers driver work false;
+    bare_buffers driver work true
+  )
+
+let bare_buffers : u32 -> u32 -> bool -> u32 :=
+  | driver work named -> (
+    let (simple, fields) := match named with
+      | true  -> ("named buffer", "named record")
+      | false -> ("direct buffer", "record buffer");
+    let path  := "app/owned.lyr";
+    let old   := "let s := enter (some (payload (u32 1)))";
+    let input := match named with
+      | true  -> "let p := payload (u32 1);\n    let s := enter p"
+      | false -> "let s := enter (payload (u32 1))";
+    let direct := copy_fixture work "grants" simple;
+    let _      := edit direct path old input;
+    let _      := owned_pauses driver direct named;
+    let record := copy_fixture work "grants" fields;
+    let _      := edit record path old input;
     let _      := edit record path "option.(some)" "mem.(box)";
     let _      := edit record path "new u32" "(data : box u32, tag : u32)";
-    let _      := edit record path "some (payload (u32 1))"
+    let _      := edit record path "payload (u32 1)"
       "payload (data := box (u32 1), tag := u32 2)";
-    owned_pauses driver record
+    owned_pauses driver record named
   )
 
 // Before the move the stream closes first, then releases its buffer.
 // After the move the later binding drops the payload before the stream.
-let owned_pauses : u32 -> u32 -> u32 :=
-  | driver dir -> (
+let owned_pauses : u32 -> u32 -> bool -> u32 :=
+  | driver dir named -> (
     let source := "kit/files.lyr";
     let path   := "app/owned.lyr";
     let _      := generic_stream dir "a -> stream a";
@@ -376,7 +390,19 @@ let owned_pauses : u32 -> u32 -> u32 :=
     let joined := cat (file kit) select end;
     let pad    := split_pad 0;
     let _      := save kit (append (file kit) pad);
-    let _      := owned_exit driver dir joined pad
+    let _      := match named with
+      | false -> 0
+      | true  -> (
+        let handoff := "give_turn (); let q := p; let s := enter q";
+        let _       := edit dir path "let s := enter p" handoff;
+        let _       := owned_exit driver dir joined pad "payload\nreturned\nvalue 9\n";
+        let _       := edit dir path "u32 9" "give_turn (); u32 9";
+        let _       := owned_exit driver dir joined pad
+          "before\nclosed\npayload\nreturned\nvalue 9\n";
+        let _ := edit dir path "give_turn (); u32 9" "u32 9";
+        edit dir path handoff "let s := enter p"
+      );
+    let _ := owned_exit driver dir joined pad
       "before\nclosed\npayload\nreturned\nvalue 9\n";
     let _ := edit dir path "u32 9" "give_turn (); u32 9";
     let _ := owned_exit driver dir joined pad
@@ -384,13 +410,25 @@ let owned_pauses : u32 -> u32 -> u32 :=
     let _ := edit dir path "u32 9" "give_turn (); give_turn (); u32 9";
     let _ := owned_exit driver dir joined pad
       "before\nafter\nresumed\npayload\nclosed\nreturned\nvalue 3\n";
-    let _ := edit dir path "log \"resumed\"" "fail (u32 8)";
     let _ := edit dir path "let result := (" "let result := with attempt ((";
-    let _ := edit dir path ").await;"        ").await);";
+    let _ := edit dir path ").await;" ").await);";
+    let _ := match named with
+      | false -> 0
+      | true  -> (
+        let early := "give_turn (); fail (u32 6); let s := enter p";
+        let _     := edit dir path "let s := enter p" early;
+        let _     := owned_exit driver dir joined pad
+          "payload\nreturned\nvalue err (inr 6)\n";
+        edit dir path early "let s := enter p"
+      );
+    let _ := edit dir path "log \"resumed\"" "fail (u32 8)";
     let _ := owned_exit driver dir joined pad
       "before\nafter\npayload\nclosed\nreturned\nvalue err (inr 8)\n";
-    let _ := edit dir source "\"buffer\"" "\"spare\"";
-    refuses driver dir "\ttest\t//app:main" "app/main.lyr:28:18  error[N30]"
+    let _  := edit dir source "\"buffer\"" "\"spare\"";
+    let at := match named with
+      | true  -> "app/main.lyr:29:18  error[N30]"
+      | false -> "app/main.lyr:28:18  error[N30]";
+    refuses driver dir "\ttest\t//app:main" at
   )
 
 // The interpreter reads a single unit. Force a cut for the native run.

@@ -502,8 +502,18 @@ instance does not take it. This path requires a declared function, one
 explicit argument and a result that is not a function. There is no later
 argument that could fail before the callee takes ownership.
 
-Cancelling at the first pause runs the stream destructor before the
-payload in its buffer. Once the buffer moves to a later binding, that
+For `let p := payload (u32 1); let s := enter p;`, the caller must
+still drop `p` if it fails or is cancelled before the call. The
+[local plan](owned_discards.lyr) recognizes a unary declaration with a
+type parameter as its input, unless a local could hide the declaration.
+It keeps the owner on the unwind stack and leaves the call's cleanup
+fact for the result. The checked use moves the owner or borrows it, as in
+[`take {a := ref payload} p`](../../tests/soundness/ownership/destructor_generic_move_twin.lyr).
+A move to a second name after a pause continues the plan at that binding
+for both a `new` type and a record.
+
+Cancelling at the first pause after `enter` runs the stream destructor
+before the payload in its buffer. Once the buffer moves to a later binding, that
 binding ends first on cancellation, return or failure. The
 [package test](../build/tests/mixed.lyr) checks both orders in the
 interpreter and in a separately compiled native program.
