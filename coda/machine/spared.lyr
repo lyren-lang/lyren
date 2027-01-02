@@ -1,0 +1,158 @@
+// The registers that a call leaves alone although it may change them. Without more a call
+// may change every register up to `last_free` and each wide one. Two sources know more about
+// the target of a direct call:
+//
+//   leaving.lyr of x86-64   what the code of the target changes, once it is there, if
+//                           `bank.spares` is set
+//   clobbers.lyr            on all other processors whether the target and all that it calls
+//                           have nothing to do with floats and vectors. Then the call leaves
+//                           each wide register alone, and still no register for words
+//
+// A set has one range of spots for words in its lower byte and one for wide registers in
+// the byte above. The low half of a byte is the first spot of the range and the upper
+// half the last one, where 1 stands for the first wide register. An empty range is 15, and
+// one with all registers of its kind is 240, however many there are. Any other one needs a
+// processor with at most 15 of a kind.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.cells
+
+let env.package.graph.marks
+
+let env.package.graph.names
+
+let env.package.arch.bank
+
+let env.package.machine.clobbers
+
+let env.package.machine.pairs
+
+let env.package.machine.seats
+
+let env.package.machine.tables
+
+let {pub} empty := 15
+
+// All of them, which goes from 0 to 15.
+let {pub} full       := 240
+
+let {pub} nothing    := 15 + 256 * empty
+
+let {pub} everything := 240 + 256 * full
+
+// A range from one spot to another one, which is empty if that comes first.
+let {pub} range : u32 -> u32 -> u32 :=
+  | from to -> match to < from with
+    | true  -> empty
+    | false -> from + 16 * to
+
+// How many spots a range has.
+let {pub} length : u32 -> u32 :=
+  | range -> match range with
+    | _ when range = empty -> 0
+    | _                    -> range / 16 + 1 - range % 16
+
+// Whether a range has spot n.
+let {pub} has : u32 -> u32 -> bool :=
+  | range n -> match range with
+    | _ when range = full   -> true
+    | _ when n < range % 16 -> false
+    | _                     -> n < range / 16 + 1
+
+// What two calls leave alone.
+let {pub} both : u32 -> u32 -> u32 :=
+  | x y -> match y with
+    | _ when x = y -> x
+    | _ -> both_ranges (x % 256) (y % 256) + 256 * both_ranges (x / 256) (y / 256)
+
+let both_ranges : u32 -> u32 -> u32 :=
+  | x y -> (
+    let from := match x % 16 < y % 16 with
+      | true  -> y % 16
+      | false -> x % 16;
+    let to := match x / 16 < y / 16 with
+      | true  -> x / 16
+      | false -> y / 16;
+    range from to
+  )
+
+// The row of a name has one number for this: until the function has its code, one below
+// `known`, see callees.lyr, and then `known` and its set.
+let known := 2147483648
+
+let {pub} learn : bytes -> u32 -> u32 -> u32 :=
+  | b f set -> names.set_values b f (known + set)
+
+// What the code of function f leaves alone, or nothing without code. That includes what the
+// caller does to pass the operands and to take the results.
+let {pub} by : bytes -> u32 -> u32 :=
+  | b f -> match names.values b f with
+    | n when n < known -> nothing
+    | n                -> n - known
+
+// The same for the call that stands here. A function with pairs clears the upper half of
+// every wide register in front of a call, so none of those can stay.
+let {pub} by_call : bytes -> u32 -> u32 :=
+  | b at -> (
+    let f   := cells.load b (at + 2);
+    let set := match bank.spares with
+      | true  -> by b f
+      | false -> match clobbers.is_wide_free b f with
+        | true  -> empty + 256 * full
+        | false -> nothing;
+    match pairs.are_there b with
+      | true  -> set % 256 + 256 * empty
+      | false -> set
+  )
+
+// Whether a call leaves every register for a value of this kind alone. Then the value asks
+// for no more than one that lives across no call.
+let {pub} leaves_all : bytes -> u32 -> u32 -> bool :=
+  | b v set -> range_of b v set = full
+
+// The range for each value that lives across a call: what all those calls leave alone among
+// the registers of its kind.
+let row : u32 -> u32 :=
+  | v -> tables.spared + v
+
+// The value lives across a call that leaves this set alone. It is the first one that
+// anybody finds, or one more.
+let {pub} start : bytes -> u32 -> u32 -> u32 :=
+  | b v set -> match bank.spares with
+    | false -> 0
+    | true  -> put (b, row v, range_of b v set)
+
+let {pub} narrow : bytes -> u32 -> u32 -> u32 :=
+  | b v set -> match bank.spares with
+    | false -> 0
+    | true  -> put (b, row v, both_ranges (get (b, row v)) (range_of b v set))
+
+let range_of : bytes -> u32 -> u32 -> u32 :=
+  | b v set -> match marks.kind b v |> seats.is_wide with
+    | false -> set % 256
+    | true  -> set / 256
+
+// The first spot and the last one that the calls leave alone for a value across them. The
+// first one comes behind the last one if there is none.
+let {pub} spots : bytes -> u32 -> (u32, u32) :=
+  | b v -> match bank.spares with
+    | false -> (1, 0)
+    | true  -> (
+      let it := get (b, row v);
+      (over b v + it % 16, over b v + it / 16)
+    )
+
+// How many spots stand in front of the first one for a value of this kind.
+let over : bytes -> u32 -> u32 :=
+  | b v -> match marks.kind b v |> seats.is_wide with
+    | false -> 0
+    | true  -> bank.first_wide - 1
+
+// Whether a value across calls can stay in this register.
+let {pub} keeps : bytes -> u32 -> u32 -> bool :=
+  | b v spot -> match spot with
+    | _ when spot - bank.first_kept < bank.last_kept - bank.first_kept + 1 -> true
+    | _ -> match bank.spares with
+      | false -> false
+      | true  -> spot - over b v |> has (get (b, row v))

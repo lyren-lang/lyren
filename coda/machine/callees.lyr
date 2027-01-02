@@ -1,0 +1,138 @@
+// The order in which the functions of a module get their code. A caller learns from the
+// code of a function which registers that leaves alone, see spared.lyr. So each function
+// comes behind those that it calls by their names, as far as there is such an order.
+// Among functions that call each other in a circle, one that the search met first comes
+// behind the others.
+//
+// A processor that does not ask for this takes the functions as they stand in the module.
+// The others have the next one in the row of each name until the function has its code.
+// Those rows go from one run to the next one, so this is found only once.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.imports
+
+let env.package.arch.bank
+
+// What the row of a name has at first: nothing, or that the search has met the function.
+// No function stands at such a place. An import gets no code, so it has the second one
+// for good.
+let unseen := 0
+
+let met    := 1
+
+// The place of the function that comes behind the one that stands here. This is known
+// until that has its code. In the module `next` follows it.
+let {pub} after : bytes -> u32 -> u32 -> u32 :=
+  | b at next -> match bank.spares with
+    | false -> next
+    | true  -> names.values b (cells.load b at)
+
+// Choose the order and return the place of the first function. Nothing needs the bytes
+// from `free` on, where this takes eight for each name and eight more.
+let {pub} arrange : bytes -> u32 -> u32 :=
+  | b free -> match bank.spares with
+    | false -> imports.stop b
+    | true  -> (
+      let _ := forget b (names.count b);
+      let _ := cells.store4 b free 0;
+      let _ := each b free 0 (names.count b);
+      cells.load4 b (free + 4)
+    )
+
+let forget : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let f := left - 1;
+      let _ := match names.code b f |> code.is_import b with
+        | true  -> names.set_values b f met
+        | false -> names.set_values b f unseen;
+      forget b f
+    )
+
+let each : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b free f count -> match f with
+    | _ when f = count -> 0
+    | _ -> (
+      let _ := match names.values b f with
+        | 0 -> (
+          let (left, at) := enter b f;
+          search b free (free + 8) f left at
+        )
+        | _ -> 0;
+      each b free (f + 1) count
+    )
+
+// How many blocks the function has and where the first instruction of it stands.
+let enter : bytes -> u32 -> (u32, u32) :=
+  | b f -> (
+    let _    := names.set_values b f met;
+    let list := names.code b f |> code.blocks b;
+    (cells.load b list, code.after_list b (list + 2))
+  )
+
+// Go on with function f at an instruction. So many of its blocks are not over. Each of the
+// functions below waits for the one above it, with its name, its blocks and the place where
+// it goes on.
+let search : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b free top f left at -> match left with
+    | 0 -> (
+      let _ := append b free f;
+      match top with
+        | _ when top = free + 8 -> 0
+        | _ -> (
+          let both := cells.load4 b (top - 8);
+          let next := cells.load4 b (top - 4);
+          search b free (top - 8) (both % 65536) (both / 65536) next
+        )
+    )
+    | _ -> (
+      let (g, rest, next) := find b f left at;
+      match names.values b g with
+        | 0 -> (
+          let _ := cells.store4 b top (f + 65536 * rest);
+          let _ := cells.store4 b (top + 4) next;
+          let (count, first) := enter b g;
+          search b free (top + 8) g count first
+        )
+        | _ -> search b free top f rest next
+    )
+
+// The next function that f calls from here on, or f itself at the end of a block without
+// one, then the blocks that are not over and the instruction behind that.
+let find : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b f left from -> (
+    let at   := code.next_open b from;
+    let next := code.after     b at;
+    match code.operation b at with
+      | 21 -> (cells.load b (at + 2), left, next)
+      | op when next = at -> (
+        let more := match left with
+          | 1 -> 0
+          | _ -> code.after_ending b at |> code.after_list b;
+        match op with
+          | 25 -> (cells.load b (at + 2), left - 1, more)
+          | _  -> (f, left - 1, more)
+      )
+      | _                 -> (f, left, next)
+  )
+
+// The function that came last gets its next one. This one may be the last of all.
+let append : bytes -> u32 -> u32 -> u32 :=
+  | b free f -> (
+    let at := names.code b f;
+    let _  := match cells.load4 b free with
+      | 0    -> cells.store4 b (free + 4) at
+      | last -> names.set_values b (last - 1) at;
+    let _ := cells.load4 b places.code_end |> names.set_values b f;
+    cells.store4 b free (f + 1)
+  )

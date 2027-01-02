@@ -1,0 +1,128 @@
+// Which registers a function leaves alone, for those that call it. touched.lyr has what its
+// own instructions name. A call changes what the code of its target does. If that is not
+// known, as for an import, a reference, a thread or a function that has no code yet, and
+// also for every routine of the program, then it changes all registers. Only a function
+// that calls itself asks for no more: whatever one of its activations changes, its own code
+// does, or that of a target which counts already.
+//
+// No call leaves rax, rcx and rdx alone. Products, divisions and shifts take these, and
+// products.lyr forgets at each call what lives there.
+//
+// Nobody goes on behind a trap. So a block that ends with one can change what it wants, such
+// as all registers on the way through a routine that reports an error. What all blocks have
+// changed before is set aside for the time of this one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.arch.bank
+
+let env.package.arch.touched
+
+let env.package.machine.passing
+
+let env.package.machine.spared
+
+let env.package.machine.tables
+
+// The bytes of all registers, and right behind them the set of the calls and whether one of
+// them has an unknown target.
+let length := 40
+
+// A function begins. Its code can be written more than once, and all that counts.
+let {pub} begin : bytes -> u32 :=
+  | b -> (
+    let _ := cells.clear b tables.touched (tables.touched + length);
+    cells.store4 b tables.through spared.everything
+  )
+
+let aside := tables.touched_aside
+
+// The block with this ending begins, and it is over.
+let {pub} start_block : bytes -> u32 -> u32 :=
+  | b last -> match is_final b last with
+    | false -> 0
+    | true  -> cells.copy b tables.touched (tables.touched + length) aside
+
+let {pub} end_block : bytes -> u32 -> u32 :=
+  | b last -> match is_final b last with
+    | false -> 0
+    | true  -> cells.copy b aside (aside + length) tables.touched
+
+let is_final : bytes -> u32 -> bool :=
+  | b last -> match code.operation b last with
+    | 26 -> true
+    | _  -> false
+
+// Function f runs here, in a call or in the place of this one.
+let {pub} by : bytes -> u32 -> u32 :=
+  | b f -> match cells.load b places.at_function with
+    | g when g = f -> 0
+    | _ -> spared.by b f |> spared.both (cells.load4 b tables.through)
+      |> cells.store4 b tables.through
+
+// The function at this place has its code. What its inputs and results take is the
+// matter of the caller, but then that does not have to look.
+let {pub} finish : bytes -> u32 -> u32 :=
+  | b at -> (
+    let inputs  := code.inputs  b at |> taken_by b;
+    let results := code.results b at |> taken_by b;
+    let words   := most (inputs % 256) (results % 256) |> most first_left;
+    let wides   := most (inputs / 256) (results / 256);
+    let longest := longest_from b 0 (words + 1) bank.last_free 0 spared.empty;
+    let others  :=
+      longest_from b (bank.first_wide - 1) (wides + 1) bank.wides 0 spared.empty;
+    let wide := match spared.length others with
+      | n when n = bank.wides -> spared.full
+      | _                     -> others;
+    let all := spared.both (longest + 256 * wide) (cells.load4 b tables.through);
+    let set := match get (b, tables.unknown) with
+      | 0 -> all
+      | _ -> spared.nothing;
+    spared.learn b (cells.load b at) set
+  )
+
+// rax, rcx and rdx have the first spots.
+let first_left := 3
+
+let most : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> y
+    | false -> x
+
+// How many registers for words the values of a list of types take and, 256 times, how many
+// wide ones.
+let taken_by : bytes -> u32 -> u32 :=
+  | b list -> types b (list + 2) (code.after_list b list) passing.nothing
+
+let types : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop taken -> match at with
+    | _ when at = stop -> taken % 65536
+    | _ -> (
+      let (_, more) := passing.of_type b at taken;
+      types b (at + 2) stop more
+    )
+
+// The longest range of registers from n up to the last one that the code does not name. So
+// many of them stand right in front of n.
+let longest_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b over n last run found -> match last < n with
+    | true  -> found
+    | false -> match get (b, place (over + n)) with
+      | 0 -> (
+        let now := match spared.length found < run + 1 with
+          | true  -> spared.range (n - run) n
+          | false -> found;
+        longest_from b over (n + 1) last (run + 1) now
+      )
+      | _ -> longest_from b over (n + 1) last 0 found
+
+let place : u32 -> u32 :=
+  | spot -> match spot < bank.first_wide with
+    | true  -> tables.touched + bank.register_of spot
+    | false -> tables.touched + touched.first_wide + spot - bank.first_wide

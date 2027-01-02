@@ -17,19 +17,23 @@ let env.package.arch.forms
 
 let env.package.arch.layout
 
+let env.package.arch.touched
+
 let env.package.arch.vex
 
-let {pub} rax   := 0
+let {pub} env.package.arch.codes.(float_at_most, float_equal, float_less)
 
-let {pub} rcx   := 1
+let {pub} env.package.arch.codes.(left, right, signed_right)
 
-let {pub} rdx   := 2
+let {pub} env.package.arch.codes.(
+  above, at_most, below, carry, different, equal, greater
+)
 
-let {pub} stack := 4
+let {pub} env.package.arch.codes.(
+  less, mirrored, negative, no_overflow, not_below, opposite
+)
 
-let {pub} rsi   := 6
-
-let {pub} rdi   := 7
+let {pub} env.package.arch.codes.(rax, rcx, rdi, rdx, rsi, stack)
 
 // Write the low bytes. The next instruction can overwrite the rest of the word.
 let some_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -80,6 +84,13 @@ let two : u32 -> u32 -> u32 :=
   | r x -> 192 + 8 * (r % 8) + x % 8
 
 let on_two : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op type r x to -> touched.word b r to |> on_one b op type r x
+
+// The same where r is no register but tells what to do with x. Then without telling.
+let on_one : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op type r x to -> touched.word b x to |> untold b op type r x
+
+let untold : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b op type r x to -> opcode b (prefix_of type r x) op to |> byte b (two r x)
 
 // A number whose sign fills the bytes above its lowest one takes only that.
@@ -98,8 +109,11 @@ let {pub} place := (
 )
 
 let {pub} on_place : bytes -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
+  | b op type r it to -> touched.word b r to |> on_it b op type r it
+
+let on_it : bytes -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
   | b op type r it to -> match it with
-    | register x -> on_two b op type r x to
+    | register x -> on_one b op type r x to
     | at (x, n)  ->
       own_copy b op x n to |> opcode b (prefix_of type r x) op |> beside b r x n
     | indexed (x, y, k, n) ->
@@ -180,12 +194,12 @@ let beneath : bytes -> u32 -> u32 -> u32 -> u32 :=
 // byte on eax or rax. For imul the row is a register and must stay explicit.
 let {pub} on_number : bytes -> u32 -> u32 -> u32 -> place -> u32 -> u32 -> u32 :=
   | b op type r it n to -> match is_short n with
-      | true  -> on_place b (op + 2) type r it to |> byte b n
+      | true  -> on_it b (op + 2) type r it to |> byte b n
       | false -> match it with
         | register x -> match op with
           | 129 when x = rax -> opcode b (prefix_of type 0 0) (5 + 8 * r) to |> word b n
-          | _                -> on_two b op type r x to |> word b n
-        | _          -> on_place b op type r it to |> word b n
+          | _                -> on_one b op type r x to |> word b n
+        | _          -> on_it b op type r it to |> word b n
 
 // `op x, y` puts the result into x. A comparison only sets the flags.
 let {pub} operation : bytes -> words.arithmetic -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -236,7 +250,7 @@ let comparison := 7
 
 // `imul d, [place], #n`.
 let {pub} multiply_number : bytes -> u32 -> u32 -> place -> u32 -> u32 -> u32 :=
-  | b type d it n to -> on_number b 105 type d it n to
+  | b type d it n to -> touched.word b d to |> on_number b 105 type d it n
 
 // `cmp x, y`, and `cmp x, #n`.
 let {pub} compare : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -252,49 +266,44 @@ let {pub} compare_zero : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b type x to -> on_two b 133 type x x to
 
 // Shifts take a literal below the width, or the low byte of rcx modulo the width.
-let {pub} left         := 4
-
-let {pub} right        := 5
-
-let {pub} signed_right := 7
-
 let {pub} shift_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b way type x n to -> match n with
     | 0 -> to
-    | 1 -> on_two b 209 type way x to
-    | _ -> on_two b 193 type way x to |> byte b n
+    | 1 -> on_one b 209 type way x to
+    | _ -> on_one b 193 type way x to |> byte b n
 
 let {pub} shift : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b way type x to -> on_two b 211 type way x to
+  | b way type x to -> on_one b 211 type way x to
 
 // Divide rdx:rax into quotient rax and remainder rdx. Zero divisors and
 // quotient overflow fault.
 let {pub} divide : bytes -> u32 -> place -> u32 -> u32 :=
-  | b type it to -> on_place b 247 type 6 it to
+  | b type it to -> on_it b 247 type 6 it to
 
 // Multiply rax by an operand into rdx:rax.
 let {pub} multiply_whole : bytes -> place -> u32 -> u32 :=
-  | b it to -> on_place b 247 1 4 it to
+  | b it to -> on_it b 247 1 4 it to
 
 let {pub} divide_signed : bytes -> u32 -> place -> u32 -> u32 :=
-  | b type it to -> on_place b 247 type 7 it to
+  | b type it to -> on_it b 247 type 7 it to
 
 // `cdq` and `cqo` fill rdx with the sign of rax.
 let {pub} spread_sign : bytes -> u32 -> u32 -> u32 :=
   | b type to -> opcode b (prefix_of type 0 0) 153 to
 
 let {pub} step_by_one : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b type d way to -> on_two b 255 type way d to
+  | b type d way to -> on_one b 255 type way d to
 
 let {pub} negate : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b type x to -> on_two b 247 type 3 x to
+  | b type x to -> on_one b 247 type 3 x to
 
 let {pub} move : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type d x to -> on_two b 137 type x d to
 
 // Reverse the bytes of a register. Type 1 is 64 bits, type 0 is 32 bits.
 let {pub} swap_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b type r to -> opcode b (prefix_of type 0 r) (long + 200 + r % 8) to
+  | b type r to ->
+    touched.word b r to |> opcode b (prefix_of type 0 r) (long + 200 + r % 8)
 
 // `movsxd d, [place]` copies the sign into the upper half.
 let {pub} with_sign : bytes -> u32 -> place -> u32 -> u32 :=
@@ -302,7 +311,9 @@ let {pub} with_sign : bytes -> u32 -> place -> u32 -> u32 :=
 
 // Only the lowest 8 or 16 bits of x.
 let {pub} low_byte : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b d x to -> opcode b (byte_prefix x d x) (long + 182) to |> byte b (two d x)
+  | b d x to -> touched.word b d to
+    |> opcode b (byte_prefix x d x) (long + 182)
+    |> byte b (two d x)
 
 let {pub} low_half : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b d x to -> load_two_bytes b d (register x) to
@@ -324,42 +335,9 @@ let {pub} sum_scaled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let {pub} sum_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type d x n to -> sum_at b type d (at (x, n)) to
 
-// The conditions after a comparison of x and y.
-let {pub} equal       := 4
-
-let {pub} different   := 5
-
-let {pub} below       := 2
-
-let {pub} not_below   := 3
-
-let {pub} above       := 7
-
-let {pub} less        := 12
-
-let {pub} greater     := 15
-
-let {pub} at_most     := 14
-
-let {pub} no_overflow := 1
-
-let {pub} carry       := 2
-
-let {pub} negative    := 8
-
-// The condition for the same operands in the other order.
-let {pub} mirrored : u32 -> u32 :=
-  | condition -> match condition with
-    | 2  -> above
-    | 12 -> greater
-    | _  -> condition
-
-let {pub} opposite : u32 -> u32 :=
-  | condition -> condition + 1 - 2 * (condition % 2)
-
 // `bt r, 0`, which makes the lowest bit the carry flag, and `add d, it` or `adc d, it`.
 let {pub} bit_into_flag : bytes -> u32 -> u32 -> u32 :=
-  | b r to -> on_two b (long + 186) 0 4 r to |> byte b 0
+  | b r to -> on_one b (long + 186) 0 4 r to |> byte b 0
 
 let {pub} add_with_flag : bytes -> bool -> u32 -> place -> u32 -> u32 :=
   | b is_zero d it to -> match is_zero with
@@ -378,10 +356,13 @@ let {pub} literal : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b d low high to -> match high with
     | 0 -> match low with
       | 0 -> operation b words.xor 0 d d to
-      | _ -> opcode b (prefix_of 0 0 d) (184 + d % 8) to |> word b low
-    | 4294967295 when 2147483647 < low -> on_two b 199 1 0 d to |> word b low
-    | _ ->
-      opcode b (prefix_of 1 0 d) (184 + d % 8) to |> word b low |> word b high
+      | _ ->
+        opcode b (prefix_of 0 0 d) (184 + d % 8) (touched.word b d to) |> word b low
+    | 4294967295 when 2147483647 < low -> on_one b 199 1 0 d to |> word b low
+    | _ -> touched.word b d to
+      |> opcode b (prefix_of 1 0 d) (184 + d % 8)
+      |> word b low
+      |> word b high
 
 let {pub} load : bytes -> u32 -> u32 -> place -> u32 -> u32 :=
   | b type d it to -> on_place b 139 type d it to
@@ -409,10 +390,10 @@ let {pub} store_byte : bytes -> u32 -> place -> u32 -> u32 :=
 // The four bytes of a number, and with 64 bits its sign in the four above them. Then
 // its lowest byte.
 let {pub} store_number : bytes -> u32 -> u32 -> place -> u32 -> u32 :=
-  | b type n it to -> on_place b 199 type 0 it to |> word b n
+  | b type n it to -> on_it b 199 type 0 it to |> word b n
 
 let {pub} store_byte_number : bytes -> u32 -> place -> u32 -> u32 :=
-  | b n it to -> on_place b 198 0 0 it to |> byte b n
+  | b n it to -> on_it b 198 0 0 it to |> byte b n
 
 // The two lowest bytes of a register, and those of a number. A byte in front of the
 // instruction asks for this width. They are not called store_half, since suite 72 takes
@@ -423,14 +404,14 @@ let {pub} store_two_bytes : bytes -> u32 -> place -> u32 -> u32 :=
   | b x it to -> byte b half_width to |> on_place b 137 0 x it
 
 let {pub} store_two_bytes_number : bytes -> u32 -> place -> u32 -> u32 :=
-  | b n it to -> byte b half_width to |> on_place b 199 0 0 it |> some_bytes b n 2
+  | b n it to -> byte b half_width to |> on_it b 199 0 0 it |> some_bytes b n 2
 
 // `test byte [place], #n` sets the flags of `n and` the lowest byte there.
 let {pub} test_byte : bytes -> place -> u32 -> u32 -> u32 :=
   | b it n to -> (
     let next := match it with
       | register x -> opcode b (byte_prefix x 0 x) 246 to |> byte b (two 0 x)
-      | _          -> on_place b 246 0 0 it to;
+      | _          -> on_it b 246 0 0 it to;
     byte b n next
   )
 
@@ -438,10 +419,10 @@ let {pub} test_byte : bytes -> place -> u32 -> u32 -> u32 :=
 // first. They come from the address in rsi, or all are the lowest byte of rax. Both move
 // the addresses behind the last byte and leave a zero in rcx.
 let {pub} repeat_move : bytes -> u32 -> u32 :=
-  | b to -> some_bytes b 42227 2 to
+  | b to -> touched.word b rsi to |> touched.word b rdi |> some_bytes b 42227 2
 
 let {pub} repeat_store : bytes -> u32 -> u32 :=
-  | b to -> some_bytes b 43763 2 to
+  | b to -> touched.word b rdi to |> some_bytes b 43763 2
 
 // `cmp x, [place]`.
 let {pub} compare_with : bytes -> u32 -> u32 -> place -> u32 -> u32 :=
@@ -451,25 +432,32 @@ let {pub} push : bytes -> u32 -> u32 -> u32 :=
   | b x to -> opcode b (prefix_of 0 0 x) (80 + x % 8) to
 
 let {pub} pop : bytes -> u32 -> u32 -> u32 :=
-  | b x to -> opcode b (prefix_of 0 0 x) (88 + x % 8) to
+  | b x to -> touched.word b x to |> opcode b (prefix_of 0 0 x) (88 + x % 8)
 
 let {pub} push_from : bytes -> place -> u32 -> u32 :=
-  | b it to -> on_place b 255 0 6 it to
+  | b it to -> on_it b 255 0 6 it to
 
 let {pub} pop_into : bytes -> place -> u32 -> u32 :=
-  | b it to -> on_place b 143 0 0 it to
+  | b it to -> on_it b 143 0 0 it to
 
-// `call [place]` and `jmp [place]`, to the address that the place has.
+// `call [place]` and `jmp [place]`, to the address that the place has. Any function can
+// be there.
 let {pub} call_at : bytes -> place -> u32 -> u32 :=
-  | b it to -> on_place b 255 0 2 it to
+  | b it to -> touched.by_all b to |> on_it b 255 0 2 it
 
 let {pub} jump_at : bytes -> place -> u32 -> u32 :=
-  | b it to -> on_place b 255 0 4 it to
+  | b it to -> touched.by_all b to |> on_it b 255 0 4 it
+
+// `jmp x` to a place in the same function.
+let {pub} jump_within : bytes -> u32 -> u32 -> u32 :=
+  | b x to -> on_one b 255 0 4 x to
 
 // `lea d, [rip + ...]` without its last four bytes. They hold the distance from the place
 // behind them, as in a branch.
 let {pub} address : bytes -> u32 -> u32 -> u32 :=
-  | b d to -> opcode b (prefix_of 1 d 0) 141 to |> byte b (5 + 8 * (d % 8))
+  | b d to -> touched.word b d to
+    |> opcode b (prefix_of 1 d 0) 141
+    |> byte b (5 + 8 * (d % 8))
 
 let {pub} return : bytes -> u32 -> u32 :=
   | b to -> byte b 195 to
@@ -505,37 +493,50 @@ let whole := 102
 
 let on_float : bytes -> u32 -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
   | b prefix op wide r it to -> match is_new b with
-      | false -> byte b prefix to |> on_place b (long + op) wide r it
+      | false -> byte b prefix to |> old_form b op wide r it
       | true  -> (
         let s := number_of it |> vex.first_of prefix op r;
         three b (256 * prefix + op) wide r s it to
       )
 
+let old_form : bytes -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
+  | b op wide r it to -> (
+    let from := touched.floats b op r (number_of it) to;
+    match it with
+      | register x -> untold b (long + op) wide r x from
+      | _          -> on_it b (long + op) wide r it from
+  )
+
 // The same in the form that vex.lyr describes, with the first operand s, or 0 if it has
 // none.
 let {pub} three : bytes -> u32 -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
-  | b code wide r s it to -> extended b 1 (low_bits b code s) wide (code % 256) r it to
+  | b code wide r s it to ->
+    extended b 1 (low_bits b (coding b) code s) wide (code % 256) r it to
 
 // The same for an opcode of another list. All of these have a byte 102 in front.
 let {pub} three_of : bytes -> u32 -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
-  | b map op r s it to -> extended b map (low_bits b (256 * whole + op) s) 0 op r it to
+  | b map op r s it to ->
+    extended b map (low_bits b (coding b) (256 * whole + op) s) 0 op r it to
 
-let low_bits : bytes -> u32 -> u32 -> u32 :=
-  | b code s -> vex.low_bits (get (b, tables.coding)) code s
+let low_bits : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b way code s -> touched.operand b code s |> vex.low_bits way code
+
+let coding : bytes -> u32 :=
+  | b -> get (b, tables.coding)
 
 // The same on registers of 256 bits, whatever the function has otherwise.
 let {pub} across : bytes -> u32 -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
   | b map op r s it to ->
-    extended b map (vex.low_bits 2 (256 * whole + op) s) 0 op r it to
+    extended b map (low_bits b 2 (256 * whole + op) s) 0 op r it to
 
 let {pub} set_coding : bytes -> u32 -> u32 :=
   | b n -> put (b, tables.coding, n)
 
 let {pub} is_new : bytes -> bool :=
-  | b -> 0 < get (b, tables.coding)
+  | b -> 0 < coding b
 
 let {pub} is_double : bytes -> bool :=
-  | b -> get (b, tables.coding) = 2
+  | b -> coding b = 2
 
 // `vmovups [place], x` for 128 bits, whatever the function has otherwise.
 let {pub} store_lower : bytes -> u32 -> place -> u32 -> u32 :=
@@ -549,13 +550,14 @@ let {pub} clear_upper : bytes -> u32 -> u32 :=
 // The map says in which list the opcode is.
 let {pub} extended : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
   | b map low wide op r it to -> (
+    let told := touched.floats b (256 * (map - 1) + op) r (number_of it) to;
     let (base, from) := match it with
-      | register x           -> (x / 8, to)
-      | at (x, n)            -> (x / 8, own_copy b 0 x n to)
-      | indexed (x, y, _, n) -> (extended_base x y / 8, own_copy b 0 x n to)
-      | wrapped (x, y, _, _) -> (extended_base x y / 8, some_bytes b in_segment 2 to)
-      | fixed n              -> (0, own_copy b 0 16 n to)
-      | near _               -> (0, to);
+      | register x           -> (x / 8, told)
+      | at (x, n)            -> (x / 8, own_copy b 0 x n told)
+      | indexed (x, y, _, n) -> (extended_base x y / 8, own_copy b 0 x n told)
+      | wrapped (x, y, _, _) -> (extended_base x y / 8, some_bytes b in_segment 2 told)
+      | fixed n              -> (0, own_copy b 0 16 n told)
+      | near _               -> (0, told);
     let next := match map - 1 + base + wide with
       | 0 -> some_bytes b (vex.short r low op) 3 from
       | _ -> some_bytes b (vex.long map base wide r low op) 4 from;
@@ -579,7 +581,7 @@ let number_of : place -> u32 :=
 let {pub} packed : bytes -> u32 -> u32 -> place -> u32 -> u32 :=
   | b code r it to -> match code / 256 with
     | 0 when is_new b -> on_float b 0 code 0 r it to
-    | 0               -> on_place b (long + code) 0 r it to
+    | 0               -> old_form b code 0 r it to
     | _               -> on_float b (code / 256) (code % 256) 0 r it to
 
 // `movd x, y` and `movq x, y` take the bits of another register, and `movss` and `movsd`
@@ -608,14 +610,8 @@ let {pub} compute_float : bytes -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
 let {pub} other_width : bytes -> u32 -> u32 -> place -> u32 -> u32 :=
   | b type x it to -> on_float b (of_scalar type) 90 0 x it to
 
-// `cmpss x, y, relation` fills x with ones or zeros. None of these three relations holds
-// for a NaN.
-let {pub} float_equal   := 0
-
-let {pub} float_less    := 1
-
-let {pub} float_at_most := 2
-
+// `cmpss x, y, relation` fills x with ones or zeros. None of the three relations of
+// codes.lyr holds for a NaN.
 let {pub} relate_floats : bytes -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
   | b relation type x it to ->
     on_float b (of_scalar type) 194 0 x it to |> byte b relation
@@ -650,15 +646,15 @@ let {pub} word_of : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // `ldmxcsr [place]` says how floats are rounded.
 let {pub} load_control : bytes -> place -> u32 -> u32 :=
-  | b it to -> on_place b (long + 174) 0 2 it to
+  | b it to -> on_it b (long + 174) 0 2 it to
 
 // `stmxcsr [place]` keeps it there.
 let {pub} store_control : bytes -> place -> u32 -> u32 :=
-  | b it to -> on_place b (long + 174) 0 3 it to
+  | b it to -> on_it b (long + 174) 0 3 it to
 
 // `bts x, #n` sets bit n of 64.
 let {pub} set_bit : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b x n to -> on_two b (long + 186) 1 5 x to |> byte b n
+  | b x n to -> on_one b (long + 186) 1 5 x to |> byte b n
 
 let {pub} test_bit : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b mask index to -> on_two b (long + 163) 1 index mask to

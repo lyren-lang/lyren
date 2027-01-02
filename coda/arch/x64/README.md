@@ -109,6 +109,30 @@ result that takes the register of a call, whose lowering in turns has to equal t
 - **Division, zero-extension & flags:** [quotients.lyr](quotients.lyr) turns literal word division into 64-bit magic multiplication + remainder. `i32` values are zero-extended in registers and slots: [zeros.lyr](zeros.lyr) elides `extend_u`, `shr_u ≥ 32` elides `wrap`, a constant mask with a zero upper half also elides `wrap` when the result stays in the same register, and 8/16/32-bit `and` masks become zero-extending moves. [forms.lyr](forms.lyr) omits `test` before zero checks/switches/divisions after `add`/`sub`/`and`/`or`/`xor`/`inc`/`dec` (shifts by 0, `mul`, `lea`, `movzx` do not set `ZF`), and [moves.lyr](moves.lyr) carries that note across plain register moves that keep the tracked register when the comparison only asks equality or inequality; a cleared wrap keeps it on the same register for the i32 result. A `sub` of a literal that stays in its register waits for the jump of its block if the target only asks whether the new number is 0 and nobody reads it before ([latest.lyr](latest.lyr), [count_downs](../../../tests/compiler/coda/graph/modules/count_downs.coda)). So a loop that counts down ends with `dec` and `jne`.
 - **32-bit moves & memory-operand fusion:** [values.lyr](values.lyr)/[moves.lyr](moves.lyr) use 32-bit loads for `i32` (saving REX on low regs; [marks.lyr](../../graph/marks.lyr) stores the `i32` tag in the vector lane-mask bits; cycle-breaking temps and slot stores copy all 8 bytes). [fused.lyr](fused.lyr) folds a single-use load into `add`/`sub`(RHS)/`and`/`or`/`xor` across up to 3 independent word ops/literals (fused `mul` counts as 2; division/remainder/actions stop search) while preserving [actions.lyr](actions.lyr) distance, bounds, and fault behavior. A word that the instruction in front stored into its slot is taken from that register ([values.lyr](values.lyr)), and `imul` by a literal reads its factor from a slot. A load of 32 or 64 bits that only the switch at the end of the block reads, or only the comparison of that switch, is the memory operand of its `cmp` ([folds.lyr](folds.lyr)).
 
+### Registers that a function leaves alone
+
+A caller [may keep values](../../machine/README.md#what-a-call-leaves-alone) in `r8` to `r10`,
+`rsi`, `rdi` and `xmm0` to `xmm13` over a direct call if the callee leaves them alone.
+[touched.lyr](touched.lyr) and [leaving.lyr](leaving.lyr) find that out while the callee gets
+its code:
+
+- The [encoder](encoder.lyr) marks each register that an instruction names, whether that reads or
+  writes it. So a set can be too small, never too large. A new form of an instruction has to go
+  through `on_two`, `on_place` or `extended`, or mark its registers itself. In the form of
+  [vex.lyr](vex.lyr) the third register counts as well, since a shift by a number has its
+  result there.
+- Each `call` and each indirect jump marks everything. Only `branches.call_told` does not, and
+  its writer says which function it calls. `lower.lyr` does so for direct calls and tail calls.
+- A block that ends in a trap marks nothing. Nobody goes on behind it, so a report of an error
+  costs the caller no register.
+- `rax`, `rcx` and `rdx` never stay, because [products.lyr](products.lyr) forgets at a call what
+  they have. Neither does a wide register of a function with [pairs](#avx2), whose `vzeroupper`
+  in front of a call clears the upper halves.
+
+In the benchmark of [G14](../../optimizations/machine.md), `wide_gpr_across_leaf`,
+`mixed_float_int_call` and `short_probe` had 16, 14 and 3 accesses to their frames around small
+helpers as long as a caller only knew which functions have no wide value. Now they have none.
+
 ## Floats and vectors
 
 [Floats](../../graph/floats.md) and [vectors](../../graph/vectors.md) live in `xmm` registers or [slots](../../machine/README.md#where-values-live) (2 words per vector; `f32` upper bits unspecified; baseline SSE2). Values live across calls spill to slots; unaligned vector slots load into a register before use.
@@ -574,7 +598,8 @@ Variant lists: [x64_linux.files](../../targets/x64_linux.files), [x64_windows.fi
 | File(s) | Contents |
 | --- | --- |
 | [bank.lyr](bank.lyr), [frame.lyr](frame.lyr), [layout.lyr](layout.lyr), [values.lyr](values.lyr), [moves.lyr](moves.lyr) | Register bank, frames, memory layout, operand locations, parallel moves |
-| [encoder.lyr](encoder.lyr), [locked.lyr](locked.lyr), [branches.lyr](branches.lyr), [lower.lyr](lower.lyr) | Instruction/branch encoding, function/block/edge lowering |
+| [encoder.lyr](encoder.lyr), [codes.lyr](codes.lyr), [locked.lyr](locked.lyr), [branches.lyr](branches.lyr), [lower.lyr](lower.lyr) | Instruction/branch encoding, function/block/edge lowering |
+| [touched.lyr](touched.lyr), [leaving.lyr](leaving.lyr) | [Registers that a function leaves alone](#registers-that-a-function-leaves-alone) |
 | [handover.lyr](handover.lyr), [shorts.lyr](shorts.lyr), [loops.lyr](loops.lyr), [dispatch.lyr](dispatch.lyr), [selects.lyr](selects.lyr), [switches.lyr](switches.lyr) | Arguments and results, [short forward branches](#short-branches), [places of loops](#loops), conditional moves, switch dispatch |
 | [forms.lyr](forms.lyr), [compute.lyr](compute.lyr), [conditions.lyr](conditions.lyr), [quotients.lyr](quotients.lyr), [products.lyr](products.lyr), [zeros.lyr](zeros.lyr) | Power-of-two rewrites, ALU/cmp, magic division, `rax`/`rcx`/`rdx` + `mul` fusion, `extend_u` elision |
 | [distances.lyr](distances.lyr), [scales.lyr](scales.lyr), [segments.lyr](segments.lyr), [chains.lyr](chains.lyr), [covers.lyr](covers.lyr), [fused.lyr](fused.lyr), [updates.lyr](updates.lyr), [extracts.lyr](extracts.lyr), [wide_folds.lyr](wide_folds.lyr) | [Addressing distances](#distances), [scaled sums](#scaled-sums)/rotations, [sums with a carry](#sums-of-long-numbers), [access-covered checks](#checks-that-an-access-makes), load fusion, [updates in place](#updates-in-place), [parts of words](#parts-of-words) |

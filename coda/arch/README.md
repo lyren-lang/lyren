@@ -31,6 +31,7 @@ order the moves and close the branches. They ask a processor three questions.
 | | `passing` | How many words among the inputs, results and operands of a call have a register. They have spots 1, 2 and so on |
 | | `first_wide`, `wides` | The spot of the first [wide register](../machine/README.md#where-values-live) and how many there are, or two zeros |
 | | `first_kept`, `last_kept` | The spots of the registers that a function has to restore. None is above 32 |
+| | `spares` | Whether a caller learns which registers a function [leaves alone](../machine/README.md#what-a-call-leaves-alone). The code of each function then has to say so |
 | | `counting` | How many of the last ones hold the units if a module counts them |
 | | `register_of` | The number of the register behind a spot |
 | | `keeper` | A spot for no value. Moves that form a circle keep one there |

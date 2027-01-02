@@ -6,7 +6,7 @@ The [arch layer](../arch/README.md) emits processor instructions and the [system
 
 ## Where values live
 
-Each value occupies one *spot* for its entire lifetime: a register or an 8-byte frame slot. Where a loop calls in one arm only, the passes [split its values](../graph/tails.md#values-beside-a-rare-call) before that. The target defines available and caller-saved registers. Wide registers for [floats](../graph/floats.md) and [vectors](../graph/vectors.md) are all caller-saved; a vector slot is 16 bytes (allocated from the top down), and slot width is fixed per function. [x86-64](../arch/x64/README.md#floats-and-vectors) and [aarch64](../arch/aarch64/README.md#floats-and-vectors) provide wide registers; other targets import [wideless.lyr](wideless.lyr) (floats as words, vectors refused). [seats.lyr](seats.lyr) defines spot encodings and [passing.lyr](passing.lyr) defines call conventions (words and wide values each take the leading registers of their bank).
+Each value occupies one *spot* for its entire lifetime: a register or an 8-byte frame slot. Where a loop calls in one arm only, the passes [split its values](../graph/tails.md#values-beside-a-rare-call) before that. The target defines available and caller-saved registers. Wide registers for [floats](../graph/floats.md) and [vectors](../graph/vectors.md) are all caller-saved, unless the caller [knows more](#what-a-call-leaves-alone) about its callee; a vector slot is 16 bytes (allocated from the top down), and slot width is fixed per function. [x86-64](../arch/x64/README.md#floats-and-vectors) and [aarch64](../arch/aarch64/README.md#floats-and-vectors) provide wide registers; other targets import [wideless.lyr](wideless.lyr) (floats as words, vectors refused). [seats.lyr](seats.lyr) defines spot encodings and [passing.lyr](passing.lyr) defines call conventions (words and wide values each take the leading registers of their bank).
 
 [operands.lyr](operands.lyr) reads operand offsets from [graph tables](../graph/measures.lyr). Consecutive operand cells come last so iteration resumes after them; literals have an empty range, and `at_end` reads block terminators. `call_ref` and `tail_ref` also read a callee reference before the argument list (op, ref, signature, length take 4 cells, so even empty lists start 8 bytes after the op; the allocator probes this offset, whereas `witness.lyr` checks `called` directly to avoid colliding with 8-byte instructions like [`free`](../graph/owned_code.lyr)).
 
@@ -21,16 +21,16 @@ Two value kinds need no spot on any target: literals representable directly in i
 Allocation assigns one fixed spot per value without splitting ([row G9](../optimizations/machine.md)):
 
 1. **Liveness ([needs.lyr](needs.lyr), [lasts.lyr](lasts.lyr)):** Compute per-block live-in lists (sharing storage across identical lists; values below the last block's first value qualify, and block 0 still contributes outgoing edges) and clear `lasts` once per function to mark each value's last use or live-out status (unused defs remain 0).
-2. **Hints and call crossings ([wishes.lyr](wishes.lyr)):** Record preferred spots (ABI registers, matching block-input/edge spots, and two-address first-operand reuse). A value that goes back to the first block of a loop wishes the spot of the input there, which has one already. A wish for a value without a spot goes on to the wish of that value, over up to three of them. So an arm writes its result where the loop keeps it ([loop_joins](../../tests/compiler/coda/graph/modules/loop_joins.coda)). Pass 1 records resume points and result ranges after the first `call`, `call_ref`, `spawn`, or `join` per block (reusing 32 KiB of incoming-edge scratch space before `weights` uses it); pass 2 marks values defined before the latest call and read after it as call-crossing.
+2. **Hints and call crossings ([wishes.lyr](wishes.lyr)):** Record preferred spots (ABI registers, matching block-input/edge spots, and two-address first-operand reuse). A value that goes back to the first block of a loop wishes the spot of the input there, which has one already. A wish for a value without a spot goes on to the wish of that value, over up to three of them. So an arm writes its result where the loop keeps it ([loop_joins](../../tests/compiler/coda/graph/modules/loop_joins.coda)). Pass 1 records the first `call`, `call_ref`, `spawn`, or `join` per block (reusing 32 KiB of incoming-edge scratch space before `weights` uses it). Pass 2 ([survivors.lyr](survivors.lyr)) starts there and marks values defined before a call and read after it as call-crossing, each with the registers that [all those calls leave alone](#what-a-call-leaves-alone).
 3. **Assignment order ([spots.lyr](spots.lyr)):** Visit blocks in definition-before-use order, avoiding live spots at each definition.
-4. **Register selection:** Prefer a free wished register (if call-safe), else the last free caller-saved register, or the first free callee-saved register for call-crossing values. On [two-address targets](../arch/x64/bank.lyr), prefer a dying first operand's register (or dying second operand's if commutative; otherwise avoid the second operand's register).
+4. **Register selection:** Prefer a free wished register (if call-safe), else the last free caller-saved register ([free.lyr](free.lyr)). For call-crossing values take the last free one that the calls leave alone, or else the first free callee-saved register. On [two-address targets](../arch/x64/bank.lyr), prefer a dying first operand's register (or dying second operand's if commutative; otherwise avoid the second operand's register).
 5. **Spilling ([weights.lyr](weights.lyr)):** On the first spill search, compute weighted use/def counts (block 0's loop count stores the function address beforehand): each enclosing loop multiplies weight by 3 up to 81 (blocks between header and back-edge that cannot reach a back-edge count as outside), and loop-header inputs start at 9x weight. In a loop, what a block defines counts a sixth if the block calls and some turn goes around it, as it is probably rare ([rare_names](../../tests/compiler/coda/graph/modules/rare_names.coda)). Dividing weight by estimated instruction lifetime, a new value displaces the live value with lowest weight/length (if lower than its own) into a never-used slot; otherwise the new value spills. On x86-64 the lifetime counts at most 64 instructions behind, and 128 ahead for a value that a later block needs. What ends in the same block counts in full, so in a long block the values that wait longest move first ([long_block](../../tests/compiler/coda/graph/modules/long_block.coda)). Counting density instead of raw uses cut hot-block spills on x86-64 `nbody` from 17 accesses and helps vector-heavy solvers.
 
 On [x86-64 AVX2](../arch/x64/README.md#avx2), [pairs.lyr](pairs.lyr) joins two vector ops into one 256-bit register or two adjacent slots before block allocation. Without pairs, each spot has one holder and dying operands release in one pass (handling 0/1/N results and releasing `call_ref` references even with 0 results). With pairs, the lower half inherits the combined lifetime and max requirement mark (`0` = none, `1` = any, `2` = call-saved).
 
 ## Witness
 
-[witness.lyr](witness.lyr) independently replays each function, tracking which value occupies every spot and clearing caller-saved registers across calls. For literals and unary/binary word ops, the first cell gives length and each defines one value ([Suite 3](../../tests/compiler/coda/graph/README.md#operand-places) checks these shapes). For multi-result definitions (block inputs, vector pairs), the witness records all values before checking the first `n - 1` against clobbering, verifying paired upper/lower halves and frame bounds. Using step-1 live-in lists lets one linear pass verify loops without hiding errors (missing live-ins fail at uses). Failures report `W<rule>@<function>.<block>.<instruction>` (tested by the [machine suite](../../tests/compiler/coda/machine/)):
+[witness.lyr](witness.lyr) independently replays each function, tracking which value occupies every spot and clearing caller-saved registers across calls, but for those that the same [set](#what-a-call-leaves-alone) names. For literals and unary/binary word ops, the first cell gives length and each defines one value ([Suite 3](../../tests/compiler/coda/graph/README.md#operand-places) checks these shapes). For multi-result definitions (block inputs, vector pairs), the witness records all values before checking the first `n - 1` against clobbering, verifying paired upper/lower halves and frame bounds. Using step-1 live-in lists lets one linear pass verify loops without hiding errors (missing live-ins fail at uses). Failures report `W<rule>@<function>.<block>.<instruction>` (tested by the [machine suite](../../tests/compiler/coda/machine/)):
 
 | Code | Meaning (always a lowerer bug, never a module error) |
 | --- | --- |
@@ -39,6 +39,45 @@ On [x86-64 AVX2](../arch/x64/README.md#avx2), [pairs.lyr](pairs.lyr) joins two v
 | `W3` | Invalid register, undeclared frame register, or out-of-frame slot |
 | `W4` | Edge fails to deliver a value expected by target block's live-in list |
 | `W5` | [Parallel move ordering](#moves) delivers the wrong value |
+
+## What a call leaves alone
+
+A call may change every caller-saved register. Two sources know more about the callee of a
+direct call (row [G14](../optimizations/machine.md)), and a value across the call then stays in a
+register that is left alone, such as a sum of floats around a helper that only computes words:
+
+- On [x86-64](../arch/x64/README.md#registers-that-a-function-leaves-alone) (`bank.spares`) the
+  code of the callee says which registers for words and which wide ones it changes.
+- On the other processors [clobbers.lyr](clobbers.lyr) looks at the graph. A function is free of
+  wide registers if it and all that it calls have no float, no vector, no routine and no unknown
+  callee. A call of such a function leaves all wide registers alone, and none for words.
+
+What follows is about the first one:
+
+- **From the code itself.** Nothing is guessed in front of the callee. Its set comes from the
+  instructions that its final code names, so it exists only once the callee has its code.
+- **Callees first.** [callees.lyr](callees.lyr) orders the functions so that each one follows
+  those it calls by name. The code has this order, too. The chain of the next functions and then
+  the sets stand in the rows of the names, which one [run](#several-runs) hands to the next. So
+  the bytes do not depend on the number of runs.
+- **Everything else changes all of them:** an import, a call through a reference, `spawn`,
+  `join`, a routine of the program, and a callee without code yet. That last case is a circle of
+  functions: the one that gets its code first knows nothing about the others. A function that
+  calls itself treats that call in the same way for its own values. But the call adds nothing to
+  its set, since each of its activations runs the same code.
+- **Passing counts.** A set never has the registers of the inputs and results of the callee,
+  since the caller writes those. A tail call adds the set of its target.
+- **Two ranges.** [spared.lyr](spared.lyr) keeps one range of spots for words and one for wide
+  registers, both in two bytes, also for the other processors. Two calls together leave the
+  common part alone. Values take their registers from the upper end and inputs from the lower
+  one, so the free ones are in the middle.
+
+[survivors.lyr](survivors.lyr) keeps the narrowest range for each value across calls. One whose
+calls leave all registers of its kind alone counts as a value without a call. Another one can
+displace a lighter value within its range, see [spots.lyr](spots.lyr). The witness clears what
+the same set does not name, at each call on its own. See
+[around_calls](../../tests/compiler/coda/graph/modules/around_calls.coda) and, for vectors,
+[around_lanes](../../tests/compiler/coda/graph/modules/around_lanes.coda).
 
 ## Print the spots
 
@@ -174,7 +213,7 @@ An unfinished run emits a *rest* starting with `[` to append behind the same mod
 | Field | Meaning |
 | --- | --- |
 | `TURN` / `STACK` | Per-run function budget cap (`0` = all remaining) / [stack size](#the-size-of-the-stack) (`0` = default). First run may pass `[TURN]` (`[1]` = one function/run) or `[TURN,STACK]`. |
-| `PLACE` / `CODE` / `TABLE` | Lowered cell count (all cells = finalization only) / code bytes / x86-64 [debt table](../arch/x64/README.md#units) bytes |
+| `PLACE` / `CODE` / `TABLE` | Cells in front of the next function in the [order](#what-a-call-leaves-alone) (all cells = finalization only) / code bytes / x86-64 [debt table](../arch/x64/README.md#units) bytes |
 | `MODULE` / `BYTES` | Digest of module and [start data](../graph/data.md) / emitted code and state ([rest.lyr](rest.lyr)) |
 
 ### A wide turn
@@ -383,7 +422,8 @@ Each file is a target-independent [package module](../../lyren/build/packages.md
 | --- | --- |
 | [registers/registers.lyr](registers/registers.lyr), [seats.lyr](seats.lyr), [passing.lyr](passing.lyr), [wideless.lyr](wideless.lyr) | Full-dialect register/slot sums, spot encodings, call ABI placement, non-wide stub |
 | [operands.lyr](operands.lyr), [tables.lyr](tables.lyr), [constants.lyr](constants.lyr), [needs.lyr](needs.lyr), [lasts.lyr](lasts.lyr) | Operand iteration, allocator state, def/literal map, live-in lists, last uses |
-| [carried.lyr](carried.lyr), [clobbers.lyr](clobbers.lyr), [wishes.lyr](wishes.lyr), [counts.lyr](counts.lyr), [weights.lyr](weights.lyr), [pairs.lyr](pairs.lyr), [spots.lyr](spots.lyr), [witness.lyr](witness.lyr) | [Float-bit words](#words-that-are-bits-of-floats), wide-free call summaries, hints/call crossings, spill weights, vector pairs, spot allocation, witness verifier |
+| [carried.lyr](carried.lyr), [wishes.lyr](wishes.lyr), [counts.lyr](counts.lyr), [weights.lyr](weights.lyr), [pairs.lyr](pairs.lyr), [spots.lyr](spots.lyr), [free.lyr](free.lyr), [witness.lyr](witness.lyr) | [Float-bit words](#words-that-are-bits-of-floats), hints, spill weights, vector pairs, spot allocation, free spots, witness verifier |
+| [survivors.lyr](survivors.lyr), [spared.lyr](spared.lyr), [callees.lyr](callees.lyr), [clobbers.lyr](clobbers.lyr) | Values across calls, [what calls leave alone](#what-a-call-leaves-alone), callees before callers |
 | [sizes.lyr](sizes.lyr), [calls_out.lyr](calls_out.lyr), [bound.lyr](bound.lyr), [frame.lyr](frame.lyr), [framing.lyr](framing.lyr) | Frame sizes, call/ref charge graph, static [stack bound](#the-bound-of-the-stack), stack frame emission, blocks of an aarch64 or x86-64 function that need the frame, if it calls itself or is acyclic, and the registers that x86-64 saves before |
 | [jumps.lyr](jumps.lyr), [nearby.lyr](nearby.lyr), [links.lyr](links.lyr), [kinds.lyr](kinds.lyr), [order.lyr](order.lyr), [moves.lyr](moves.lyr) | Forward-branch patching, short-branch sizing, conditional-branch veneers, [parallel moves](#moves) |
 | [bring.lyr](bring.lyr), [compute.lyr](compute.lyr), [room.lyr](room.lyr), [actions.lyr](actions.lyr), [floats.lyr](floats.lyr), [limits.lyr](limits.lyr) | Shared operand loading, word/float/room ops, memory/stream/check/fuel actions, float-to-word bounds |

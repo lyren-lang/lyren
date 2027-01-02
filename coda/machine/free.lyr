@@ -1,0 +1,176 @@
+// Which spots no value has at this place, and the one to take first. What a value asks for
+// and who has to leave a register for it is in spots.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, get4)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.arch.bank
+
+let env.package.machine.counts
+
+let env.package.machine.pairs
+
+let env.package.machine.registers
+
+let env.package.machine.seats
+
+let env.package.machine.spared
+
+let env.package.machine.tables
+
+let {pub} is_taken : bytes -> u32 -> bool :=
+  | b spot -> 0 < get (b, tables.taken + spot)
+
+let {pub} is_free : bytes -> u32 -> u32 -> bool :=
+  | b kind spot -> match seats.is_wide kind with
+    | true  -> is_open_wide b spot
+    | false -> is_open b spot
+
+// The register that a value of this kind wishes, or else a free spot.
+let {pub} any_spot : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v kind hope -> match seats.is_wide kind with
+    | true  -> match is_open_wide b hope with
+      | true  -> hope
+      | false -> free_wide b v kind (bank.first_wide + bank.wides)
+    | false -> match hope with
+      | _ when is_open b hope -> hope
+      | _                     -> free_down b bank.last_free
+
+// The same for a value that lives across calls. A register that these leave alone costs
+// less than one that the function has to restore, and the last ones go first here, too.
+let {pub} kept_spot : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v kind hope -> match spared.keeps b v hope with
+    | false -> first_kept b v kind
+    | true  -> match is_free b kind hope with
+      | true  -> hope
+      | false -> first_kept b v kind
+
+let first_kept : bytes -> u32 -> u32 -> u32 :=
+  | b v kind -> (
+    let (from, to) := spared.spots b v;
+    match free_between b from to with
+      | 0    -> match seats.is_wide kind with
+        | true  -> wide_slot b v kind
+        | false -> free_up b bank.first_kept
+      | spot -> spot
+  )
+
+// The last free register from one spot to another one, or 0.
+let free_between : bytes -> u32 -> u32 -> u32 :=
+  | b from spot -> match spot < from with
+    | true  -> 0
+    | false -> match is_taken b spot with
+      | true  -> free_between b from (spot - 1)
+      | false -> spot
+
+// The last register that a value may have in this module.
+let {pub} last_kept : bytes -> u32 :=
+  | b -> bank.last_kept - bank.counting * get (b, places.spends)
+
+// Whether a wish is a register for words that nothing has.
+let is_open : bytes -> u32 -> bool :=
+  | b spot -> match spot with
+    | _ when is_taken b spot    -> false
+    | _ when last_kept b < spot -> false
+    | _                         -> seats.is_home spot
+
+let is_open_wide : bytes -> u32 -> bool :=
+  | b spot -> match spot with
+    | _ when is_taken b spot        -> false
+    | _ when spot < bank.first_wide -> false
+    | _ when spot - bank.first_wide < bank.wides -> true
+    | _                                          -> false
+
+// The last wide registers first. The spot is one behind those that are left.
+let free_wide : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v kind spot -> match spot with
+    | _ when spot = bank.first_wide -> wide_slot b v kind
+    | _ when is_taken b (spot - 1)  -> free_wide b v kind (spot - 1)
+    | _                             -> spot - 1
+
+let wide_slot : bytes -> u32 -> u32 -> u32 :=
+  | b v kind -> match seats.is_double kind with
+    | true  -> double_slot b (pairs.extra b v) bank.last_slot
+    | false -> free_slot b registers.first_slot
+
+// A slot for a vector that no word has ever had here. For a pair the one in front of it has
+// to be such a slot as well.
+let double_slot : bytes -> u32 -> u32 -> u32 :=
+  | b two spot -> match spot with
+    | _ when spot < registers.first_slot + two -> text.stop "unsupported number of slots"
+    | _ when is_free_double b spot -> match is_free_double b (spot - two) with
+      | true  -> spot
+      | false -> double_slot b two (spot - 1)
+    | _                            -> double_slot b two (spot - 1)
+
+let is_free_double : bytes -> u32 -> bool :=
+  | b spot -> match is_taken b spot with
+    | true  -> false
+    | false -> match get (b, tables.used + spot) with
+      | 1 -> false
+      | _ -> true
+
+// The upper registers first, since inputs and results use the lower ones. Those that a
+// product or a quotient takes come after the registers that a call leaves alone, if the
+// function makes one, since a value would go to a slot and back around each of them.
+let free_down : bytes -> u32 -> u32 :=
+  | b spot -> match spot with
+    | 0 -> match free_kept b bank.first_kept with
+      | 0 -> match free_contested b 1 with
+        | 0 -> free_up b bank.first_kept
+        | s -> s
+      | s -> s
+    | _ when get (b, tables.taken + spot) = 1 -> free_down b (spot - 1)
+    | _ when is_contested b spot              -> free_down b (spot - 1)
+    | _ when counts.use b spot                -> free_down b (spot - 1)
+    | _                                       -> spot
+
+let {pub} is_contested : bytes -> u32 -> bool :=
+  | b spot -> match bank.is_taken_by_products spot with
+    | false -> false
+    | true  -> cells.load b tables.products = 1
+
+// The first free register of those that a call leaves alone, or 0.
+let free_kept : bytes -> u32 -> u32 :=
+  | b spot -> match spot with
+    | _ when last_kept b < spot               -> 0
+    | _ when get (b, tables.taken + spot) = 1 -> free_kept b (spot + 1)
+    | _                                       -> spot
+
+// The first free register that was left out, or 0. One move around a shift costs less than
+// what a product does to its two.
+let free_contested : bytes -> u32 -> u32 :=
+  | b spot -> match spot with
+    | 1 when counts.is_open b                 -> bank.count_spot
+    | _ when bank.last_free < spot            -> 0
+    | _ when get (b, tables.taken + spot) = 1 -> free_contested b (spot + 1)
+    | _ when is_contested b spot              -> spot
+    | _                                       -> free_contested b (spot + 1)
+
+let free_up : bytes -> u32 -> u32 :=
+  | b spot -> match spot with
+    | _ when last_kept b < spot               -> free_slot b registers.first_slot
+    | _ when get (b, tables.taken + spot) = 1 -> free_up b (spot + 1)
+    | _                                       -> spot
+
+// Four slots at once, as long as all of them are taken.
+let free_slot : bytes -> u32 -> u32 :=
+  | b spot -> match get4 (b, tables.taken + spot) with
+    | 16843009 when spot + 3 < bank.last_slot -> free_slot b (spot + 4)
+    | _                                       -> next_slot b spot
+
+let next_slot : bytes -> u32 -> u32 :=
+  | b spot -> match spot with
+    | _ when is_taken b spot                 -> slot_behind b spot
+    | _ when get (b, tables.used + spot) = 2 -> slot_behind b spot
+    | _                                      -> spot
+
+let slot_behind : bytes -> u32 -> u32 :=
+  | b spot -> match spot with
+    | _ when spot = bank.last_slot -> text.stop "unsupported number of slots"
+    | _                            -> next_slot b (spot + 1)

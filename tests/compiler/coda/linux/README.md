@@ -459,6 +459,21 @@ at a tail call with an i32 counter. The high halves are different and nonzero.
 Saving only half a word in the temporary register traps on the first swap.
 `checks_adds` catches the same loss when loading an operand for arithmetic.
 
+On x86-64 a caller keeps values in registers that its callee
+[leaves alone](../../../../coda/machine/README.md#what-a-call-leaves-alone). Each mistake about
+that loses a register that changed: `register_of_a_word_untold`, `register_of_a_float_untold`
+and `result_of_a_shift_untold` in the code of the callee, `callee_untold` and
+`tail_target_untold` in what that one calls, `inputs_untold` in the moves of the caller. The
+modules are [around_calls](../graph/modules/around_calls.coda),
+[around_floats](../graph/modules/around_floats.coda),
+[around_references](../graph/modules/around_references.coda) and, with AVX2,
+[around_lanes](../graph/modules/around_lanes.coda). If callers stopped keeping values there, none
+of these mistakes could show, and the suite would fail as well.
+
+The mistakes in [remat_spills](../graph/modules/remat_spills.coda) and
+[kept_slots](../graph/modules/kept_slots.coda) need values in slots. So their small functions
+call each other in a circle, which leaves no register alone.
+
 In [bits_carried](../graph/modules/bits_carried.coda), `later` makes the bits
 of 1.0, calls `less` in the next block and reads those bits in a third.
 The word can stay in a saved register over the call. When `from_bits` moves

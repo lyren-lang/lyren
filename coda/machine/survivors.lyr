@@ -1,0 +1,170 @@
+// The values that live across a call, and what the calls leave alone for each of them.
+//
+// A value does so if a call stands between its definition and its last use in some block. So
+// each value that is read behind a call does, unless that call or what stands behind it
+// defines it. A walk over a block keeps rows for its calls so far. A row has the first
+// value behind a call and what this call and all later ones leave alone together. The
+// oldest row with a call behind the definition of a value has all of its calls.
+//
+// Two rows that leave the same alone are one, with the later call. Most calls leave nothing
+// alone, and then there is one row. The sets of the others grow from row to row, so there
+// are fewer rows than registers.
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.words
+
+let env.package.machine.needs
+
+let env.package.machine.operands
+
+let env.package.machine.spared
+
+let env.package.machine.tables
+
+let rows := tables.spared_rows
+
+// The incoming ways of needs.lyr have served their purpose. Their 32 KiB
+// hold eight bytes per block in visit order until weights.lyr takes over.
+let {pub} first_call : u32 -> u32 :=
+  | k -> tables.ways + 8 * k
+
+// Keep where the first call of a block stands and its first result.
+let {pub} remember : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b here at v -> match cells.load4 b here with
+    | 0 -> (
+      let _ := cells.store b tables.calls 1;
+      let _ := cells.store4 b here at;
+      cells.store4 b (here + 4) v
+    )
+    | _ -> 0
+
+// Mark each value of the function that lives across a call.
+let {pub} function : bytes -> u32 -> u32 :=
+  | b reached -> blocks b reached 0
+
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let here := first_call k;
+      let _    := match cells.load4 b here with
+        | 0  -> 0
+        | at -> (
+          let stop := flow.nth b reached k |> flow.ending b;
+          body b at stop (cells.load4 b (here + 4)) rows
+        );
+      blocks b reached (k + 1)
+    )
+
+// Plain instructions leave the rows alone. The cells behind
+// a literal header are its bits, never operands.
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v last -> match at with
+    | _ when at = stop -> (
+      let (from, end) := operands.at_end b at;
+      let _ := all b from end v last;
+      let _ := called b (operands.reference b at from) v last;
+      let (way, left) := code.first_edge b at;
+      edges b way left v last
+    )
+    | _ when code.operation b at |> words.is_plain -> (
+      let end := code.after_fixed b at;
+      let _   := match code.operation b at with
+        | 0 -> 0
+        | _ -> all b (at + 2) end v last;
+      body b end stop (v + 1) last
+    )
+    | _ -> (
+      let (from, end) := operands.of b at;
+      let _    := all b from end v last;
+      let _    := called b (operands.reference b at from) v last;
+      let more := v + code.defined b at;
+      match code.operation b at with
+        | 21 -> spared.by_call b at |> narrow b v rows last rows |> body b end stop more
+        | op when words.leaves op -> add b v rows spared.nothing |> body b end stop more
+        | _                       -> body b end stop more last
+    )
+
+// One more call, whose first result is v, leaves this set alone. Return the end of the rows.
+let narrow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v from last to set -> match from with
+    | _ when from = last -> add b v to set
+    | _ -> (
+      let left := cells.load4 b (from + 4) |> spared.both set;
+      let more := add b (cells.load4 b from) to left;
+      narrow b v (from + 8) last more set
+    )
+
+// Put a row at the end, or in the place of the one in front if that has the same set.
+let add : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b bound end set -> (
+    let to := match end with
+      | _ when end = rows -> end
+      | _ when cells.load4 b (end - 4) = set -> end - 8
+      | _                                    -> end;
+    let _ := cells.store4 b to bound;
+    let _ := cells.store4 b (to + 4) set;
+    to + 8
+  )
+
+let called : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reference v last -> match reference with
+    | 0   -> 0
+    | one -> cells.load b one |> live b v rows last
+
+// What a later block needs outlives the ending.
+let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b way left v last -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let _ := all b (way + 4) (code.after_edge b way) v last;
+      let _ := cells.load b way |> needs.head b |> list b v last;
+      edges b following rest v last
+    )
+
+let list : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v last entry -> match entry with
+    | 0 -> 0
+    | _ -> (
+      let _ := needs.value b entry |> live b v rows last;
+      needs.next b entry |> list b v last
+    )
+
+let all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v last -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> live b v rows last;
+      all b (at + 2) stop v last
+    )
+
+// An instruction reads x in front of value v. The first row with a call between the
+// definition of x and this place counts. A value that needs no spot does not need one
+// here either.
+let live : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v row last x -> match row with
+    | _ when row = last -> 0
+    | _ -> (
+      let bound := cells.load4 b row;
+      match x - bound < v - bound with
+        | true  -> live b v (row + 8) last x
+        | false -> cells.load4 b (row + 4) |> crossing b x
+    )
+
+// Value x lives across calls that leave this set alone.
+let crossing : bytes -> u32 -> u32 -> u32 :=
+  | b x set -> match get (b, tables.traits + x) with
+    | 0 -> 0
+    | _ when spared.leaves_all b x set -> 0
+    | 1 -> (
+      let _ := put (b, tables.traits + x, 2);
+      spared.start b x set
+    )
+    | _ -> spared.narrow b x set
