@@ -25,7 +25,9 @@ it runs.
 
 The heads have slots for [constant providers](providers.md) only in a program with such a
 constant. Without them they take 128 bytes instead of 640, and more of the frames have short
-addresses.
+addresses. [Module setup](main.lyr) records world mode once. The
+[frame scan](frame_scan.lyr) uses the same decision for text storage and
+the request header. Worlds, components and separate objects keep the slots.
 
 A [component](files.md#a-component) with files keeps 904 bytes waiting and has the texts and what
 follows from 65,536 on, since the host answers in the first page.
