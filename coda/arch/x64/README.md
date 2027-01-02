@@ -510,6 +510,18 @@ A module with threads can have neither [workers](#workers) nor symbols of a link
 - **Loop-header tail duplication:** On a back-edge with no moves or room changes to a pure two-way `switch` header (≤ 1 fused comparison, ≤ 8 unspotted literals, no fuel charges), repeats the test inline when exit moves + NaN repairs ≤ 8.
 - **Switch dispatch ([dispatch.lyr](dispatch.lyr), [selects.lyr](selects.lyr), [switches.lyr](switches.lyr)):** Two-way switches whose edges go to the same block lower one or two differing word inputs to `cmovcc` ([selects.lyr](selects.lyr)), using `mov r32, 0` instead of `xor` to preserve flags for zero literals, `setcc` and `movzx` between 0 and 1 of either width (a slot gets the result from `r11`, so it needs no branch), and handling register cycles via `r11`. Equal adjacent edges, including arguments, retain unsigned range checks, guarded bit tests for gaps in 0–63 and signed splits from eight keys unless the first group covers at least half. Misses share one default edge. With 5–1,024 edges and no adjacent repeats, dense nonnegative register keys (last key below both 256 and twice the case count) use PC-relative tables. Other distinct edges in that range use a signed search. The per-function limit is 64 tables and 1,024 entries. A full table pool falls back to signed search. Larger switches keep grouped dispatch.
 
+For a signed split at zero, [conditions.lyr](conditions.lyr) compares the
+wrapped result with zero. Only equality and inequality may reuse a recorded
+zero flag. For example, adding one to the largest signed 32-bit integer sets
+both the sign and overflow flags. A signed branch on those flags would put
+the smallest signed integer in the nonnegative half of the switch.
+
+The flag record must also name a register. In
+[pinned_zero](../../../tests/compiler/coda/graph/modules/pinned_zero.coda)
+thirteen live bases keep their registers while a memory update sets the
+flags. Both the switch and the explicit comparison must recompute the
+zero key from its base. The update wrote a different, nonzero word.
+
 ## Short branches
 
 A short jump or conditional branch takes two bytes, including its signed
