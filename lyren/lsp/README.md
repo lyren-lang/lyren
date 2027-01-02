@@ -20,6 +20,9 @@ UTF-16 character offsets.
   user code, or [repo lint rules](../lint/README.md). [Range/doc
   formatting](range_format.md), [completion](completion.md), and [local
   rename](rename.md) run in memory without a workspace index.
+- **Conditionals.** For an unknown `if`, N30 and the related N14 syntax errors
+  suggest a [guarded clause or a match on the condition](../../tests/next/refusals/no_if_repaired.lyr).
+  A [guard](../.x/spec/06-guards.md) must be pure.
 - **Dependent checker limits.** E39 names the limit when the checker records it.
   For example, it distinguishes a walk over a term from kernel replay. A limit
   with no recorded cause keeps the general advice to reduce nesting or input size.
