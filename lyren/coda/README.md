@@ -124,23 +124,26 @@ Output matches `//coda/graph:optimize` [Wire v2](../../coda/graph/wire.md#the-wa
 
 ## Room for next_coda
 
-C0 compiles each of the four filters as one unit, for which it emits at most [653,000 instructions](../bootstrap/c0/core/README.md#units-with-more-tokens). Past that the unit ends with `E6@0`. An image cannot hold [many more](../bootstrap/b0/README.md#length). See what is left before you merge, on a tree that holds the newest main, since two changes that each fit can pass the limit together:
+C0 compiles each of the four filters as one unit, for which it reads at most 585,982 tokens and emits at most [653,000 instructions](../bootstrap/c0/core/README.md#units-with-more-tokens). Past that the unit ends with `E5` or `E6@0`. An image cannot hold [many more](../bootstrap/b0/README.md#length). See what is left before you merge, on a tree that holds the newest main, since two changes that each fit can pass the limit together:
 
 ```bash
 ./x room
-# next_coda: 174300 of 653000 instructions, 478700 free
-# next_coda: 1758 of 8190 functions, 6432 free
-# coda_lower: 472045 of 653000 instructions, 180955 free
-# coda_lower: 4048 of 8190 functions, 4142 free
-# optimize: 421488 of 653000 instructions, 231512 free
-# optimize: 4075 of 8190 functions, 4115 free
+# next_coda: 266131 of 653000 instructions, 386869 free
+# next_coda: 183767 of 585982 tokens, 402215 free
+# next_coda: 2496 of 8190 functions, 5694 free
+# coda_lower: 545730 of 653000 instructions, 107270 free
+# coda_lower: 439318 of 585982 tokens, 146664 free
+# coda_lower: 4631 of 8190 functions, 3559 free
+# optimize: 561467 of 653000 instructions, 91533 free
+# optimize: 501884 of 585982 tokens, 84098 free
+# optimize: 5080 of 8190 functions, 3110 free
 ```
 
 The functions are those that [the lifter](../../coda/lift/README.md) makes of the image, some of which C0 adds. It refuses more than 8,190. Then `./x boot` only prints `Coda refuses coda_lower: lift unsupported size` and takes the larger image of C0, so `./x room` ends with 1.
 
 To free functions, look at the constants of a layout first. The lifter only expands one that takes up to four literals with `+`, `-` and `*` behind at most one name of another constant. `lists + 2 * count` for a `count` that comes from others, or a `/`, stays a function, and so can each constant that is laid out behind it. Give the part a name of its own, or a literal in [places.lyr](../../coda/graph/places.lyr) that [suite 85](../../tests/compiler/coda/wire/places.lyr) checks.
 
-`./x room` takes the tools of the last `./x boot` and the sources as they are, and needs less than ten seconds. It also ends with 1 if fewer than 8,000 instructions are free, and `./x check` runs it, so main still builds when it warns. Only what `main` reaches counts, since the line `--used` in [coda.files](coda.files), [lower.files](lower.files), [close.files](close.files) and [finish.files](finish.files) lets the [join](../../.x/used.awk) leave out the rest. C0 checks nothing there, so remove what no filter uses. A unit that reads many words with `load_word` can have the line `--called` too, as `coda_lower`, [the checker](../elaborate/README.md#add-a-file) and the generator do.
+`./x room` takes the tools of the last `./x boot` and the sources as they are, and needs less than ten seconds. It also ends with 1 if fewer than 8,000 instructions or tokens are free, and `./x check` runs it, so main still builds when it warns. Only what `main` reaches counts, since the line `--used` in [coda.files](coda.files), [lower.files](lower.files), [close.files](close.files) and [finish.files](finish.files) lets the [join](../../.x/used.awk) leave out the rest. C0 checks nothing there, so remove what no filter uses. A unit that reads many words with `load_word` can have the line `--called` too, as `coda_lower`, [the checker](../elaborate/README.md#add-a-file) and the generator do.
 
 A new source needs a line in [parts.files](parts.files), which all four units take. Where new code goes follows from what it needs:
 

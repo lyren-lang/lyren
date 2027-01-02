@@ -129,7 +129,7 @@ Frames do not escape a call.
 
 Every limit above comes from the places in layout.lyr. The arena leaves no
 room to raise one of them alone. The file [layout_wide.lyr](layout_wide.lyr)
-asks for 13 MiB of memory. It reads 2,883,583 source bytes, 505,982 tokens and
+asks for 14 MiB of memory. It reads 2,883,583 source bytes, 585,982 tokens and
 16,384 interned names and emits up to 653,000 instructions.
 Lyren's filters need 1.1 to 1.4 for each token, so either can run out
 first. Not every tool takes an image of that [length](../../b0/README.md#length).

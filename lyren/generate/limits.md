@@ -278,7 +278,7 @@ small functions gives 98 KB of code. One that reads and writes JSON gives 203 an
 297 of the rows of limit 1, and
 [one with CSV, base64, sums and a map](../../tests/full/units/many.lyr)
 as well gives 315 and takes 500. On 28 December 2026 the generator's
-joined unit had 54 % of the 2,883,583 input bytes and 60 % of the 505,982 tokens that the
+joined unit had 54 % of the 2,883,583 input bytes and 52 % of the 585,982 tokens that the
 [wide compiler](../bootstrap/c0/core/README.md#units-with-more-tokens) reads and gave
 65 % of its 653,000 instructions. The collect filter's had 15 % of the bytes and of the
 tokens, with the text and fragment decoders. In one unit, before the
@@ -300,7 +300,7 @@ C0 compiles the filter `next_generate` as one unit, so its own source has limits
 | Of the unit | Size | What C0 takes | Share |
 | --- | ---: | ---: | ---: |
 | Bytes | 1,571,509 | 2,883,583 | 54 % |
-| Tokens | 305,341 | 505,982 | 60 % |
+| Tokens | 305,341 | 585,982 | 52 % |
 | Instructions | 423,201 | 653,000 | 65 % |
 
 The unit grew by 14 % in one day. An image of B0 ends at 655,360 instructions, and each

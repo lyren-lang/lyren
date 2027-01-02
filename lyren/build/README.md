@@ -107,7 +107,7 @@ bytes.
 | --- | --- |
 | `2,600,000` bytes (with comments and input records) | Locationless error, or `T1` for file suites |
 | `2,883,583` bytes of these in the joined unit, comments too | `E1` |
-| `505,982` tokens | `E5` |
+| `585,982` tokens | `E5` |
 | `16,384` distinct names (including locals and labels) | `E3` |
 | `653,000` instructions before unreachable-code removal | `E6` |
 | `65,536` image instructions (LLVM, Wasm, `lyr profile`) | Error showing instruction count |

@@ -47,7 +47,7 @@ second parse. Moving multiline strings took 420 bytes and no token, as the
 change also reused the lexer's line ends and byte search and compared new and
 raw as packed words. Its second read and write took lexer.lyr and
 expressions.lyr, 43,207 bytes, from 0.21 s to 0.26 s, and 2,800 strings in
-61,633 bytes take 0.17 s. The unit binds about 44,500 of 505,982 tokens, its
+61,633 bytes take 0.17 s. The unit binds about 44,500 of 585,982 tokens, its
 process prefix included. The syntax library, which every Lyren filter
 starts with, takes most of them, so a change there changes this count too.
 Measure it as the tokens of the joined unit plus the 68 of the process prefix,
