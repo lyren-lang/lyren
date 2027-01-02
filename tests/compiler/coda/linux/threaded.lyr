@@ -5,8 +5,10 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
+let env.deps.compiler.backends.native.report_process.(host_monotonic)
+let env.package.compiler.native.checks.(require)
 
-let runs_of_threads := 12
+let runs_of_threads := 13
 
 let with_threads : bytes -> u32 :=
   | dir -> (
@@ -34,25 +36,52 @@ let threaded_line : bytes -> bytes -> u32 :=
         let module  := run_as_program dir (part line 1) request;
         let input   := append_bytes dir "input";
         let _       := behind request 60 |> save input;
-        let wanted  := end_with_threads (behind request 62) answer;
-        let _       := ends_often dir module input wanted;
+        let text    := behind request 62;
+        let wanted  := match starts_with answer "ranks after " with
+          | true  -> two_ranks (number_at answer 12 0, text)
+          | false -> exact_end (end_with_threads text answer);
+        let _ := ends_often dir module input wanted;
         ends_often dir (through_passes dir module) input wanted
       )
   )
 
-let ends_often : bytes -> bytes -> bytes -> outcome -> u32 :=
+let thread_test := (
+  | exact_end outcome
+  | two_ranks (u32, bytes)
+)
+
+let ends_often : bytes -> bytes -> bytes -> thread_test -> u32 :=
   | dir module input wanted -> (
-    let _ := end_of dir module input |> must_match wanted;
+    let _ := prepare_program dir module;
     ends_again dir input wanted runs_of_threads
   )
 
-let ends_again : bytes -> bytes -> outcome -> u32 -> u32 :=
-  | dir input wanted n -> match n with
-    | 0 -> 0
-    | _ -> (
-      let _ := end_again dir input |> must_match wanted;
-      ends_again dir input wanted (n - 1)
-    )
+let ends_again : bytes -> bytes -> thread_test -> u32 -> u32 :=
+  | dir input wanted n -> (
+    let (start, ns) := match wanted with
+      | exact_end _ -> (0, 0)
+      | two_ranks _ -> host_monotonic 0;
+    let found := match n with
+      | _ when n = runs_of_threads -> end_on    dir input
+      | _                          -> end_again dir input;
+    let _ := match wanted with
+      | exact_end answer -> must_match answer found
+      | two_ranks (delay, text) -> (
+        // Linux can start the second thread after the first has timed out.
+        let (stop, part) := host_monotonic 0;
+        let took  := (stop - start) * 1000 + (1000000000 + part - ns) / 1000000 - 1000;
+        let _     := require (delay < took + 1) "a wait ended before its timeout";
+        let first := end_with_threads text "return 1 0";
+        let outcome (one, _, _) := first;
+        let outcome (got, _, _) := found;
+        match same one got with
+          | true  -> must_match first found
+          | false -> must_match (end_with_threads text "return 0 1") found
+      );
+    match n with
+      | 1 -> 0
+      | _ -> ends_again dir input wanted (n - 1)
+  )
 
 // A program writes four bytes for each result, the lowest first.
 let end_with_threads : bytes -> bytes -> outcome :=
