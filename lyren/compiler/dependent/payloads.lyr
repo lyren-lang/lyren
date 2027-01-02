@@ -1,0 +1,212 @@
+// The pair of components that a call takes, such as go (m, stop), when the type wanted of
+// the call leaves an implicit input open. The components that have a type by themselves come
+// first, one after the other, until they fix the open inputs. Then the other ones, such as
+// stop and refl, check against a known type.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.dependent.arena
+let env.package.dependent.arena.(first, node, second, tag_of)
+let env.package.dependent.check.(checked, fits, infer, infer_at)
+let env.package.dependent.implicits.(implicit_inputs)
+let env.package.dependent.kernel_sums.(head_of)
+let env.package.dependent.kernel_uses.(visit_children)
+let env.package.dependent.pairs
+let env.package.dependent.substitution.(instance)
+let env.package.dependent.terms
+let env.package.dependent.uses
+
+// A call before its argument: the function, the argument, the type wanted of the call or
+// zero, and the multiplier of its input.
+let pair_site := new (u32, u32, u32, u32)
+
+// Without a fitting pair the caller infers the argument as any other one. Else this is the
+// entry of the whole pair, or the filled function and the checked value of the pair.
+let {super} payload := (
+  | no_payload
+  | whole_payload u32
+  | told_payload  (u32, u32)
+)
+
+let {super} payload_of : bytes -> u32 -> u32 -> u32 -> u32 -> payload :=
+  | b env fn arg wanted -> (
+    let explicit := terms.explicit_after b (second b fn);
+    match tag_of b arg with
+      | 45 when 0 < explicit -> match tag_of b (second b explicit) with
+        | 46 -> (
+          let m := uses.multiplier b (first b explicit);
+          components b env (pair_site (fn, arg, wanted, m)) arg []
+        )
+        | _  -> no_payload
+      | _                    -> no_payload
+  )
+
+// known has an entry for each component so far, the last one first, and zero for one that
+// waits. A component is inferred once, whether it fixes an input or not.
+let components : bytes -> u32 -> pair_site -> u32 -> [u32] -> payload :=
+  | b env site part known -> (
+    let pair_site (fn, arg, wanted, m) := site;
+    let paired := tag_of b part = 45;
+    let _      := match paired with
+      | true  -> visit_children b part true
+      | false -> 0;
+    let (own, _) := match paired with
+      | true  -> (first b part, 0)
+      | false -> pairs.unlabeled b part;
+    let entry := match has_type b env own with
+      | true  -> infer_at b env own m
+      | false -> 0;
+    let all  := [entry, ..known];
+    let next := match entry with
+      | 0 -> 0
+      | _ -> (
+        let actual := match paired with
+          | true  -> partial_type b all 0
+          | false -> partial_type b known (second b entry);
+        implicit_inputs b env fn arg actual wanted
+      );
+    match true with
+      | _ when arena.failed b -> whole_payload 0
+      | _ when 0 < next -> (
+        let domain := second b (second b next);
+        let outer  := uses.push b m;
+        let value  := packed b env arg domain (reversed all []);
+        let _      := uses.pop b outer;
+        told_payload (next, value)
+      )
+      | _ when paired   -> components b env site (second b part) all
+      | _ -> (
+        let outer := uses.push b m;
+        let made  := completed b env arg (reversed all []);
+        let _     := uses.pop b outer;
+        whole_payload made
+      )
+  )
+
+let reversed : [u32] -> [u32] -> [u32] :=
+  | entries acc -> match entries with
+    | []              -> acc
+    | [entry, ..rest] -> reversed rest [entry, ..acc]
+
+// Whether a component has a type without one that is expected of it. A constructor and a
+// function with implicit inputs alone wait, and so does everything that is no name, call or
+// projection. Each form of the prelude, as refl, has a type with a tag of its own.
+let has_type : bytes -> u32 -> u32 -> bool :=
+  | b env term -> match tag_of b term with
+    | 1  -> (
+      let ty := second b (meant b env term);
+      match terms.implicit_input b ty with
+        | true  -> false
+        | false -> plain_type b ty
+    )
+    | 10 -> calls_function b env (first b term)
+    | 48 -> true
+    | 80 -> true
+    | 13 -> true
+    | _  -> false
+
+let calls_function : bytes -> u32 -> u32 -> bool :=
+  | b env head -> match tag_of b head with
+    | 10 -> calls_function b env (first b head)
+    | 48 -> true
+    | 80 -> true
+    | 1  -> (
+      let entry := meant b env head;
+      let value := first b entry;
+      match tag_of b (head_of b value) with
+        | 50 -> false
+        | 12 when arena.braces b value = 1 -> false
+        | _                                -> plain_type b (second b entry)
+    )
+    | _  -> false
+
+// The entry of a name, or zero if it has none. The check of the name reports that.
+let meant : bytes -> u32 -> u32 -> u32 :=
+  | b env term -> (
+    let entry := terms.denoted b term (terms.lookup b env 0 term);
+    match tag_of b entry with
+      | 19 -> entry
+      | _  -> 0
+  )
+
+// A type of the program, and no mark of the prelude or of an overload.
+let plain_type : bytes -> u32 -> bool :=
+  | b ty -> match tag_of b ty with
+    | 0  -> false
+    | 4  -> false
+    | 29 -> false
+    | 37 -> false
+    | 38 -> false
+    | 43 -> false
+    | 56 -> false
+    | 88 -> false
+    | 89 -> false
+    | 90 -> false
+    | 91 -> false
+    | _  -> true
+
+// A pair type with the types that are known. A fresh name stands for any other one, so it
+// fixes no input.
+let partial_type : bytes -> [u32] -> u32 -> u32 :=
+  | b known rest -> match known with
+    | [] -> rest
+    | [entry, ..more] -> (
+      let ty := match entry with
+        | 0 -> terms.fresh b
+        | _ -> second b entry;
+      let tail := match rest with
+        | 0 -> terms.fresh b
+        | _ -> rest;
+      partial_type b more (node b 46 0 (terms.fresh b) ty tail)
+    )
+
+// The value of the pair against its type, as pairs.package finds it, with the entries that
+// are there already.
+let packed : bytes -> u32 -> u32 -> u32 -> [u32] -> u32 :=
+  | b env term expected entries -> match tag_of b expected with
+    | 46 -> (
+      let (rest, id)  := pairs.unlabeled b (second b term);
+      let (own, more) := split_entries entries;
+      let _     := pairs.match_labels b term expected;
+      let left  := component b env (first b term) own (second b expected);
+      let fiber := instance b expected left;
+      let _     := pairs.match_last b id expected fiber;
+      let right := match more with
+        | [] -> checked b env rest fiber 37
+        | [entry, ..after] -> match tag_of b rest with
+          | 45 -> packed b env rest fiber more
+          | _  -> component b env rest entry fiber;
+      let _ := visit_children b term false;
+      node b 47 0 left right expected
+    )
+    | _  -> fits b term (completed b env term entries) expected 37
+
+let split_entries : [u32] -> (u32, [u32]) :=
+  | entries -> match entries with
+    | []              -> (0, [])
+    | [entry, ..more] -> (entry, more)
+
+let component : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env term entry expected -> match entry with
+    | 0 -> checked b env term expected 37
+    | _ -> fits b term entry expected 37
+
+// Nothing fixed the inputs, so the pair has the type of its components, as in pairs.plain.
+let completed : bytes -> u32 -> u32 -> [u32] -> u32 :=
+  | b env term entries -> (
+    let (rest, _)   := pairs.unlabeled b (second b term);
+    let (own, more) := split_entries entries;
+    let left  := inferred b env (first b term) own;
+    let right := match more with
+      | [] -> infer b env rest
+      | [entry, ..after] -> match tag_of b rest with
+        | 45 -> completed b env rest more
+        | _  -> inferred b env rest entry;
+    let _ := visit_children b term false;
+    pairs.joined b env term left right
+  )
+
+let inferred : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env term entry -> match entry with
+    | 0 -> infer b env term
+    | _ -> entry

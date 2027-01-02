@@ -130,6 +130,15 @@ An unannotated `1000000000 = 1000000000` compares words and cannot
 supply a natural index. See the
 [inference cases](../../../tests/compiler/evidence/indices.lyr).
 
+When the argument is a pair, its components [come one after the other](payloads.lyr).
+Those that have a type by themselves, as a name, a projection or a call of a function, are
+inferred until they fix the open inputs. The others, as `refl`, a constructor or `| x -> x`,
+then check against a known type. In `go (m, stop)` for
+`go : ∀ {p q : s} {w : list s} -> (t p q, runs s t q w) -> runs s t p (cons (p, w))` the
+type of `m` tells `q`, so `stop` has the type `runs s t q nil`. Each component is checked
+once, and its uses count once. If nothing fixes an input, the pair gets the type of its
+components as before. See [the cases](../../../tests/compiler/evidence/places.lyr).
+
 When the explicit domain is already `nat` or `u32`, it determines the type
 of a numeral even if a later argument will supply the implicit inputs.
 For example, [lookup](../../../tests/dependent/library/literal_index.lyr)
