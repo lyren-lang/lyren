@@ -129,12 +129,12 @@ other types that hold one. Twice a declared record hid its content from such a r
 So the suite writes programs itself, from the parts in
 [contents.txt](../compiler/soundness/contents.txt): 11 contents, such as a cell, a
 guard, a loan and a linear value, 15 containers, such as a record, a generic sum and a
-function that captures, and 21 rules, such as the top level, `rc.new`, a task and a
+function that captures, and 22 rules, such as the top level, `rc.new`, a task and a
 second use. If the checker refuses a content in a rule, it has to refuse every container
 with that content there, too. It may say other words.
 
 ```text
-contents: 1435 programs, 0 pairs of a content and a rule wrong
+contents: 1539 programs, 0 pairs of a content and a rule wrong
 ```
 
 | Line | Meaning |
@@ -212,6 +212,7 @@ attack now, and without them the checker accepts it:
 
 | Refusal | Attack |
 | --- | --- |
+| `reached_by_loan` in [field_moves.lyr](../../lyren/elaborate/field_moves.lyr), before a field leaves a local | `field_of_ref_named`, `field_of_mut_named`, `field_of_stored_ref_named`, `field_of_stored_mut_named` and the other forms with `field_of_ref` |
 | `store_between` in [stores.lyr](../../lyren/elaborate/stores.lyr), where the loan is not known for certain | `result_kept_in_cell`, `result_kept_in_given_cell`, `result_kept_in_captured_cell` |
 | `store_between`, with a loan and the storage of another function | `loan_kept_in_captured_cell` |
 | `meet_stores`, with the call before the store | `function_stored_by_given_writer` |
