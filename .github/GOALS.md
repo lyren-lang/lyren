@@ -102,8 +102,9 @@ elaborator [finds](../lyren/compiler/dependent/implicits.md#registered-evidence)
 sums, quotients, resizing with fixed points, and choice exist.
 
 1. A statement of the [kernel rules](../lyren/compiler/dependent/judgments.md) beyond
-   functions, pairs and booleans: paths, then glued types, higher sums and usages. A
-   second checker needs them, and nothing claims soundness before.
+   functions, pairs, booleans and based path induction. Next come dimension and face
+   rules, composition, glued types, higher sums and usages. A second checker needs
+   these rules before it can establish soundness.
 2. [Nested sums](../lyren/compiler/dependent/sums.md#nested-types) through older sums
    with paths or with nested types of their own.
 

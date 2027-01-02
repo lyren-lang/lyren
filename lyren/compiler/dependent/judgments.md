@@ -1,4 +1,4 @@
-# A model of dependent functions, pairs and booleans
+# A model of dependent functions, pairs, booleans and based paths
 
 The [checked model](../../../tests/dependent/library/kernel.lyr) uses the dependent
 dialect of Lyren. Run these commands from the repository root after `./x boot`.
@@ -8,9 +8,10 @@ lyr check --dependent tests/dependent/library/kernel.lyr
 lyr types --dependent tests/dependent/library/kernel.lyr
 lyr check --dependent tests/dependent/library/wrong_argument.lyr
 lyr check --dependent tests/dependent/library/wrong_projection.lyr
+lyr check --dependent tests/dependent/library/wrong_path.lyr
 ```
 
-The first command accepts. The second lists no admitted axioms. Both negative
+The first command accepts. The second lists no admitted axioms. All three negative
 examples must fail with E38.
 See the [CLI replay](../../../tests/dependent/library/transcript.txt).
 
@@ -49,6 +50,27 @@ the second rule therefore gives a derivation at B(r, meaning(fst z, r)).
 Conversely, `pack` substitutes two derivations into the pairing rule.
 The second must already be typed over the value of the first.
 
+## Based paths
+
+Fix a section x of A over G. The context P of
+[based paths](../../.x/spec/12-kernel.md#path-induction)
+contains triples (r, y, h), with y in A(r) and h a path from x(r) to y.
+For a family B over P, its restriction to the base sends r to B(r, x(r), refl).
+The two remaining constructors of `derives` use the same substitution rule as
+pairs and functions.
+
+| Rule | Premises | Conclusion | Interpretation |
+| --- | --- | --- | --- |
+| reflexivity | x in A over G | G ⊢ x = x | Return refl at x(r) |
+| induction | G ⊢ B(-, x(-), refl) | P ⊢ B | Eliminate h with the method at r |
+
+The equation `path_beta` computes induction on the interpreted reflexivity
+proof for every B, including families that depend on h. For `symmetry` the
+family asks for a path back from y to x(r). Its method is reflexivity.
+A second example uses a constant Boolean family. The method reads false
+from the environment while the starting point is true. Returning the point
+would fail `at_base` and incorrectly accept `wrong_path.lyr`.
+
 ## Claims and boundary
 
 By induction, `meaning` maps each derivation of G ⊢ A to a function taking
@@ -66,9 +88,10 @@ selecting bool at true and the impossible order at false. Reading the
 first component in place of the second fails the final equation.
 
 This is a semantic model. Contexts, families and environment maps are
-Lyren values. Only derivations are inductive syntax. Paths express equations
-in the surrounding language. The modeled fragment has no path rule,
-Glue, higher sums, quantities, admitted constants or universe hierarchy.
+Lyren values. Only derivations are inductive syntax. The starting section is a
+semantic input. The model uses host path induction for a fixed carrier at
+each environment. It omits dimension and face rules, general composition,
+Glue, higher sums, quantities, admitted constants and the universe hierarchy.
 There is no translation from [kernel records](trusted.md) to these trees.
 The result depends on the Lyren checker itself. An independent review and a
 correspondence proof remain necessary for any claim about the implementation.
