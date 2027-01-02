@@ -107,9 +107,12 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
   with a move to another name after a pause. Once the stream owns it,
   cancellation closes the stream first. After the buffer moves out, the
   payload drops first on all three exits.
-  Next, in the named case change `let s := enter p;` to
-  `let s := p |> enter;`. Both `new u32` and a record holding a box
-  still give N31 at `s.buffer`. Check the plan for the pipeline result.
+  [Pipelines](../lyren/elaborate/lent_owners.lyr) such as `p |> enter`
+  and `(p) |> enter {a := payload}` share this plan. Compare
+  [the loan across a pause](../tests/soundness/ownership/destructor_generic_pipe_twin.lyr)
+  with its missing-effect twin. Parenthesizing the stage in `p |> (enter)`
+  still gives N31 at `s.buffer`. Preserve the grouping of `p |> (f x)`
+  when investigating bare callees.
 - [Nested fields in destructors](../lyren/elaborate/owned_paths.md#moving-a-field)
   follow [chapter 26](../lyren/.x/spec/26-destruction.md#the-checked-interface).
   After `./x boot`, [replay](../lyren/.x/tests/reproduce.md)
