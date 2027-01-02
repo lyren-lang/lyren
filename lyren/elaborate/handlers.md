@@ -75,6 +75,8 @@ Calling an arrow with row `(¬async, more, e)` needs an immediate answer to
 `more` as well as to operations supplied through `e`
 ([chapter 28](../.x/spec/28-computation.md#rows)). This holds for a callback
 and for a declared function with that row of its own. Order makes no difference.
+A call that requests an operation while a value with a linear duty is open asks the same
+way ([duties.lyr](duties.lyr), [EFF.HANDLE.954–965](../.x/tests/effects/handlers/duties.lyr)).
 The checker reads the expanded row, so `let web : effect := (more,)` makes
 `(web, ¬async, e)` ask for the same answer. Without a letter, `¬async` is
 an effect error. The exclusion follows the letter throughout the signature.
@@ -85,7 +87,11 @@ The checker records the request when that arrow runs. In `with late (f ())`,
 the clause of `late` must therefore answer at once, even if the caller has
 another handler for the same operation. A handler by clauses checks its
 implicit call `c ()` inside `ANSWERS` in the same way. Other clauses may
-wait. A request from the answering clause goes to an outer handler.
+wait. A request from the answering clause goes to an outer handler. If the handler has
+inputs and its computation may run tasks, no clause may wait, since the next request gets
+the inputs only after the answer to this one. That is `unsupported effects`, as the
+checker cannot tell whether two requests meet
+([linear_slow_sibling](../../tests/soundness/effects/linear_slow_sibling.lyr)).
 
 An unmarked callback such as `more` can meet a marked input. The input
 then requires an immediate answer when the callee runs it. In the other
@@ -166,8 +172,8 @@ handler. It also stops when a call could carry the request in its result
 or a promised entry is absent from the call's effects. See the
 [judgment cases](../../tests/compiler/judgments/prompts/bodies.txt).
 An unhandled operation in `main` still gets the host error first. Any other
-outstanding request there has no caller to answer it. Host requests,
-unresolved handler values and recursive interfaces with outstanding
+outstanding request there has no caller to answer it. The host answers an operation without `async`
+at once, so its requests may reach `main`. Unresolved handler values and recursive interfaces with outstanding
 requests remain unsupported.
 
 ## Entries with parameters

@@ -46,6 +46,9 @@ let note_prompt       := 16
 
 let reason_unlettered := 170
 
+// A clause may wait before it answers a request that needs its answer at once.
+let reason_late_answer := 196
+
 // A letter keeps its exclusions in the binder. Named requests need the
 // arrow's own note even when a fresh row letter would absorb all of them.
 let named_prompt : bytes -> u32 -> u32 :=
@@ -236,7 +239,8 @@ let call_prompt : bytes -> u32 -> u32 :=
 
 let require_prompt : bytes -> u32 -> bool -> u32 :=
   | e entry pending -> match true with
-    | _ when opposite (is_operation entry) -> unsupported e missing_effect_set nowhere
+    | _ when opposite (told_effect entry = effect_asks) ->
+      unsupported e missing_effect_set nowhere
     | _ when load_word e elaborate_decl_now % raised_loan = 0 ->
       unsupported e missing_effect_set nowhere
     | _ when pending -> call_prompt e entry
@@ -278,7 +282,7 @@ let swap_prompt : bytes -> (u32, u32) -> (u32, u32) :=
   )
 
 // A future passed straight to await runs under the current handlers.
-// A join keeps each child's handler until that same await.
+// A join and a race keep each child's handler until that same await.
 let awaited_here : bytes -> bytes -> u32 -> bool :=
   | b e node -> match holder_of b e node (node + 20) with
     | 0 -> false
@@ -293,9 +297,9 @@ let joined_here : bytes -> bytes -> u32 -> bool :=
     | 0 -> false
     | call when node_is     b call tree_group -> joined_here b e call
     | call when node_is_not b call tree_apply -> false
-    | call when making_word b e (first_child b call) = word_join ->
+    | call when scope_word (making_word b e (first_child b call)) ->
       awaited_here b e call
-    | _                                                          -> false
+    | _                                                           -> false
 
 // A full call asks again on the last arrow. For a local name, prompt_use
 // sees the written type even if the clause marked more of its inputs.
@@ -345,20 +349,32 @@ let end_value_prompt : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 
         match making_word b e (first_child b node) with
           | 0 -> false
           | _ -> awaited_here b e node
-      | _ when keeps_functions e made -> false
+      | _ when opposite (stays_quiet e made) -> false
       | _ -> names_within e pending (names_of (load_word e region_ran));
     match within with
       | true  -> add_prompt e names
       | false -> unsupported e missing_effect_set (node_start b node)
   )
 
+// Whether a value carries no request on: it holds no function and no future, or it is a
+// function that names no entry, neither itself nor in what it gives.
+let stays_quiet : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when opposite (is_arrow e t)            -> opposite (keeps_functions e t)
+      | _ when 0 < names_of (type_effects e t)    -> false
+      | _ when keeps_functions e (type_first e t) -> false
+      | _                                         -> stays_quiet e (type_second e t)
+  )
+
 let check_prompt : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
   | b e head before made at -> (
     let (names, _) := swap_prompt e before;
     match true with
-      | _ when names = 0              -> 0
-      | _ when elaborate_failed e     -> 0
-      | _ when keeps_functions e made -> unsupported e missing_effect_set at
+      | _ when names = 0          -> 0
+      | _ when elaborate_failed e -> 0
+      | _ when opposite (stays_quiet e made) -> unsupported e missing_effect_set at
       | _ -> (
         let call := bound_handler b e (unwrapped b head);
         let name := match node_is b call tree_apply with
@@ -372,7 +388,12 @@ let check_prompt : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
           | 0 -> unsupported e missing_effect_set at
           | _ -> (
             let inputs := next_sibling b (next_sibling b word);
-            prompt_clauses b e (first_child b word) (first_set b inputs) names at
+            let sets   := first_set b inputs;
+            let _      := match sets = inputs with
+              | true  -> 0
+              | false -> prompt_others b e sets names true at;
+            let first := first_child b word;
+            prompt_clauses b e first first sets names at
           )
       )
   )
@@ -404,31 +425,70 @@ let first_set : bytes -> u32 -> u32 :=
     | _ when node_is b node tree_clauses -> node
     | _                                  -> first_set b (next_sibling b node)
 
-let prompt_clauses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e name set names at -> match true with
+// A handler with inputs hands them from one answer to the next. So a clause that waits
+// keeps the requests of other tasks waiting too, even if their own clauses do not.
+let prompt_others : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b e set names tasks at -> match true with
+    | _ when opposite tasks -> 0
+    | _ when names = 0      -> 0
+    | _ when has_verdict e  -> 0
+    | _ when set = 0        -> 0
+    | _ -> match may_suspend e (last_effects e (noted_type e set)) with
+      | true  -> unsupported e missing_effect_set at
+      | false -> prompt_others b e (next_sibling b set) names tasks at
+
+// The entry that a clause for this operation answers. One of the host has the name of
+// its effect, which other operations can share.
+let answered_entry : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> match operation_entry b e name with
+    | 0     -> first_request_in e (names_of (answered_effects b e name))
+    | entry -> entry
+
+let first_request_in : bytes -> u32 -> u32 :=
+  | e names -> match names with
+    | 0 -> 0
+    | _ when is_request (first_name e names) -> first_name e names
+    | _                                      -> first_request_in e (later_names e names)
+
+// all is the first of the operations, of which name is the one that set answers.
+let prompt_clauses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e all name set names at -> match true with
     | _ when names = 0     -> 0
     | _ when has_verdict e -> 0
     | _ when name = 0      -> add_prompt e names
     | _ when word_code b name = word_lost ->
-      prompt_clauses b e (next_sibling b name) set names at
+      prompt_clauses b e all (next_sibling b name) set names at
     | _ -> (
-      let entry := operation_entry b e name;
+      let entry := answered_entry b e name;
       let later := next_sibling b name;
       let next  := next_sibling b set;
       match true with
         | _ when entry_of e names entry = 0 ->
-          prompt_clauses b e later next names at
+          prompt_clauses b e all later next names at
         | _ when noted_type e set = 0 -> unsupported e missing_effect_set at
         | _ -> (
           let word := last_effects e (noted_type e set);
           match may_suspend e word with
-            | true  -> reject_rule e rule_effect at
+            | true  -> reject_because e reason_late_answer entry rule_effect at
             | false -> (
-              let _ := prompt_entries e (names_of word) false 0;
-              prompt_clauses b e later next (names_but e names entry 0) at
+              let _    := prompt_entries e (names_of word) false 0;
+              let left := without_answered b e all names entry;
+              prompt_clauses b e all later next left at
             )
         )
     )
+
+// The requests without the one that a clause answers. An effect of the host goes only if
+// there is a clause for each of its operations.
+let without_answered : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e all names entry -> (
+    let whole := match is_request entry with
+      | true  -> names_all b e all entry operation_first
+      | false -> true;
+    match whole with
+      | true  -> names_but e names entry 0
+      | false -> names
+  )
 
 // A nonempty filter selects entries passed on from an input. Requests
 // made in an answering clause run outside the handler.

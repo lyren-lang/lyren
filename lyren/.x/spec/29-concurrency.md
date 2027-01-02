@@ -32,6 +32,8 @@ order. On an escaping failure cancel unfinished siblings and retain all
 committed failures. A child that completes under attempt can return its
 failure as data.
 No cancellation can silently consume a pending linear success value.
+No task waits while it owns a [linear duty](21-resources.md#usage-and-lifetime), so a
+cancellation never finds one open.
 
 A [channel operation](51-channels.md#cancellation-and-ownership) can
 commit before its child reports. Record both events. Losing a race

@@ -233,6 +233,48 @@ let take_owned : bytes -> bytes -> u32 -> u32 -> bool :=
     fits
   )
 
+// Whether the input of a pipeline can have a duty while the stage still runs something.
+// Then the input is checked first, as it runs first. Otherwise the arguments of the
+// stage would be judged before anything waits for them.
+let waits_first : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e call input stage -> match runs_part b e (call - 20) stage with
+    | false -> false
+    | true  -> makes_duty b e input (node_start b input)
+
+// Whether a node from this one back to the offset first is a call or an await.
+let runs_part : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node first -> match true with
+    | _ when node < syntax_node_base           -> false
+    | _ when node_start b node < first         -> false
+    | _ when opposite (elaborate_step e first) -> false
+    | _ when node_is b node tree_apply         -> true
+    | _ when node_is b node tree_select        -> true
+    | _                                        -> runs_part b e (node - 20) first
+
+// Whether a name from this node back to the offset first is linear or a declaration
+// that gives a value with a duty after all of its inputs.
+let makes_duty : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node first -> match true with
+    | _ when node < syntax_node_base           -> false
+    | _ when node_start b node < first         -> false
+    | _ when opposite (elaborate_step e first) -> false
+    | _ when node_is_not b node tree_name      -> makes_duty b e (node - 20) first
+    | _ when linear_head b e node              -> true
+    | _ -> (
+      let found := find_declaration b e node;
+      let gives := match found with
+        | 0 -> false
+        | _ -> check_declaration b e (found - 1) |> last_result e |> has_duty e;
+      match gives with
+        | true  -> true
+        | false -> makes_duty b e (node - 20) first
+    )
+
+let last_result : bytes -> u32 -> u32 :=
+  | e ty -> match is_arrow e (resolve e ty) with
+    | true  -> last_result e (type_second e (resolve e ty))
+    | false -> ty
+
 let open_duties : bytes -> u32 :=
   | e -> (
     let around := load_word e duties_around;
@@ -273,6 +315,7 @@ let pass_duties : bytes -> u32 :=
 // Effects run while values wait. A failure leaves the names from the attempt floor
 // on, and one that an effect variable stands for may be among its effects. A task
 // that waits may be cancelled, and chapter 29 lets no cancellation consume a value.
+// Whether a request waits is for the handler to say, so it asks for an answer at once.
 let meet_duties : bytes -> u32 -> u32 :=
   | e word -> (
     let floor := newer (scope_floor e) (capture_floor e);
@@ -282,9 +325,9 @@ let meet_duties : bytes -> u32 -> u32 :=
     match true with
       | _ when elaborate_failed e -> 0
       | _ when flow_ended e       -> 0
-      | _ when opposite (may_suspend e word) -> 0
-      | _ when duty_waits e floor            -> unsupported e missing_effect_set nowhere
-      | _                                    -> 0
+      | _ when opposite (duty_waits e floor) -> 0
+      | _ when may_suspend e word            -> unsupported e missing_effect_set nowhere
+      | _                                    -> prompt_entries e (names_of word) true 0
   )
 
 // What leaves here, up to the attempt floor, loses the values that wait.
