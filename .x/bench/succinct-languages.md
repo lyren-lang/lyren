@@ -109,7 +109,7 @@ The Rust port was faster on the total in 59 of the 60 rounds, and Go in
 were 1.835 for Rust and 1.362 for Go. The largest single gap against
 Rust was XOR followed by cardinality. In the local `otool -tv` output
 Rust used `eor.16b` for XOR and `cnt.16b` and `udot.4s` for the reduction.
-Go used `cnt.8b`. Lyren used [scalar population counts](../../lyren/std/src/num/u64.lyr).
+Go used `cnt.8b`. Lyren used [scalar population counts](../../lyren/std/num/u64.lyr).
 The [next pass](succinct.md#simd-set-updates) isolates the change to the
 XOR loop before also changing the population count.
 

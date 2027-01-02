@@ -54,7 +54,7 @@ Trimming leaves 80 and 8080 valid. In `80a`, `stray 2` locates the first invalid
 
 [fmt.grouped](https://github.com/lyren-lang/lyren/blob/main/lyren/std/src/fmt.lyr) inserts a separator in a string of digits. [sizes.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/fmt/sizes.lyr) groups the digits before `fmt.right 10` pads the column. The [output](https://github.com/lyren-lang/lyren/blob/main/tests/full/fmt/transcript.txt) includes `7,340,032`. Keep the original number for calculation. The commas would fail `parse.natural`.
 
-For a size computed in `u32`, [num.arithmetic](https://github.com/lyren-lang/lyren/blob/main/lyren/std/src/num/arithmetic.lyr) provides operations with `fail overflow`. This excerpt from [bitmap.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/arithmetic/bitmap.lyr) charges four bytes per pixel and 54 for the header.
+For a size computed in `u32`, [num.arithmetic](https://github.com/lyren-lang/lyren/blob/main/lyren/std/num/arithmetic.lyr) provides operations with `fail overflow`. This excerpt from [bitmap.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/arithmetic/bitmap.lyr) charges four bytes per pixel and 54 for the header.
 
 ```lyren
 let env.core.(effect.(fail), num.(u32))

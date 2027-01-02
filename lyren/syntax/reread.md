@@ -72,6 +72,6 @@ Compare the entire reply including the final `+`.
 Over 25 alternating pairs following two warm-up pairs, the median paired
 elapsed change including startup was −0.8% without padding and −3.3% at
 the byte limit. Retired instructions fell 1.4% and 4.5%. The same edit
-on `std/src/num/f64_bytes.lyr` took 2.2% less time and on
+on `std/num/f64_bytes.lyr` took 2.2% less time and on
 `examples/editor/tests.lyr` took 0.2% more. Median peak footprint was
 unchanged. These results cover R, which also parses from scratch.

@@ -106,8 +106,8 @@ n and m are the digits of 64 bits of the two inputs, the longer one first.
 | `parse`, `shown` in decimal | n * n. [Long ones](#long-numbers) take less |
 | `parse_in`, `shown_in` in the other bases | n |
 
-The digits lie in [limbs.lyr](num/limbs.lyr), the loops over them in
-[rows.lyr](num/rows.lyr) and their texts in [numerals.lyr](num/numerals.lyr). All rows
+The digits lie in [limbs.lyr](../num/limbs.lyr), the loops over them in
+[rows.lyr](../num/rows.lyr) and their texts in [numerals.lyr](../num/numerals.lyr). All rows
 of digits come from one arena, which can
 [give no digit twice](../../elaborate/vecs.md). A number that ends hands its memory
 back, but a program that made 4,294,967,295 digits in all, 34 GB of them, gets `oom` for

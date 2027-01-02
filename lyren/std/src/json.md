@@ -117,7 +117,7 @@ A value is one of seven kinds, so a `match` over it is complete:
   [JSON Lines probe](../../../.x/bench/json_lines.md).
 
 The digits of a number are read once, also those behind a point. Up to 18 of them make a
-whole number of 64 bits, from which [lemire.lyr](num/lemire.lyr) takes the nearest `f64`.
+whole number of 64 bits, from which [lemire.lyr](../num/lemire.lyr) takes the nearest `f64`.
 `i64.parse` and `f64.parse` read a longer number and one with an exponent again.
 
 A text without an escape is copied once, in one piece. In a name or a value with

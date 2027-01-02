@@ -100,7 +100,7 @@ value (0x1.921fb54442d18p+0, some (vector (x 0, y -1, z 0)))
 | `size a` / `unit a` / `between a b` | Length / unit vector (or `none` for zero) / angle in `[0, pi]` (0 if either is zero) |
 
 - For finite inputs, `size`, `unit`, `dot`, and each component of `cross` round once. `unit` still succeeds when length overflows (e.g., scaling `(3, 4, 5)` by least positive `f64` or `7 * 2^1019`, [range.lyr](../../../tests/full/vector/range.lyr)); `dot`/`cross` survive massive cancellation (e.g., `2^1800 - 2^1800 + 3` or two half-subnormal products summing to a subnormal, [areas.lyr](../../../tests/full/vector/areas.lyr)).
-- For parts 0 or in `[2^-400, 2^400]`, coordinates split into pairs; outside that range, exponents stay separate and signed 54-bit blocks sum top-down (three tails shift a block by `< 3` units, continuing through cancellation or near midpoints via shared [columns.lyr](num/columns.lyr)).
+- For parts 0 or in `[2^-400, 2^400]`, coordinates split into pairs; outside that range, exponents stay separate and signed 54-bit blocks sum top-down (three tails shift a block by `< 3` units, continuing through cancellation or near midpoints via shared [columns.lyr](../num/columns.lyr)).
 - `between` scales each vector independently (invariant from least positive `f64` to `2^1023`, [corner.lyr](../../../tests/full/vector/corner.lyr)); across 65,536 finite pairs (including near-parallel), max error was <= 2 ULP.
 
 ## Matrices

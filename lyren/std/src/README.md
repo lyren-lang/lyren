@@ -32,8 +32,8 @@ package supplies a module only if it is absent here. S0 callers use their
 | [sparse_bit_vector.lyr](sparse_bit_vector.lyr) and [roaring_bitmap.lyr](roaring_bitmap.lyr) | `env.std.sparse_bit_vector` and `env.std.roaring_bitmap`, see [sparse sets](succinct.md#sparse-sets) |
 | [packed_vector.lyr](packed_vector.lyr), [elias_fano.lyr](elias_fano.lyr) and [wavelet_matrix.lyr](wavelet_matrix.lyr) | `env.std.packed_vector`, `env.std.elias_fano` and `env.std.wavelet_matrix`, see [integer sequences](succinct.md#integer-sequences) |
 | [num.lyr](num.lyr) | `env.std.num` |
-| [num/u8.lyr](num/u8.lyr) and neighbors | `env.std.num.u8`–`u64` (also [bits](bits.md), [bytes](bytes.md)), `env.std.num.i8`–`i64` |
-| [num/arithmetic.lyr](num/arithmetic.lyr) | `env.std.num.arithmetic`, see [steps that fail](#steps-that-fail) |
+| [num/u8.lyr](../num/u8.lyr) and neighbors | `env.std.num.u8`–`u64` (also [bits](bits.md), [bytes](bytes.md)), `env.std.num.i8`–`i64` |
+| [num/arithmetic.lyr](../num/arithmetic.lyr) | `env.std.num.arithmetic`, see [steps that fail](#steps-that-fail) |
 | [text.lyr](text.lyr) and [text modules](text/) | `env.std.text` with [`ascii`, `place`, `utf8`, `utf16`](text.md), [`utf16_index`](text.md#indexed-utf-16-positions) and [`builder`](builder.md) |
 | [str.lyr](str.lyr), [text/grapheme.lyr](text/grapheme.lyr) | `env.std.str`, `env.std.text.grapheme`, see [pulling scalars and clusters](text.md#pulling-scalars-and-clusters) |
 | [text/diff.lyr](text/diff.lyr) | `env.std.text.diff`, see [what changes between two texts](diff.md) |
@@ -56,15 +56,15 @@ package supplies a module only if it is absent here. S0 callers use their
 | [channel.lyr](channel.lyr) | `env.std.channel`, see [texts between tasks](channel.md) |
 | [cmp.lyr](cmp.lyr), [algebra.lyr](algebra.lyr) | `env.std.cmp`, `env.std.algebra` ([monoids](algebra.md)) |
 | [iter.lyr](iter.lyr), [iter/pull.lyr](../iter/pull.lyr) | `env.std.iter` ([fold/slice consumers](iter.md)), `env.std.iter.pull` ([pulling one step at a time](iter.md#pulling-one-step-at-a-time)) |
-| [num/f64.lyr](num/f64.lyr), [num/f64_bytes.lyr](num/f64_bytes.lyr), [num/shortest.lyr](num/shortest.lyr), [num/lemire.lyr](num/lemire.lyr), [num/exact_f64.lyr](num/exact_f64.lyr) | `env.std.num.f64` ([floating numbers](floats.md)) and helpers `f64_bytes`, `shortest`, `lemire`, `exact_f64` |
+| [num/f64.lyr](../num/f64.lyr), [num/f64_bytes.lyr](../num/f64_bytes.lyr), [num/shortest.lyr](../num/shortest.lyr), [num/lemire.lyr](../num/lemire.lyr), [num/exact_f64.lyr](../num/exact_f64.lyr) | `env.std.num.f64` ([floating numbers](floats.md)) and helpers `f64_bytes`, `shortest`, `lemire`, `exact_f64` |
 | [math/powers.lyr](math/powers.lyr) | `env.std.math.powers`, [products and roots](math.md#powers) for `math.power` |
 | [math.lyr](math.lyr), [math/angle.lyr](math/angle.lyr), [math/single.lyr](math/single.lyr), [math/wave.lyr](math/wave.lyr) | `env.std.math`, `env.std.math.angle` ([mathematics](math.md)), plus fast-path `single` and `wave` ([single numbers first](math.md#single-numbers-first)) |
-| [num/rational.lyr](num/rational.lyr), [num/interval.lyr](num/interval.lyr), [num/decimal.lyr](num/decimal.lyr) | `env.std.num.rational`, `interval`, `decimal`, see [exact numbers](exact.md) |
-| [num/big.lyr](num/big.lyr), [num/limbs.lyr](num/limbs.lyr), [num/rows.lyr](num/rows.lyr), [num/numerals.lyr](num/numerals.lyr), [num/u128.lyr](num/u128.lyr) | `env.std.num.big` ([arbitrary-precision integers](big.md)) and `limbs`, `rows`, `numerals`, `u128` (shared with exact numbers) |
-| [num/columns.lyr](num/columns.lyr) | Shared integer products for final rounding of complex/vector results |
-| [num/complex.lyr](num/complex.lyr), [num/vector.lyr](num/vector.lyr), [num/matrix.lyr](num/matrix.lyr) | `env.std.num.complex` ([complex](math.md#complex-numbers)), `vector` ([vectors](math.md#vectors)), `matrix` ([matrices](math.md#matrices)) |
-| [num/dual.lyr](num/dual.lyr), [math/term.lyr](math/term.lyr) | `env.std.num.dual`, `env.std.math.term`, see [slopes](math.md#slopes) |
-| [math/pi.lyr](math/pi.lyr), [num/wide.lyr](num/wide.lyr) | `env.std.math.pi` ([digits of pi](math.md#digits-of-pi)), `env.std.num.wide` ([pairs](math.md#pairs)) |
+| [num/rational.lyr](../num/rational.lyr), [num/interval.lyr](../num/interval.lyr), [num/decimal.lyr](../num/decimal.lyr) | `env.std.num.rational`, `interval`, `decimal`, see [exact numbers](exact.md) |
+| [num/big.lyr](../num/big.lyr), [num/limbs.lyr](../num/limbs.lyr), [num/rows.lyr](../num/rows.lyr), [num/numerals.lyr](../num/numerals.lyr), [num/u128.lyr](../num/u128.lyr) | `env.std.num.big` ([arbitrary-precision integers](big.md)) and `limbs`, `rows`, `numerals`, `u128` (shared with exact numbers) |
+| [num/columns.lyr](../num/columns.lyr) | Shared integer products for final rounding of complex/vector results |
+| [num/complex.lyr](../num/complex.lyr), [num/vector.lyr](../num/vector.lyr), [num/matrix.lyr](../num/matrix.lyr) | `env.std.num.complex` ([complex](math.md#complex-numbers)), `vector` ([vectors](math.md#vectors)), `matrix` ([matrices](math.md#matrices)) |
+| [num/dual.lyr](../num/dual.lyr), [math/term.lyr](math/term.lyr) | `env.std.num.dual`, `env.std.math.term`, see [slopes](math.md#slopes) |
+| [math/pi.lyr](math/pi.lyr), [num/wide.lyr](../num/wide.lyr) | `env.std.math.pi` ([digits of pi](math.md#digits-of-pi)), `env.std.num.wide` ([pairs](math.md#pairs)) |
 | [stats.lyr](stats.lyr), [stats/paired.lyr](stats/paired.lyr) | `env.std.stats` ([samples](stats.md) and [paired readings](stats.md#paired-readings)) |
 | [hash.lyr](hash.lyr), [derive.lyr](derive.lyr) | `env.std.hash` ([hashes](hash.md)), `env.std.derive` ([functions that fields tell](derive.md)) |
 | [encoding/base32.lyr](encoding/base32.lyr) | [Base32 and Base32hex](base32.md) |

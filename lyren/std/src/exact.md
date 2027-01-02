@@ -298,6 +298,6 @@ roundings to fewer and to more places, and
 [transcript](../../../tests/full/decimal/transcript.txt) runs them as native programs
 and shows the error for a quotient without a rounding.
 
-Both modules work on [sizes of 128 bits](num/u128.lyr) between their steps.
+Both modules work on [sizes of 128 bits](../num/u128.lyr) between their steps.
 [divided.lyr](../../../tests/full/decimal/divided.lyr) has their division at the ends of
 its ways.

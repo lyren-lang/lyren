@@ -54,7 +54,7 @@ let told : () -> str -> () / log, alloc, fail oom :=
 
 [fmt.grouped](https://github.com/lyren-lang/lyren/blob/main/lyren/std/src/fmt.lyr) は数字の並びに区切りを挿入します．[sizes.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/fmt/sizes.lyr) は桁を区切ってから `fmt.right 10` で列を右にそろえます．[出力](https://github.com/lyren-lang/lyren/blob/main/tests/full/fmt/transcript.txt) には `7,340,032` と表示されます．コンマを含むと `parse.natural` に渡しても失敗するので，計算用には元の数値を残します．
 
-`u32` でサイズを計算する場合，[num.arithmetic](https://github.com/lyren-lang/lyren/blob/main/lyren/std/src/num/arithmetic.lyr) には `fail overflow` を持つ演算があります．次の [bitmap.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/arithmetic/bitmap.lyr) の抜粋では，画素ごとに 4 バイトを掛け，ヘッダーの 54 バイトを加えます．
+`u32` でサイズを計算する場合，[num.arithmetic](https://github.com/lyren-lang/lyren/blob/main/lyren/std/num/arithmetic.lyr) には `fail overflow` を持つ演算があります．次の [bitmap.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/arithmetic/bitmap.lyr) の抜粋では，画素ごとに 4 バイトを掛け，ヘッダーの 54 バイトを加えます．
 
 ```lyren
 let env.core.(effect.(fail), num.(u32))

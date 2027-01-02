@@ -170,7 +170,7 @@ Enabled by [21 added file/arg imports](../../coda/lift/README.md) (process/netwo
 | `powers` | 5,768 -> 3,022 | 1,186 -> 427 | 2.20 -> 2.33 |
 | `digits` | 9,997 -> 4,889 | 1,669 -> 822 | 1.74 -> 1.84 |
 
-Changes: (1) [32-bit half loops](../../lyren/std/src/num/rows.lyr) in 64-bit registers (2 muls/digit for factors <2^32); (2) unshifted Knuth division; (3) divide-and-conquer decimal conversion down to 32×19-digit chunks; (4) 6-bit windowed `power_in`. On 1–2-limb numbers (insts): `shown` −11%, `power_in` −10%, `power` −7%, `times` −3%, `parse` +9%, `over` +7%.
+Changes: (1) [32-bit half loops](../../lyren/std/num/rows.lyr) in 64-bit registers (2 muls/digit for factors <2^32); (2) unshifted Knuth division; (3) divide-and-conquer decimal conversion down to 32×19-digit chunks; (4) 6-bit windowed `power_in`. On 1–2-limb numbers (insts): `shown` −11%, `power_in` −10%, `power` −7%, `times` −3%, `parse` +9%, `over` +7%.
 
 ## Programs that wait, through Coda · 2026-12-28
 

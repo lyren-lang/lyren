@@ -139,7 +139,7 @@ pairs, including startup and I/O.
 | --- | ---: | ---: | ---: |
 | lyren/syntax/lexer.lyr | 74 | −8.0% | −7.3% |
 | lyren/std/src/text.lyr | 58 | −7.2% | −7.0% |
-| lyren/std/src/num/f64_bytes.lyr | 50 | −6.9% | −7.4% |
+| lyren/std/num/f64_bytes.lyr | 50 | −6.9% | −7.4% |
 | lyren/std/README.md | 128 | −7.7% | −5.0% |
 
 Retired instructions fell 28–33% on these files. The Japanese and

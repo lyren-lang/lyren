@@ -87,7 +87,7 @@ index after it. A pipe carries the index from one part to the next.
 ```lyren
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
-let env.std.num.digits
+let env.std.int.digits
 let env.std.text.copy
 
 let assignment : bytes -> u32 -> u32 :=
@@ -263,7 +263,7 @@ texts, and never more of them than necessary:
 ```lyren
 let env.core.num.(u32)
 let env.std.io.print
-let env.std.num.digits
+let env.std.int.digits
 let env.std.text.diff
 
 let before := "name = demo\nport = 80\nlog = no\n"

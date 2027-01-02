@@ -377,7 +377,7 @@ cut -d' ' -f1-2 "$u/index" | LC_ALL=C sort | uniq -c
 grep ' candidate ' "$u/index"
 cat > "$u/expected" <<'ROWS'
 library candidate lyren/std/src/list.lyr flipped
-library candidate lyren/std/src/num/u128.lyr turned
+library candidate lyren/std/num/u128.lyr turned
 library candidate lyren/std/src/text/patch.lyr flip
 ROWS
 awk '$2 != "file" && $4 == "even" {exit 1}' "$u/index"

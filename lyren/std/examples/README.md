@@ -14,7 +14,7 @@ lyr run lyren/std/examples/photos.lyr
 | [login](login.lyr) | Follows a relative redirect after login and sends the cookies for the new path | [url](../src/url.md), [text](../src/text.md) |
 | [letter](letter.lyr) | Lists the parts of a mail with their names, types and decoded sizes | [base64](../src/encoding.md#base64), [MIME](../src/mime.md), [table](../src/table.md) |
 | [strangers](strangers.lyr) | Finds the addresses in a log that are in no allowed network | [regex](../regex/README.md), [address and block](../src/address.md) |
-| [expenses](expenses.lyr) | Adds up the rows of a CSV file by one of its columns | [csv](../encoding/csv/README.md), [u32](../src/num/u32.lyr), [fmt](../src/fmt.md) |
+| [expenses](expenses.lyr) | Adds up the rows of a CSV file by one of its columns | [csv](../encoding/csv/README.md), [u32](../num/u32.lyr), [fmt](../src/fmt.md) |
 | [notes](notes.lyr) | Turns lines of JSON into a table of Markdown and into CSV | [json](../src/json.md), [csv](../encoding/csv/README.md), [fmt](../src/fmt.md) |
 | [appointments](appointments.lyr) | Confirms daily appointments that have a single UTC time | [calendar](../time/README.md#the-calendar), [clock](../time/README.md), [zone](../time/zone.md) |
 | [photos](photos.lyr) | Gives files a name that starts with their date, and tells of dates that do not exist | [regex](../regex/README.md), [calendar](../time/README.md#the-calendar), [path](../fs/path.md) |

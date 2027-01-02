@@ -67,7 +67,7 @@ import. A separate package can still serve bootstrap callers, as
 The packages below are split by subject. Packages such as [flags](flags/README.md)
 select `dialect := full` in their `.config.lyr`. The [configuration](.config.lyr)
 of `std` lists the
-[nested packages](build/README.md#nested-packages), so `//std/num:division` is
+[nested packages](build/README.md#nested-packages), so `//std/int:division` is
 a library that any package can name. The others hold sources that a program
 joins before its own code.
 

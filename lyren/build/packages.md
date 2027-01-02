@@ -78,7 +78,7 @@ The path of a module follows from its package and its file.
 
 | Package | File | Module |
 | --- | --- | --- |
-| `std` | `num/bits.lyr` | `env.std.num.bits` |
+| `std` | `int/bits.lyr` | `env.std.int.bits` |
 | `kit` | `shapes/round.lyr` | `env.deps.kit.shapes.round` |
 | `kit` | `kit.lyr` | `env.deps.kit` |
 | `kit` | `text/text.lyr` | `env.deps.kit.text` |
@@ -151,11 +151,11 @@ because no other file has to import it.
 
 `env.package` stands for the package of the importing file, which is
 `env.deps.kit` in `kit`. In a nested package it is the outermost one, so the
-files of `std/num` also write `env.package.num.bits`. `let env.package` alone
+files of `std/int` also write `env.package.int.bits`. `let env.package` alone
 imports the root file, so the other files of `kit` then write `kit.name`.
 
 ```lyren
-let env.std.num.bits
+let env.std.int.bits
 
 let env.package.shapes.round.(next)
 
