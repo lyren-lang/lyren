@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Exercise the compiled selector with paths alone. No worktree changes and
+# no Linux tools are needed. Pass the executable built by precheck.sh.
+set -euo pipefail
+choose=$1
+
+expect() {
+    local path=$1 plan token
+    shift
+    plan=$("$choose" "$path" | tr ' ' '\n')
+    for token in "$@"; do
+        if ! grep -Fqx -- "$token" <<< "$plan"; then
+            echo "Missing $token for $path in precheck plan: $plan" >&2
+            exit 1
+        fi
+    done
+}
+
+expect coda/graph/places.lyr 7 51 52 55 69 72 86 87 keys \
+    cli_tests library_tests binaries sizes
+expect lyren/compiler/dependent/kernel.lyr 20 35 37 46 92 96
+expect lyren/elaborate/check.files 39 43 45 47 49 67
+expect lyren/generate/generate.files 39 72 75 93 sizes
+expect lyren/std/time/time.lyr 53 binaries sizes
+expect lyren/build/workspace.lyr 9 32 cli_tests library_tests
+expect tests/compiler/placement/readings.jsonl 41 keys
+expect tests/compiler/tooling/order.lyr 7
+expect .config.lyr all sizes binaries
+expect .x/tool_sizes.lyr sizes
+expect .x/tasks.lyr launcher
+expect .x/ci/cli.files cli_tests library_tests
+expect coda/README.md keys
+expect $'lyren/std/name with\na break.lyr' 53
+
+docs=$("$choose" README.md .github/CONTRIBUTING.md coda/graph/README.md)
+[[ -z $docs ]]

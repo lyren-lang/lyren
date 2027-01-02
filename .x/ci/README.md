@@ -51,64 +51,50 @@ each other contributor. No GitHub account lookup is needed.
 
 ## Choose checks before pushing
 
-In Bash at the root after `./x boot` on Linux x86-64 or Apple silicon,
-list tasks with `./x`. Preview the shared checks with `./x precheck --dry-run`.
-The [launcher](../tasks.lyr) runs the [precheck group](../../.config.lyr)
-and each additional task with `--jobs 1`. It exits with the first failing
-status. A bare `./x precheck` runs only the shared checks. Pick the affected
-tasks explicitly, including those that read a changed format.
+After [boot](../setup.md), fetch and rebase onto `origin/main`. Run
+`./x precheck` at the root of a trusted checkout. Preview the plan with
+`./x precheck --dry-run`. To add a task, use for example
+`./x precheck commit_credits`. Extra tasks never replace the automatic checks.
 
-| Change | Example |
-| --- | --- |
-| Task runner | `./x precheck launcher` |
-| Standard library package | `./x precheck std#time` for the time package |
-| Command line and library transcripts | `./x precheck cli_tests library_tests` on Linux |
+The [launcher](precheck.sh) finds paths changed since the merge base with
+`origin/main`, including local commits, staged and unstaged edits, deletions,
+both sides of renames and untracked files outside the ignore rules. It runs
+the six shared checks first. The [selector](../../tests/compiler/precheck.lyr)
+adds checks for the union of those paths. For example, a change under
+`coda/arch/x64` selects the CLI and library tests, the binaries, the size
+table, tooling, source probes and native Coda suites.
 
-Numbered compiler suites have their own runner. On Linux, follow
-[the native build](../../tests/compiler/native/README.md#build) and use
-[`--only`](../../tests/compiler/native/README.md#run-chosen-suites) with one
-lane. On a Mac, select the corresponding
-[Darwin suite](../../tests/compiler/darwin/README.md#run-it) by name.
-Record any coverage left to Actions, including Linux-only suites.
+The [Linux runner](precheck_linux.sh) uses a private copy of the current
+files. When workspace tools can change it runs a fresh Linux boot and
+checks every row of `workspace-tools.sizes.tsv`. Each row gives the bytes,
+the limit in bytes and the tool name. Reduce code that exceeds its limit.
+The driver runs the selected `cli_tests`, `library_tests` and `binaries`
+tasks one at a time. The first failure stops the run.
 
-Start with the rows for the inputs you changed. For example, a change to
-the x86-64 lowerer shared by Linux and Windows calls for
-`"$BUILD/replay" "$LOWER0" "$DIR" --only "69 87 90 91" 1` in place of
-the last command in the build example. Use a fresh `DIR` each time.
+For suites with [declared inputs](../../tests/compiler/inputs.lyr), the
+preview lists candidates. The runner builds [base keys](../../tests/compiler/base_keys.lyr)
+and lets [replay](../../tests/compiler/reuse.lyr) compare the exact inputs,
+including lowered modules and tool bytes, just as it does for a pull request.
+A line starting with `Reused` means the inputs matched. The key file lasts
+only for that invocation. Other suites use the [suite table](../../tests/compiler/suites.lyr)
+and groups of readers in the selector. The [scheduler](../../tests/compiler/schedule.lyr)
+adds prerequisites. Shared toolchain changes can select the entire native job.
+The separate browser and processor jobs are outside this check.
 
-| Input | Native suites |
-| --- | --- |
-| Workspace tasks and build rules | 9 workspace, 32 builds and packages |
-| Standard library programs that read input | 53 standard library |
-| Record defaults in the checker or generator | 39 defaults |
-| Recursion groups and evaluation | 43 recursion, 45 judgments, 47 execution |
-| Dependent checker and renderer | 20 evidence, 35 binders, 37 reports, 46 levels |
-| Proof search | 92 theorems, 96 library proofs |
-| Coda graph and machine | 3 verifier, 51 runs, 52 passes, 55 allocation |
-| Coda lowering from source | 75 frames and words, 93 host calls and limits |
-| x86-64 Linux code and vectors | 69 programs, 87 vectors |
-| x86-64 Windows code and vectors | 90 programs, 91 vectors |
+On Linux x86-64 use the [native prerequisites](../../tests/compiler/native/README.md#build).
+On Apple silicon install QEMU (`brew install qemu`) and start a Docker engine
+with amd64 image support for the first Linux run. The [guest builder](precheck.Dockerfile)
+downloads Ubuntu packages and caches a Linux kernel and userspace in
+`.work`. Subsequent runs can use the cached image offline. The
+[guest](precheck_vm.sh) runs with one CPU and 4 GiB of RAM and receives
+only private copies of the inputs. Emulating individual processes can
+crash on the seed or generated tools. An x86-64 Docker engine can run the
+container directly. A missing comparison base, unavailable Linux runtime
+or failed boot stops the check. A preview does not count as a pass.
 
-Find other readers in [the suite list](../../tests/compiler/suites.lyr).
-The [scheduler](../../tests/compiler/schedule.lyr) adds prerequisites.
-The [input lists for reuse](../../tests/compiler/inputs.lyr) cover only
-the suites whose results can carry over between runs.
-
-When a change can affect executable sizes, rebuild on Linux x86-64 and
-check the [size table](../coverage.md#ci-report-driver). A successful boot
-can still leave a tool above its limit. From the root in Bash, run
-
-```bash
-./x boot --jobs 1 &&
-driver=$(cat .work/boot-path) &&
-awk '$1 > $2 { print; over = 1 } END { exit (!NR || over) }' \
-  "${driver%/lyr}/workspace-tools.sizes.tsv"
-```
-
-Each printed row gives the size in bytes, the limit in bytes and the tool.
-Reduce the generated code until it fits. The macOS boot omits this table.
-On a Mac, measure the affected Linux x86-64 executables against the
-[limits in KiB](../tool_sizes.lyr) and confirm the Linux boot in Actions.
+Keep the [selection tests](precheck_test.sh) current when adding a reader.
+They run with the selector even in a preview. To investigate a failed suite,
+use [the focused replay instructions](../../tests/compiler/native/README.md#run-chosen-suites).
 
 ## Keep a run short
 

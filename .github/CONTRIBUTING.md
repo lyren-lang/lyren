@@ -99,15 +99,17 @@ Check every commit on the branch. A compliant PR title alone is insufficient.
 
 ### Before pushing
 
-After [boot](../.x/setup.md), run `./x precheck` from the root of a trusted
-checkout. Add the names of the workspace tasks affected by the change.
-For example, use `./x precheck launcher` for the task runner. It runs the
-built-in lint, width, file length, file order, style and formatting checks,
-then the named tasks, one job at a time. Fix the first failure and rerun.
-Repeat after resolving conflicts. Reboot if packed tools changed.
+After [boot](../.x/setup.md), fetch and rebase onto `origin/main`. Before
+every push, run `./x precheck` at the root of a trusted checkout and require
+a successful exit. It runs lint, width, file length, file order, style and
+formatting checks. It also selects native suites, `cli_tests`, `library_tests`,
+`binaries` and Linux tool size checks from the changed paths. No suite
+numbers or task names are required.
 
-Use the [CI guide](../.x/ci/README.md#choose-checks-before-pushing) to
-choose tasks and run the affected native suites separately.
+See the [CI guide](../.x/ci/README.md#choose-checks-before-pushing) for the
+Linux and Docker prerequisites and how to read `./x precheck --dry-run`.
+Fix the first failure and rerun. Repeat after resolving conflicts. If
+your change breaks main, fix it before continuing other work.
 
 ### What CI runs
 
