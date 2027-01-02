@@ -112,6 +112,32 @@ exchanges these summands. The two zero cases have different types and
 need no comparison. Changing only the argument on one side gives
 `E38` at the final `refl`, with `n = 0` as a counterexample.
 
+The [repeated addition cases](places.lyr) check and export a billion
+and one additions of 1,000,000,001 starting at 7. Reducing the answer
+by one gives `E38`. The [induction rule](../../../lyren/compiler/dependent/numbers.md)
+also applies to a known suffix of an unknown number. Changing the step
+to read the index or double the accumulator still needs the ordinary walk.
+
+For a smaller comparison after boot, send the byte `D` followed by the
+unit. Expect just `D` and exit status 0.
+
+```bash
+work=$(dirname "$(cat .work/boot-path)")
+(printf D; cat <<'UNIT'
+let p := | (i : nat) -> nat
+let s : nat -> nat -> nat := | n a -> a + 3
+let r : nat -> nat := elim p 7 s
+let e : r 100000 = 300007 := refl
+UNIT
+) | "$work/workspace-tools/specialize"
+```
+
+On macOS arm64 at `a7b77e0237`, the median was 46.332 ms before and
+1.805 ms after batching (31 alternating pairs after five warmups, including
+startup). Counting successful 20-byte allocations in `arena.node` separately
+gave 1,198,745 and 308 records. For `n + a + 2` and `r 3000 = 4504507`,
+both versions allocated 53,767 records.
+
 The [long arithmetic chains](theorems.lyr) check and export 1,024 copies
 of an order proof under addition and multiplication. The sum has 1,023
 `joint` records. Leaving out a summand gives `E38`. A product of 3,073
