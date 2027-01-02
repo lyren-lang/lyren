@@ -132,6 +132,7 @@ must fail in its last line:
 | `reject/chaum_pedersen` | E38 at the checked share from one answer, although modulo 8 the wrong share 1 of g = 3 answers the challenge 1 after the first messages 3 and 1 |
 | `reject/or_proofs` | E38 at the logarithm of y from two answers, although modulo 8 who has the logarithm of w = 1 answers two challenges with the same part for y = 3 |
 | `reject/feldman` | E38 at the value of the polynomial for a share that passes when g may be 1, although with g = 1 a wrong share passes |
+| `reject/pedersen_vss` | E38 at the committed polynomial for each polynomial that fits pairs that pass, although modulo 7 the forged pair 1, 1 at 1 and the honest pair at 2 pass and fit the line 1 (`not_bound`) |
 | `reject/elgamal` | E38 at decryption for any g, although modulo 5 the power 1 of 2 is not 1 and the decryption of 1 is 2 |
 | `reject/dsa` | E38 at a signature of one hash that verifies each other hash, although modulo 23 with q = 11 the signature (5, 6) of 9 does not verify 8 |
 | `reject/paillier` | E38 at a product of two ciphertexts that encrypts the product of their messages, although with n = 3 the ciphertext of 1 is 4 and 4 * 4 leaves 7 modulo 9, the ciphertext of 2 |
