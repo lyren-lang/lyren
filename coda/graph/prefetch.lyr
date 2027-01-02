@@ -1,0 +1,1065 @@
+// Insert software prefetch hints into single-threaded indirect-gather loops when
+// the gathered table is at least 8 MiB. Keeps the original loop behind a runtime
+// guard and clones a prefetched loop that looks 16 iterations ahead while staying
+// strictly below both the index bound and the table bound.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+let env.package.graph.cells
+let env.package.graph.words
+let env.package.graph.homes
+let env.package.graph.code
+let env.package.graph.flow
+let env.package.graph.stand
+let env.package.graph.rings
+let env.package.graph.annex
+let env.package.graph.annex.(pair, put_cell)
+
+// Lookahead distance (iterations) and minimum table size (8 MiB).
+let lookahead := 16
+
+let min_bytes := 8388608
+
+let max_blocks := 16
+
+let max_gathers := 4
+
+let max_chain := 4
+
+let max_loops := 8
+
+// Scratch layout inside stand.grafted (disjoint from rings and stand.spare).
+let ways := stand.grafted
+
+let copied := ways + 2 * places.block_room
+
+let moved := stand.spare
+
+let rows := copied + 2 * places.block_room
+
+let loop_count := rows + 2 * max_loops
+
+let block_sum := loop_count + 2
+
+// Per-loop analysis record (re-populated for each loop during rewrite).
+let cur_stamp  := block_sum + 2
+let cur_m      := cur_stamp + 2
+let cur_latch  := cur_m + 2
+let cur_exit   := cur_latch + 2
+let cur_iv     := cur_exit + 2
+let cur_iv_nxt := cur_iv + 2
+let cur_limit  := cur_iv_nxt + 2
+let cur_idx_op := cur_limit + 2
+let cur_idx_sh := cur_idx_op + 2
+let cur_idx_bs := cur_idx_sh + 2
+let cur_idx_v  := cur_idx_bs + 2
+let cur_ng     := cur_idx_v + 2
+let cur_pref_l := cur_ng + 2
+
+// Each gather entry takes 10 bytes: tbl_op, tbl_sh, tbl_base, tbl_len, key_v.
+let gathers := cur_pref_l + 2
+
+// Pure key chain values (up to max_chain) and their cloned values during emit.
+let chain_v   := gathers + 10 * max_gathers
+let chain_new := chain_v + 2 * max_chain
+
+let gather_at : u32 -> u32 :=
+  | g -> gathers + 10 * g
+
+let moved_to : bytes -> u32 -> u32 :=
+  | b v -> match cells.load b (moved + 2 * v) with
+    | 0 -> v
+    | w -> w
+
+let copy_of : bytes -> u32 -> u32 :=
+  | b n -> cells.load b (copied + 2 * n)
+
+let is_inside : bytes -> u32 -> u32 -> bool :=
+  | b stamp v -> rings.is_member b (homes.block b v) stamp
+
+let load_shift : u32 -> u32 :=
+  | op -> match op with
+    | 27 -> 0
+    | 40 -> 1
+    | 28 -> 2
+    | 41 -> 3
+    | _  -> 9
+
+let is_any_lit_u32 : bytes -> u32 -> bool :=
+  | b v -> (
+    let def := stand.definition b v;
+    match def with
+      | 0 -> false
+      | _ -> match code.operation b def with
+        | 0 -> cells.load b def / 256 = 0
+        | _ -> false
+  )
+
+let lit_u32_val : bytes -> u32 -> u32 :=
+  | b v -> (
+    let def := stand.definition b v;
+    cells.load b (def + 2) + 65536 * cells.load b (def + 4)
+  )
+
+let is_inv_or_lit : bytes -> u32 -> u32 -> bool :=
+  | b stamp v -> match is_inside b stamp v with
+    | false -> true
+    | true  -> is_any_lit_u32 b v
+
+let is_lit_u32 : bytes -> u32 -> u32 -> bool :=
+  | b v want -> (
+    let def := stand.definition b v;
+    match def with
+      | 0 -> false
+      | _ -> match code.operation b def with
+        | 0 -> match cells.load b def / 256 with
+          | 0 -> cells.load b (def + 2) + 65536 * cells.load b (def + 4) = want
+          | _ -> false
+        | _ -> false
+  )
+
+// Check whether `scaled` is `idx << sh` or `idx * (1 << sh)` (or `idx` when sh = 0).
+let is_scaled : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b scaled idx sh -> match sh with
+    | 0 -> scaled = idx
+    | _ -> (
+      let def := stand.definition b scaled;
+      match def with
+        | 0 -> false
+        | _ -> (
+          let op := code.operation b def;
+          let x  := cells.load b (def + 2);
+          let y  := cells.load b (def + 4);
+          match op with
+            | 11 -> match x = idx with
+              | true  -> is_lit_u32 b y sh
+              | false -> false
+            | 3  -> (
+              let stride := match sh with
+                | 1 -> 2
+                | 2 -> 4
+                | _ -> 8;
+              match x = idx with
+                | true  -> is_lit_u32 b y stride
+                | false -> match y = idx with
+                  | true  -> is_lit_u32 b x stride
+                  | false -> false
+            )
+            | _  -> false
+        )
+    )
+
+// Match `addr = base + scaled(idx, sh)` with loop-invariant `base`. Returns base + 1 or 0.
+let match_indexed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b stamp addr idx sh -> (
+    let def := stand.definition b addr;
+    match def with
+      | 0 -> 0
+      | _ -> match code.operation b def with
+        | 1 -> (
+          let x := cells.load b (def + 2);
+          let y := cells.load b (def + 4);
+          match is_scaled b y idx sh with
+            | true  -> match is_inside b stamp x with
+              | false -> x + 1
+              | true  -> 0
+            | false -> match is_scaled b x idx sh with
+              | true  -> match is_inside b stamp y with
+                | false -> y + 1
+                | true  -> 0
+              | false -> 0
+        )
+        | _ -> 0
+  )
+
+// Match `v = iv + 1` or `1 + iv`.
+let is_step_one : bytes -> u32 -> u32 -> bool :=
+  | b v iv -> (
+    let def := stand.definition b v;
+    match def with
+      | 0 -> false
+      | _ -> match code.operation b def with
+        | 1 -> (
+          let x := cells.load b (def + 2);
+          let y := cells.load b (def + 4);
+          match x = iv with
+            | true  -> is_lit_u32 b y 1
+            | false -> match y = iv with
+              | true  -> is_lit_u32 b x 1
+              | false -> false
+        )
+        | _ -> false
+  )
+
+// Pure non-trapping ops allowed in an index-to-key chain.
+let is_key_op : u32 -> bool :=
+  | op -> match op with
+    | 1  -> true
+    | 2  -> true
+    | 8  -> true
+    | 9  -> true
+    | 10 -> true
+    | 11 -> true
+    | 12 -> true
+    | 13 -> true
+    | 18 -> true
+    | _  -> false
+
+// Check whether a block contains any disallowed side effects (calls, stores, atomics, prefetch).
+let block_clean : bytes -> u32 -> u32 -> bool :=
+  | b at last -> match at with
+    | _ when at = last -> true
+    | _ -> (
+      let op := code.operation b at;
+      let bad := match code.form b at with
+        | words.calling     -> true
+        | words.calling_ref -> true
+        | words.spawning    -> true
+        | words.joining     -> true
+        | words.atomic      -> true
+        | words.acting      -> match words.action_of op with
+          | words.load8     -> false
+          | words.load16    -> false
+          | words.load32    -> false
+          | words.load64    -> false
+          | words.load128   -> false
+          | words.check     -> false
+          | words.room_left -> false
+          | _               -> true
+        | _                 -> false;
+      match bad with
+        | true  -> false
+        | false -> block_clean b (code.after b at) last
+    )
+
+let loop_clean : bytes -> u32 -> u32 -> bool :=
+  | b m k -> match k with
+    | _ when k = m -> true
+    | _ -> (
+      let n := rings.member b k;
+      let first := flow.start b n |> code.after_list b;
+      match block_clean b first (flow.ending b n) with
+        | false -> false
+        | true  -> loop_clean b m (k + 1)
+    )
+
+// Find the unique back-edge predecessor of `h`. Returns latch + 1, or 0 if not unique.
+let unique_latch : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h e found -> match e with
+    | 0 -> found
+    | _ -> (
+      let n := rings.way_from b e;
+      let next := rings.next_way b e;
+      match flow.dominates b h n with
+        | false -> unique_latch b h next found
+        | true  -> match found with
+          | 0 -> unique_latch b h next (n + 1)
+          | _ -> 0
+    )
+
+// Find the edge targeting `target` in block `n`'s ending. Returns edge place or 0.
+let edge_to : bytes -> u32 -> u32 -> u32 :=
+  | b n target -> (
+    let (entry, count) := flow.ending b n |> code.first_edge b;
+    find_edge b target entry count
+  )
+
+let find_edge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b target way left -> match left with
+    | 0 -> 0
+    | _ -> match cells.load b way = target with
+      | true  -> way
+      | false -> (
+        let (next, rest) := code.next_edge b way left;
+        find_edge b target next rest
+      )
+
+// Find an induction variable input of `h` whose back-edge arg at `way` is `iv + 1`.
+let find_iv : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h way k count -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let iv  := flow.first_value b h + k;
+      let nxt := cells.load b (way + 4 + 2 * k);
+      match homes.type b iv = 0 with
+        | true  -> match is_step_one b nxt iv with
+          | true  -> (
+            let _ := cells.store b cur_iv iv;
+            let _ := cells.store b cur_iv_nxt nxt;
+            1
+          )
+          | false -> find_iv b h way (k + 1) count
+        | false -> find_iv b h way (k + 1) count
+    )
+
+// Match `switch (cmp <u limit)` with case 0 (out/in) or case 1 (in/out) at block `n`.
+// Returns limit + 1 if valid, else 0.
+let match_exit_test : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b stamp n cmp_v -> (
+    let last := flow.ending b n;
+    match code.operation b last with
+      | 24 -> match cells.load b (last + 4) with
+        | 1 -> (
+          let cv := cells.load4 b (last + 6);
+          match cv < 2 with
+            | false -> 0
+            | true  -> (
+              let e0 := last + 10;
+              let e1 := code.after_edge b e0;
+              let t_out := match cv with
+                | 0 -> cells.load b e0
+                | _ -> cells.load b e1;
+              let t_in := match cv with
+                | 0 -> cells.load b e1
+                | _ -> cells.load b e0;
+              match rings.is_member b t_out stamp with
+                | true  -> 0
+                | false -> match rings.is_member b t_in stamp with
+                  | false -> 0
+                  | true  -> (
+                    let key := cells.load b (last + 2);
+                    let def := stand.definition b key;
+                    match def with
+                      | 0 -> 0
+                      | _ -> match code.operation b def with
+                        | 16 -> match cells.load b (def + 2) = cmp_v with
+                          | false -> 0
+                          | true  -> (
+                            let lim := cells.load b (def + 4);
+                            match is_inside b stamp lim with
+                              | true  -> 0
+                              | false -> match homes.type b lim = 0 with
+                                | true  -> lim + 1
+                                | false -> 0
+                          )
+                        | _ -> 0
+                  )
+            )
+        )
+        | _ -> 0
+      | _ -> 0
+  )
+
+// Find an index load `raw = load(idx_base + iv * stride)` in header `h`.
+let find_idx_load : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b stamp at last v -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let (next, w) := code.step b at v;
+      let op := code.operation b at;
+      let sh := load_shift op;
+      match sh < 4 with
+        | false -> find_idx_load b stamp next last w
+        | true  -> (
+          let addr := cells.load b (at + 2);
+          let iv   := cells.load b cur_iv;
+          let bs1  := match_indexed b stamp addr iv sh;
+          match bs1 with
+            | 0 -> find_idx_load b stamp next last w
+            | _ -> (
+              let _ := cells.store b cur_idx_op op;
+              let _ := cells.store b cur_idx_sh sh;
+              let _ := cells.store b cur_idx_bs (bs1 - 1);
+              let _ := cells.store b cur_idx_v v;
+              1
+            )
+        )
+    )
+
+// Collect pure key chain from `raw` to `v` into `chain_v[0..depth-1]`.
+// Returns depth (1..max_chain) if `v` depends on `raw` via pure ops, else 0.
+let collect_chain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b stamp raw v depth -> match v = raw with
+    | true  -> depth
+    | false -> match depth < max_chain with
+      | false -> 0
+      | true  -> match is_inside b stamp v with
+        | false -> 0
+        | true  -> (
+          let def := stand.definition b v;
+          match def with
+            | 0 -> 0
+            | _ -> (
+              let op := code.operation b def;
+              match is_key_op op with
+                | false -> 0
+                | true  -> match op with
+                  | 18 -> (
+                    let x := cells.load b (def + 2);
+                    let d := collect_chain b stamp raw x (depth + 1);
+                    match d with
+                      | 0 -> 0
+                      | _ -> (
+                        let _ := cells.store b (chain_v + 2 * (d - 1 - depth)) v;
+                        d
+                      )
+                  )
+                  | _ -> (
+                    let x := cells.load b (def + 2);
+                    let y := cells.load b (def + 4);
+                    let inv_x := is_inv_or_lit b stamp x;
+                    let inv_y := is_inv_or_lit b stamp y;
+                    match inv_x with
+                      | false -> match inv_y with
+                        | false -> 0
+                        | true  -> (
+                          let d := collect_chain b stamp raw x (depth + 1);
+                          match d with
+                            | 0 -> 0
+                            | _ -> (
+                              let _ := cells.store b (chain_v + 2 * (d - 1 - depth)) v;
+                              d
+                            )
+                        )
+                      | true -> match inv_y with
+                        | true  -> 0
+                        | false -> (
+                          let d := collect_chain b stamp raw y (depth + 1);
+                          match d with
+                            | 0 -> 0
+                            | _ -> (
+                              let _ := cells.store b (chain_v + 2 * (d - 1 - depth)) v;
+                              d
+                            )
+                        )
+                  )
+            )
+        )
+
+// Find a dominating bounds check `k <u tbl_len` (loop-invariant `tbl_len`) for block `blk`.
+// Returns tbl_len + 1 or 0.
+let find_tbl_len : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b stamp m blk key k -> match k with
+    | _ when k = m -> 0
+    | _ -> (
+      let n := rings.member b k;
+      let got := match flow.dominates b n blk with
+        | false -> 0
+        | true  -> check_dom_bound b stamp n blk key;
+      match got with
+        | 0 -> find_tbl_len b stamp m blk key (k + 1)
+        | _ -> got
+    )
+
+let check_dom_bound : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b stamp n blk key -> (
+    let last := flow.ending b n;
+    match code.operation b last with
+      | 24 -> match cells.load b (last + 4) with
+        | 1 -> (
+          let cv := cells.load4 b (last + 6);
+          match cv < 2 with
+            | false -> 0
+            | true  -> (
+              let e0 := last + 10;
+              let t_ok := match cv with
+                | 0 -> code.after_edge b e0 |> cells.load b
+                | _ -> cells.load b e0;
+              match flow.dominates b t_ok blk with
+                | false -> 0
+                | true  -> (
+                  let cond := cells.load b (last + 2);
+                  let def  := stand.definition b cond;
+                  match def with
+                    | 0 -> 0
+                    | _ -> match code.operation b def with
+                      | 16 -> match cells.load b (def + 2) = key with
+                        | false -> 0
+                        | true  -> (
+                          let len := cells.load b (def + 4);
+                          match is_inside b stamp len with
+                            | true  -> 0
+                            | false -> match homes.type b len = 0 with
+                              | true  -> len + 1
+                              | false -> 0
+                        )
+                      | _ -> 0
+                )
+            )
+        )
+        | _ -> 0
+      | _ -> 0
+  )
+
+// Extract key value `k` from `tbl_addr = tbl_base + scaled(k, sh)` and verify it is a gather.
+let try_gather : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b stamp m blk op addr -> (
+    let ng := cells.load b cur_ng;
+    match ng < max_gathers with
+      | false -> 0
+      | true  -> (
+        let sh  := load_shift op;
+        let def := stand.definition b addr;
+        match def with
+          | 0 -> 0
+          | _ -> match code.operation b def with
+            | 1 -> (
+              let x := cells.load b (def + 2);
+              let y := cells.load b (def + 4);
+              let raw := cells.load b cur_idx_v;
+              match try_gather_pair b stamp m blk op sh raw x y with
+                | 1 -> 1
+                | _ -> try_gather_pair b stamp m blk op sh raw y x
+            )
+            | _ -> 0
+      )
+  )
+
+let unscale_key : bytes -> u32 -> u32 -> u32 :=
+  | b scaled sh -> match sh with
+    | 0 -> scaled + 1
+    | _ -> (
+      let def := stand.definition b scaled;
+      match def with
+        | 0 -> 0
+        | _ -> (
+          let op := code.operation b def;
+          let x  := cells.load b (def + 2);
+          let y  := cells.load b (def + 4);
+          match op with
+            | 11 -> match is_lit_u32 b y sh with
+              | true  -> x + 1
+              | false -> 0
+            | 3 -> (
+              let stride := match sh with
+                | 1 -> 2
+                | 2 -> 4
+                | _ -> 8;
+              match is_lit_u32 b y stride with
+                | true  -> x + 1
+                | false -> match is_lit_u32 b x stride with
+                  | true  -> y + 1
+                  | false -> 0
+            )
+            | _ -> 0
+        )
+    )
+
+let try_gather_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b stamp m blk op sh raw base_v scaled_v -> match is_inside b stamp base_v with
+    | true  -> 0
+    | false -> (
+      let k1 := unscale_key b scaled_v sh;
+      match k1 with
+        | 0 -> 0
+        | _ -> (
+          let key := k1 - 1;
+          match collect_chain b stamp raw key 0 with
+            | 0 -> 0
+            | _ -> (
+              let len1 := find_tbl_len b stamp m blk key 0;
+              match len1 with
+                | 0 -> 0
+                | _ -> (
+                  let ng  := cells.load b cur_ng;
+                  let row := gather_at ng;
+                  let _   := cells.store b row       op;
+                  let _   := cells.store b (row + 2) sh;
+                  let _   := cells.store b (row + 4) base_v;
+                  let _   := cells.store b (row + 6) (len1 - 1);
+                  let _   := cells.store b (row + 8) key;
+                  let _   := cells.store b cur_ng (ng + 1);
+                  1
+                )
+            )
+        )
+    )
+
+let scan_block_gathers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b stamp m blk at last v -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let (next, w) := code.step b at v;
+      let op := code.operation b at;
+      let sh := load_shift op;
+      let _  := match sh < 4 with
+        | false -> 0
+        | true  -> match v = cells.load b cur_idx_v with
+          | true  -> 0
+          | false -> try_gather b stamp m blk op (cells.load b (at + 2));
+      scan_block_gathers b stamp m blk next last w
+    )
+
+let scan_loop_gathers : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b stamp m k -> match k with
+    | _ when k = m -> cells.load b cur_ng
+    | _ -> (
+      let blk  := rings.member b k;
+      let list := flow.start b blk;
+      let v    := flow.first_value b blk + cells.load b list;
+      let _    := scan_block_gathers b stamp m blk (code.after_list b list) (flow.ending b blk) v;
+      scan_loop_gathers b stamp m (k + 1)
+    )
+
+// Find an index load `raw = load(idx_base + iv * stride)` in any block of the loop.
+let find_idx_load_loop : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b stamp m k -> match k with
+    | _ when k = m -> 0
+    | _ -> (
+      let blk  := rings.member b k;
+      let list := flow.start b blk;
+      let v0   := flow.first_value b blk + cells.load b list;
+      match find_idx_load b stamp (code.after_list b list) (flow.ending b blk) v0 with
+        | 0 -> find_idx_load_loop b stamp m (k + 1)
+        | _ -> 1
+    )
+
+// Analyze natural loop headed by `h`. Returns 1 if eligible for prefetch versioning, else 0.
+let analyze_loop : bytes -> u32 -> u32 -> u32 :=
+  | b h stamp -> (
+    let l1 := unique_latch b h (rings.first_way b h) 0;
+    match l1 with
+      | 0 -> 0
+      | _ -> (
+        let latch := l1 - 1;
+        let m     := rings.members b h stamp;
+        match m with
+          | _ when max_blocks < m -> 0
+          | _ -> match loop_clean b m 0 with
+            | false -> 0
+            | true  -> (
+              let way := edge_to b latch h;
+              let nin := flow.start b h |> cells.load b;
+              match find_iv b h way 0 nin with
+                | 0 -> 0
+                | _ -> (
+                  let iv     := cells.load b cur_iv;
+                  let iv_nxt := cells.load b cur_iv_nxt;
+                  let lim_l  := match_exit_test b stamp latch iv_nxt;
+                  let exit_b := match lim_l with
+                    | 0 -> h
+                    | _ -> latch;
+                  let lim1 := match lim_l with
+                    | 0 -> match_exit_test b stamp h iv
+                    | _ -> lim_l;
+                  match lim1 with
+                    | 0 -> 0
+                    | _ -> (
+                      match find_idx_load_loop b stamp m 0 with
+                        | 0 -> 0
+                        | _ -> (
+                          let _ := cells.store b cur_stamp stamp;
+                          let _ := cells.store b cur_m     m;
+                          let _ := cells.store b cur_latch latch;
+                          let _ := cells.store b cur_exit  exit_b;
+                          let _ := cells.store b cur_limit (lim1 - 1);
+                          let _ := cells.store b cur_ng    0;
+                          match scan_loop_gathers b stamp m 0 with
+                            | 0 -> 0
+                            | _ -> 1
+                        )
+                    )
+                )
+            )
+      )
+  )
+
+// Find all eligible indirect-gather loops in the function.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count _ -> match get (b, places.threads) with
+    | 0 -> match get (b, places.wide_memory) with
+      | 0 -> match rings.find b reached count with
+        | 0 -> 0
+        | _ -> (
+          let _ := cells.clear b ways (ways + 2 * count);
+          let _ := cells.store b loop_count 0;
+          let _ := cells.store b block_sum  0;
+          let found := find_loops b reached count 0 1;
+          let _ := match found with
+            | 0 -> 0
+            | _ -> stand.mark_loops b 58;
+          found
+        )
+      | _ -> 0
+    | _ -> 0
+
+let find_loops : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count k stamp -> match k with
+    | _ when k = reached -> cells.load b loop_count
+    | _ -> (
+      let h := flow.nth b reached k;
+      let next_stamp := match rings.is_header b h with
+        | false -> stamp
+        | true  -> match rings.is_rest b h (rings.first_way b h) with
+          | true  -> stamp
+          | false -> (
+            let found := cells.load b loop_count;
+            match found < max_loops with
+              | false -> stamp
+              | true  -> match analyze_loop b h stamp with
+                | 0 -> stamp + 1
+                | _ -> (
+                  let hdr_x := match cells.load b cur_exit = h with
+                    | true  -> 1
+                    | false -> 0;
+                  let added := 5 + hdr_x + 2 * cells.load b cur_ng + cells.load b cur_m;
+                  let sum   := cells.load b block_sum;
+                  let _     := cells.store b (ways + 2 * h) (count + sum);
+                  let _     := cells.store b (rows + 2 * found) h;
+                  let _     := cells.store b loop_count (found + 1);
+                  let _     := cells.store b block_sum (sum + added);
+                  stamp + 1
+                )
+          );
+      find_loops b reached count (k + 1) next_stamp
+    )
+
+// --- Rewriter ---
+
+let {pub} rewrite : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> match annex.begin b at to with
+    | places.overflows -> to
+    | places.fits -> (
+      let more := cells.load b block_sum;
+      let _    := annex.lead b ways at to;
+      let _    := emit_loops b (cells.load b loop_count) 0 100;
+      annex.finish b at to (annex.block_count b at + more)
+    )
+
+let emit_loops : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b found k stamp -> match k with
+    | _ when k = found -> 0
+    | _ -> (
+      let h     := cells.load b (rows + 2 * k);
+      let way   := cells.load b (ways + 2 * h);
+      let _     := analyze_loop b h stamp;
+      let _     := cells.clear b moved (moved + 2 * cells.load b places.value_count);
+      let ng    := cells.load b cur_ng;
+      let hdr_x := match cells.load b cur_exit = h with
+        | true  -> 1
+        | false -> 0;
+      let _     := number_loop_blocks b h (flow.order b 0) 0 (way + 5) (way + 6 + hdr_x + 2 * ng);
+      let _     := emit_guards b h way;
+      let _     := emit_loop_body b h (flow.order b 0) 0 (way + 5);
+      emit_loops b found (k + 1) (stamp + 1)
+    )
+
+// Assign block numbers to the cloned loop: `h` gets `h_pref`, the remaining `m - 1` blocks
+// start at `rest_start` (immediately after `h_pref`'s `2 * ng` prefetch diamond blocks).
+let number_loop_blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h reached k h_pref next_blk -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      match rings.is_member b n (cells.load b cur_stamp) with
+        | false -> number_loop_blocks b h reached (k + 1) h_pref next_blk
+        | true  -> match n = h with
+          | true -> (
+            let _ := cells.store b (copied + 2 * n) h_pref;
+            number_loop_blocks b h reached (k + 1) h_pref next_blk
+          )
+          | false -> (
+            let _ := cells.store b (copied + 2 * n) next_blk;
+            number_loop_blocks b h reached (k + 1) h_pref (next_blk + 1)
+          )
+    )
+
+let open_like : bytes -> u32 -> u32 :=
+  | b n -> (
+    let list  := flow.start b n;
+    let count := cells.load b list;
+    let _     := code.after_list b list |> annex.copy b list;
+    let next  := cells.load b annex.next_value;
+    let _     := cells.store b annex.next_value (next + count);
+    next
+  )
+
+let own_values : bytes -> u32 -> u32 -> u32 :=
+  | b v count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.load b annex.next_value - count |> cells.store b (moved + 2 * v);
+      own_values b (v + 1) (count - 1)
+    )
+
+let jump_with_range : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b target first count -> (
+    let _ := put_cell b 23;
+    let _ := put_cell b target;
+    let _ := put_cell b count;
+    put_range b first (first + count)
+  )
+
+let put_range : bytes -> u32 -> u32 -> u32 :=
+  | b v stop -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := put_cell b v;
+      put_range b (v + 1) stop
+    )
+
+// Emit the 5 guard blocks: G0 (tbl >= 8 MiB), G1 (limit > 16), G2 (iv < limit - 16),
+// G_new (jump h_pref), G_old (jump h).
+let emit_guards : bytes -> u32 -> u32 -> u32 :=
+  | b h way -> (
+    let first := open_like b h;
+    let nin   := flow.start b h |> cells.load b;
+    let g_old := way + 4;
+    let g_new := way + 3;
+    // G0: min_elems - 1 <u tbl_len_0
+    let sh0   := cells.load b (gather_at 0 + 2);
+    let len0  := cells.load b (gather_at 0 + 6);
+    let min_e := match sh0 with
+      | 0 -> min_bytes
+      | 1 -> min_bytes / 2
+      | 2 -> min_bytes / 4
+      | _ -> min_bytes / 8;
+    let c_min := annex.number b (min_e - 1);
+    let c_big := pair b 16 c_min len0;
+    let _     := annex.choose_alone b c_big g_old;
+    let _     := annex.edge_alone b (way + 1);
+    // G1: 16 <u limit
+    let _     := put_cell b 0;
+    let lim   := cells.load b cur_limit;
+    let c16   := annex.number b lookahead;
+    let c_lng := pair b 16 c16 lim;
+    let _     := annex.choose_alone b c_lng g_old;
+    let _     := annex.edge_alone b (way + 2);
+    // G2: pref_lim = limit - 16; iv_in <u pref_lim
+    let _     := put_cell b 0;
+    let plim  := pair b 2 lim c16;
+    let _     := cells.store b cur_pref_l plim;
+    let iv_in := first + (cells.load b cur_iv - flow.first_value b h);
+    let c_rm  := pair b 16 iv_in plim;
+    let _     := annex.choose_alone b c_rm g_old;
+    let _     := annex.edge_alone b g_new;
+    // G_new: jump h_pref(first..)
+    let _     := put_cell b 0;
+    let _     := jump_with_range b (way + 5) first nin;
+    // G_old: jump h(first..)
+    let _     := put_cell b 0;
+    jump_with_range b h first nin
+  )
+
+let emit_scaled : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b base_v idx_v sh -> match sh with
+    | 0 -> pair b 1 base_v idx_v
+    | _ -> (
+      let c_sh := annex.number b sh;
+      let off  := pair b 11 idx_v c_sh;
+      pair b 1 base_v off
+    )
+
+// Replay the pure key chain `chain_v[0..depth-1]` using `raw_ahead` in place of `raw`.
+let replay_chain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b raw raw_ahead k depth -> match k with
+    | _ when k = depth -> match depth with
+      | 0 -> raw_ahead
+      | _ -> cells.load b (chain_new + 2 * (depth - 1))
+    | _ -> (
+      let orig := cells.load b (chain_v + 2 * k);
+      let def  := stand.definition b orig;
+      let op   := code.operation b def;
+      let nv   := match op with
+        | 18 -> (
+          let x := chain_lookup b raw raw_ahead (cells.load b (def + 2)) k;
+          annex.single b 18 x
+        )
+        | _ -> (
+          let x := chain_lookup b raw raw_ahead (cells.load b (def + 2)) k;
+          let y := chain_lookup b raw raw_ahead (cells.load b (def + 4)) k;
+          pair b op x y
+        );
+      let _ := cells.store b (chain_new + 2 * k) nv;
+      replay_chain b raw raw_ahead (k + 1) depth
+    )
+
+let chain_lookup : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b raw raw_ahead v k -> match v = raw with
+    | true  -> raw_ahead
+    | false -> match k with
+      | 0 -> match is_inside b (cells.load b cur_stamp) v with
+        | true  -> lit_u32_val b v |> annex.number b
+        | false -> v
+      | _ -> match cells.load b (chain_v + 2 * (k - 1)) = v with
+        | true  -> cells.load b (chain_new + 2 * (k - 1))
+        | false -> chain_lookup b raw raw_ahead v (k - 1)
+
+// Emit the lookahead index load and guarded `prefetch` diamonds at the head of `h_pref`.
+// When `cur_exit == h` (non-rotated loop), guard `iv < pref_lim` first so `iv + 16 < limit`
+// holds on every iteration including after the last prefetched turn.
+let emit_prefetches : bytes -> u32 -> u32 -> u32 :=
+  | b h h_pref -> (
+    let iv_m  := cells.load b cur_iv |> moved_to b;
+    let pbase := match cells.load b cur_exit = h with
+      | false -> h_pref
+      | true  -> (
+        let cond  := pair b 16 iv_m (cells.load b cur_pref_l);
+        let first := flow.first_value b h |> moved_to b;
+        let some  := flow.start b h |> cells.load b;
+        let _     := annex.open_switch b cond;
+        let _     := put_cell b h;
+        let _     := put_cell b some;
+        let _     := put_range b first (first + some);
+        let _     := annex.edge_alone b (h_pref + 1);
+        let _     := put_cell b 0;
+        h_pref + 1
+      );
+    let c16   := annex.number b lookahead;
+    let i_ah  := pair b 1 iv_m c16;
+    let i_bs  := cells.load b cur_idx_bs;
+    let i_sh  := cells.load b cur_idx_sh;
+    let i_op  := cells.load b cur_idx_op;
+    let i_ad  := emit_scaled b i_bs i_ah i_sh;
+    let raw_a := annex.single b i_op i_ad;
+    emit_gather_prefetches b raw_a pbase (cells.load b cur_ng) 0
+  )
+
+let emit_gather_prefetches : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b raw_a h_pref ng g -> match g with
+    | _ when g = ng -> 0
+    | _ -> (
+      let row   := gather_at g;
+      let t_sh  := cells.load b (row + 2);
+      let t_bs  := cells.load b (row + 4);
+      let t_len := cells.load b (row + 6);
+      let key   := cells.load b (row + 8);
+      let raw   := cells.load b cur_idx_v;
+      let stamp := cells.load b cur_stamp;
+      let depth := collect_chain b stamp raw key 0;
+      let k_ah  := replay_chain b raw raw_a 0 depth;
+      let ok_g  := pair b 16 k_ah t_len;
+      let p_blk := h_pref + 1 + 2 * g;
+      let j_blk := p_blk + 1;
+      let _     := annex.choose_alone b ok_g j_blk;
+      let _     := annex.edge_alone b p_blk;
+      // pref_blk: compute tbl_addr and emit `prefetch`, then jump to join_blk.
+      let _     := put_cell b 0;
+      let t_ad  := emit_scaled b t_bs k_ah t_sh;
+      let _     := put_cell b words.prefetch_op;
+      let _     := put_cell b t_ad;
+      let _     := put_cell b 23;
+      let _     := annex.edge_alone b j_blk;
+      // Open join_blk (0 inputs).
+      let _     := put_cell b 0;
+      emit_gather_prefetches b raw_a h_pref ng (g + 1)
+    )
+
+let emit_loop_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h reached k h_pref -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let _ := match rings.is_member b n (cells.load b cur_stamp) with
+        | false -> 0
+        | true  -> (
+          let list := flow.start b n;
+          let some := cells.load b list;
+          let _    := open_like b n;
+          let _    := own_values b (flow.first_value b n) some;
+          let _    := match n = h with
+            | true  -> emit_prefetches b h h_pref
+            | false -> 0;
+          let last := flow.ending b n;
+          let v    := flow.first_value b n + some;
+          let _    := copy_instructions b (code.after_list b list) last v;
+          emit_ending b h n last
+        );
+      emit_loop_body b h reached (k + 1) h_pref
+    )
+
+let copy_instructions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let (next, w) := code.step b at v;
+      let _         := renumbered b at next;
+      let next_v    := cells.load b annex.next_value;
+      let _         := cells.store b annex.next_value (next_v + (w - v));
+      let _         := own_values b v (w - v);
+      copy_instructions b next last w
+    )
+
+let renumbered : bytes -> u32 -> u32 -> u32 :=
+  | b at next -> (
+    let start := cells.load4 b annex.place;
+    let _     := annex.copy b at next;
+    match cells.load4 b annex.place - start with
+      | 0 -> 0
+      | _ -> (
+        let (one, from, stop) := code.operands b at;
+        let _ := match one with
+          | 0 -> 0
+          | _ -> renumber b (start - at) one (one + 2);
+        renumber b (start - at) from stop
+      )
+  )
+
+let renumber : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b distance from stop -> match from with
+    | _ when from = stop -> 0
+    | _ -> (
+      let _ := cells.load b from |> moved_to b |> cells.store b (from + distance);
+      renumber b distance (from + 2) stop
+    )
+
+// Emit the ending of a cloned block. At `cur_exit`:
+// - if `n == h` (non-rotated), `iv < pref_lim` was already checked before `emit_prefetches`,
+//   so jump unconditionally into the loop body;
+// - if `n == latch` (rotated), test `iv_next < pref_lim` and exit to original `h` on 0.
+let emit_ending : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h n at -> match n = cells.load b cur_exit with
+    | true -> (
+      let cv := cells.load4 b (at + 6);
+      let e1 := match cv with
+        | 0 -> code.after_edge b (at + 10)
+        | _ -> at + 10;
+      match n = h with
+        | true -> (
+          let _ := put_cell b 23;
+          emit_edge b e1
+        )
+        | false -> (
+          let cmp_orig := cells.load b cur_iv_nxt;
+          let cond     := pair b 16 (moved_to b cmp_orig) (cells.load b cur_pref_l);
+          let count    := cells.load b (e1 + 2);
+          let _        := annex.open_switch b cond;
+          let _        := put_cell b h;
+          let _        := put_cell b count;
+          let _        := emit_edge_values b (e1 + 4) (code.after_edge b e1);
+          emit_edge b e1
+        )
+    )
+    | false -> match code.operation b at with
+      | 24 -> (
+        let key := cells.load b (at + 2) |> moved_to b;
+        let _   := put_cell b 24;
+        let _   := put_cell b key;
+        let cnt := cells.load b (at + 4);
+        let _   := put_cell b cnt;
+        emit_cases b (at + 6) cnt
+      )
+      | _ -> (
+        let _ := put_cell b 23;
+        emit_edge b (at + 2)
+      )
+
+let emit_cases : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> emit_edge b at
+    | _ -> (
+      let _ := annex.copy b at (at + 4);
+      let _ := emit_edge b (at + 4);
+      emit_cases b (code.after_edge b (at + 4)) (left - 1)
+    )
+
+let emit_edge : bytes -> u32 -> u32 :=
+  | b way -> (
+    let target := cells.load b way;
+    let count  := cells.load b (way + 2);
+    let dest   := match rings.is_member b target (cells.load b cur_stamp) with
+      | true  -> copy_of b target
+      | false -> target;
+    let _      := put_cell b dest;
+    let _      := put_cell b count;
+    emit_edge_values b (way + 4) (code.after_edge b way)
+  )
+
+let emit_edge_values : bytes -> u32 -> u32 -> u32 :=
+  | b from stop -> match from with
+    | _ when from = stop -> 0
+    | _ -> (
+      let _ := cells.load b from |> moved_to b |> put_cell b;
+      emit_edge_values b (from + 2) stop
+    )
