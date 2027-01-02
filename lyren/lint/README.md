@@ -278,12 +278,12 @@ with each LF starting a line.
 For a local Boolean condition, match its result and handle both values. In S0,
 keep each read after the check that permits it. See the
 [directive and multiline scans](lint.lyr). The rule checks the complete
-`match true with` token sequence, allowing comments, line breaks and one
-pair of parentheses around the subject. A longer Boolean expression is distinct.
+`match true with` token sequence, allowing comments, line breaks and nested
+parentheses around the subject. A longer Boolean expression is distinct.
 
-L10 blocks new roots, `lyren/lint/`, `lyren/document/` and `.x/lint/`. In directories still
-[being converted](../../.x/lint/core/conditions.lyr) it warns. Move each
-directory to the blocking set when its last occurrence is gone.
+L10 blocks new roots, `lyren/lint/`, `lyren/document/` and `.x/lint/`.
+In directories still [being converted](../../.x/lint/core/conditions.lyr) it warns.
+Move each directory to the blocking set when its last occurrence is gone.
 
 **L11** warns about unnamed numeric literals, including patterns, bounds,
 offsets and call arguments. Give the value a name that explains its purpose.
