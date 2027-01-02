@@ -277,6 +277,31 @@ Calls and branches end check-merging, but dominating checks still cover later ac
 
 A `w`-byte access at `y` fits iff every admitted index satisfies `y < mem_size - w + 1` (`2^32` for 65,536 pages, `w = 1`). Unread loads may use shared comparisons; check-tightening requires a private comparison. [scaled_loads.coda](../../tests/compiler/coda/graph/modules/scaled_loads.coda) ([result](../../tests/compiler/coda/graph/modules/scaled_loads_less.coda), [calls](../../tests/compiler/coda/graph/access_actions.txt), [steps](../../tests/compiler/coda/graph/steps.txt)): `i < 16384` covers `4*i` word (`+1` traps), `aliases` (`4*i < 40` admits `2^30`), `pair` (tightens to `16383`). In [thread_loads.coda](../../tests/compiler/coda/graph/modules/thread_loads.coda) ([runs](../../tests/compiler/coda/graph/threads.txt)), threaded unread loads (`direct`, `scaled`) stay so data races still trigger.
 
+## Complete rows of a reduction
+
+Before cloning an inner loop, `ahead` checks for [two counted loops](rectangles.lyr)
+that reduce complete rows. After the entry block, the outer header tests
+`i <u (n >> s)`. The next block sets the base to `i * W`, with `W = 2^s`.
+The inner header counts `j` from zero to `W` and the next block checks
+`k = i * W + j` against the same `n`. One body updates the total and increments
+`j`. Advancing the row increments `i` and carries the total unchanged. The exit
+returns that total.
+
+Keep the initial row test. A starting row outside the range returns the seed,
+even when multiplying it by `W` would wrap. On the other arm,
+`i * W < (n >> s) * W <= n`, so both products fit in an unsigned word.
+For each row, the last index is one below the first index of the next row.
+A single loop from the first base up to the exclusive limit visits the same
+indices in order, skipping the partial row. Its body keeps the same address
+arithmetic, loads and traps. A word index below `n` alone does not prove
+that a byte address is in memory.
+
+The body can use entry values, its own results, the total and `k`. No other
+use of a row base, row number, column or increment may survive. The matcher
+also excludes calls, writes, charges and extra work at a row boundary.
+[Complete rows](../../tests/compiler/coda/graph/modules/complete_rows.coda)
+pairs a sum with a reduction that needs the column and keeps both loops.
+
 ## Checks in front of a loop
 
 [ahead.lyr](ahead.lyr) + [fast.lyr](fast.lyr) clone inner single-backedge loops (no calls/charges/nested loops; strict `<u` or inclusive `<=u` headers with any positive constant stride `< 2^31`, unit-step `≠`/`=` headers, or unit countdowns to `0`) when tests are strict `<u` or inclusive `<=u` (via `!(limit <u x)` or inverted switches) on affine loop indices (step `< 2^31` or loop-invariant, built with `add`/`sub`/`mul`/`shl`) vs invariant limits (up to 8 limits; same-index strict and inclusive tests merge into one max-offset limit; checks, loop-exiting switches, and access-guarding switches qualify; decrementing indices stay):
@@ -403,6 +428,6 @@ In the lowerer, [spans.lyr](../machine/spans.lyr) re-recognizes 64-bit pre-loop 
 | --- | --- |
 | [loads.lyr](loads.lyr), [copies.lyr](copies.lyr), [checks.lyr](checks.lyr), [stand.lyr](stand.lyr) | Memory states/dominating facts, copy/fill optimization, check merging/elision & dead loads, action/limit rewrites |
 | [gather.lyr](gather.lyr), [word_parts.lyr](word_parts.lyr), [bytewise.lyr](bytewise.lyr), [scatter.lyr](scatter.lyr) | Multi-byte/halfword load, comparison and store coalescing |
-| [ahead.lyr](ahead.lyr), [even.lyr](even.lyr), [fast.lyr](fast.lyr), [thresholds.lyr](thresholds.lyr), [firsts.lyr](firsts.lyr), [leaks.lyr](leaks.lyr) | Pre-loop check hoisting, affine induction tracking, loop cloning, split bounds |
+| [ahead.lyr](ahead.lyr), [rectangles.lyr](rectangles.lyr), [even.lyr](even.lyr), [fast.lyr](fast.lyr), [thresholds.lyr](thresholds.lyr), [firsts.lyr](firsts.lyr), [leaks.lyr](leaks.lyr) | Pre-loop check hoisting, affine induction tracking, loop cloning, split bounds |
 
 Test modules `loads`, `reread`, `rechecked`, `unread_loads`, and `ahead` live in [suite passes](../../tests/compiler/coda/graph/README.md#passes).

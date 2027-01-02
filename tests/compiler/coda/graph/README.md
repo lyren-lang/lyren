@@ -229,6 +229,13 @@ results keep output and units; (2) [sweep.lyr](sweep.lyr) ([sweep.txt](sweep.txt
 negative last line) checks all 8-bit `x` ± 8 values on literal vs input ops for both
 types; (3) every generated module runs before and after.
 
+[Complete rows](modules/complete_rows.coda) checks that `ahead` produces
+[one loop](modules/flat_rows.coda) when only the combined index matters.
+The second reduction adds the column and must restart it on each row.
+[Loop actions](loop_actions.txt) cover a partial final row, a starting row
+whose scaled index wraps, the last complete row below the word limit and
+a load crossing the end of memory.
+
 [Stride effects](modules/stride_effects.coda) in [loop_actions.txt](loop_actions.txt)
 keep a fill visible to the next iteration and charge the header once per test,
 including the final one. A unit step must still skip the load on an empty range.

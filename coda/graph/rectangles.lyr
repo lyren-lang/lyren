@@ -1,0 +1,322 @@
+// One counted loop over the complete rows of a reduction. See checks.md.
+// Keep the row test in front: a starting row outside the array can overflow
+// when scaled by the width. After that test both products fit in i32.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells.(load, load4)
+let env.package.graph.code
+let env.package.graph.flow.(start, ending, first_value)
+let env.package.graph.number.(misses, power)
+let env.package.graph.pen
+let env.package.graph.pen.(cell, copy, three)
+let env.package.graph.stand
+let env.package.graph.words
+
+// The two loops form the whole function after an arbitrary entry block.
+// Its values keep their numbers. No parameter or local may escape a row.
+let entry        := 0
+
+let outer        := 1
+
+let scale        := 2
+
+let inner        := 3
+
+let check        := 4
+
+let body         := 5
+
+let advance      := 6
+
+let result       := 7
+
+let blocks       := result + 1
+
+let {pub} writer := 19
+
+// Cells of an instruction, a jump and a switch with a single case.
+let width       := 2
+
+let right       := 2 * width
+
+let jump_args   := 3 * width
+
+let first_edge  := 5 * width
+
+let pair        := 2
+
+let word_bits   := 32
+
+let add         := 1
+
+let multiply    := 3
+
+let shift_right := 12
+
+let below       := 16
+
+let leave       := 22
+
+let jump        := 23
+
+let branch      := 24
+
+let begin : bytes -> u32 -> u32 :=
+  | b n -> code.after_list b (start b n)
+
+let inputs : bytes -> u32 -> u32 :=
+  | b n -> load b (start b n)
+
+let left_of : bytes -> u32 -> u32 :=
+  | b at -> load b (at + width)
+
+let right_of : bytes -> u32 -> u32 :=
+  | b at -> load b (at + right)
+
+let literal : bytes -> u32 -> u32 -> bool :=
+  | b v n -> match stand.is_i32_literal b v with
+    | true  -> stand.word_of b v = n
+    | false -> false
+
+// The reader makes inline literals into instructions. Skip only those.
+let next : bytes -> u32 -> u32 :=
+  | b at -> match code.operation b at with
+    | 0 -> next b (code.after b at)
+    | _ -> at
+
+let first : bytes -> u32 -> u32 :=
+  | b n -> next b (begin b n)
+
+let alone : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n v op -> (
+    let at := first b n;
+    match load b at with
+      | k when k = op -> match stand.definition b v = at with
+        | true  -> next b (code.after b at) = ending b n
+        | false -> false
+      | _             -> false
+  )
+
+let jumps : bytes -> u32 -> u32 -> bool :=
+  | b from to -> (
+    let last := ending b from;
+    match load b last with
+      | k when k = jump -> left_of b last = to
+      | _               -> false
+  )
+
+let forks : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n out on -> (
+    let at := ending b n;
+    let a  := at + first_edge;
+    match load b at with
+      | k when misses (k = branch)          -> false
+      | _ when misses (right_of b at = 1)   -> false
+      | _ when 0 < load4 b (at + jump_args) -> false
+      | _ when misses (load b a = out)      -> false
+      | _                                   -> load b (code.after_edge b a) = on
+  )
+
+let argument : bytes -> u32 -> u32 -> u32 :=
+  | b n i -> load b (ending b n + jump_args + width * i)
+
+let key : bytes -> u32 -> u32 :=
+  | b n -> left_of b (ending b n)
+
+// Reject a per-row reset, an early exit or any extra work at a row boundary.
+let shape : bytes -> bool :=
+  | b -> match inputs b outer with
+    | k when misses (k = pair)              -> false
+    | _ when misses (inputs b inner = pair) -> false
+    | _ when 0 < inputs b scale + inputs b check + inputs b body -> false
+    | _ when 0 < inputs b advance + inputs b result              -> false
+    | _ when misses (jumps b entry outer)              -> false
+    | _ when misses (forks b outer result scale)       -> false
+    | _ when misses (jumps b scale inner)              -> false
+    | _ when misses (forks b inner advance check)      -> false
+    | _ when misses (forks b check advance body)       -> false
+    | _ when misses (jumps b body inner)               -> false
+    | _ when misses (jumps b advance outer)            -> false
+    | _ when misses (begin b result = ending b result) -> false
+    | _ when misses (load b (ending b result) = leave) -> false
+    | _ when misses (key b result = 1)                 -> false
+    | _ when misses (right_of b (ending b result) = first_value b outer + 1) -> false
+    | _ when misses (literal b (argument b scale 0) 0)             -> false
+    | _ when misses (argument b scale 1 = first_value b outer + 1) -> false
+    | _ -> argument b advance 1 = first_value b inner + 1
+
+let step : bytes -> u32 -> u32 -> bool :=
+  | b at i -> match load b at with
+    | k when misses (k = add)          -> false
+    | _ when misses (left_of b at = i) -> false
+    | _                                -> literal b (right_of b at) 1
+
+// The first comparison is i < (n >> shift). The second is j < 2^shift.
+let row_width : bytes -> u32 :=
+  | b -> match first b outer with
+    | t when misses (alone b outer (key b outer) below) -> 0
+    | t when misses (left_of b t = first_value b outer) -> 0
+    | t -> (
+      let d := stand.definition b (right_of b t);
+      match stand.is_operation b d shift_right with
+        | false -> 0
+        | true  -> match right_of b d with
+          | v when misses (stand.is_i32_literal b v)      -> 0
+          | v when misses (stand.word_of b v < word_bits) -> 0
+          | v -> power (stand.word_of b v)
+    )
+
+// k = i * width + j. Both ways out of the inner loop advance to the
+// next row. The k < n check always succeeds for a complete row.
+let indices : bytes -> u32 -> bool :=
+  | b w -> (
+    let row   := first_value b outer;
+    let col   := first_value b inner;
+    let plus  := first b check;
+    let test  := next b (code.after b plus);
+    let bound := stand.definition b (right_of b (first b outer));
+    match load b plus with
+      | k when misses (k = add) -> false
+      | _ when misses (alone b scale (left_of b plus) multiply)  -> false
+      | _ when misses (left_of b (first b scale) = row)          -> false
+      | _ when misses (literal b (right_of b (first b scale)) w) -> false
+      | _ when misses (alone b inner (key b inner) below)        -> false
+      | _ when misses (left_of b (first b inner) = col)          -> false
+      | _ when misses (literal b (right_of b (first b inner)) w) -> false
+      | _ when misses (right_of b plus = col) -> false
+      | _ when misses (load b test = below)   -> false
+      | _ when misses (stand.definition b (key b check) = test)     -> false
+      | _ when misses (stand.definition b (left_of b test) = plus)  -> false
+      | _ when misses (right_of b test = left_of b bound)           -> false
+      | _ when misses (next b (code.after b test) = ending b check) -> false
+      | _ when misses (alone b advance (argument b advance 0) add)  -> false
+      | _ -> step b (first b advance) row
+  )
+
+// The flattened body sees just the entry values, k, the current total
+// and its own results. Only the increment may read j, and nothing in
+// the reduction may observe j + 1 or a row-specific value.
+let index : bytes -> u32 :=
+  | b -> left_of b (stand.definition b (key b check))
+
+let allowed : bytes -> u32 -> bool :=
+  | b v -> match v with
+    | _ when v < first_value b outer     -> true
+    | _ when v = index b                 -> true
+    | _ when v = first_value b inner + 1 -> true
+    | _ when v < first_value b body      -> false
+    | _                                  -> misses (v = argument b body 0)
+
+let safe_body : bytes -> u32 -> u32 -> bool :=
+  | b at increment -> match at with
+    | _ when at = ending b body -> allowed b (argument b body 1)
+    | _ when at = increment     -> safe_body b (code.after b at) increment
+    | _ -> match code.operation b at with
+      | 0 -> safe_body b (code.after b at) increment
+      | op when misses (words.is_plain op) -> match code.width_of_load b at with
+        | 0 -> false
+        | _ when misses (allowed b (left_of b at)) -> false
+        | _ -> safe_body b (code.after b at) increment
+      | _ when misses (allowed b (left_of b at)) -> false
+      | op when words.is_pair op -> match allowed b (right_of b at) with
+        | true  -> safe_body b (code.after b at) increment
+        | false -> false
+      | _                        -> safe_body b (code.after b at) increment
+
+let {pub} fits : bytes -> u32 -> bool :=
+  | b count -> match count with
+    | _ when misses (count = blocks) -> false
+    | _ when misses (shape b)        -> false
+    | _ -> match row_width b with
+      | 0 -> false
+      | w when misses (indices b w) -> false
+      | _ -> (
+        let at := stand.definition b (argument b body 0);
+        match at with
+          | _ when at < begin b body           -> false
+          | _ when misses (at < ending b body) -> false
+          | _ when misses (step b at (first_value b inner)) -> false
+          | _ when misses (allowed b (right_of b at))       -> false
+          | _ -> safe_body b (begin b body) at
+      )
+
+// Keep the entry and row guard. The scale block now defines the width,
+// the initial k and the exclusive limit. The next two blocks are the
+// loop. Both guards pass their total to one return block.
+let flat_body     := inner + 1
+
+let done          := flat_body + 1
+
+let bounds_values := 3
+
+let counter : bytes -> u32 :=
+  | b -> first_value b scale + bounds_values
+
+// The only surviving references to the old loop locals are the total,
+// the sum of row base and column, and the column in its increment.
+let mapped : bytes -> u32 -> u32 :=
+  | b v -> match v with
+    | _ when v < first_value b outer     -> v
+    | _ when v = first_value b inner + 1 -> counter b + 1
+    | _ when v < first_value b body      -> counter b
+    | _ -> counter b + pair + 1 + v - first_value b body
+
+let zero_rows : bytes -> u32 -> u32 -> u32 :=
+  | b total to -> three b done 1 total to |> cell b scale |> cell b 0
+
+let {pub} emit : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
+    let _        := pen.start b;
+    let list     := code.blocks b at;
+    let row      := first_value b outer;
+    let size     := first_value b scale;
+    let rows     := right_of b (first b outer);
+    let k        := counter b;
+    let total    := k + 1;
+    let test     := k + pair;
+    let acc_type := load b (start b inner + right);
+    let initial  := copy b at list to
+      |> cell b (done + 1)
+      |> copy b (list + width) (ending b outer + first_edge)
+      |> zero_rows b (row + 1);
+    let bounds := cell b 0 initial
+      |> pen.number b 0 (row_width b)
+      |> three b multiply row size
+      |> three b multiply rows size
+      |> three b jump inner pair
+      |> cell b (size + 1)
+      |> cell b (row + 1);
+    let loop := copy b (start b inner) (begin b inner) bounds
+      |> three b below k (k - 1)
+      |> three b branch test 1
+      |> pen.word b 0
+      |> three b done 1 total
+      |> cell b flat_body
+      |> cell b 0;
+    let last   := cell b 0 loop |> instructions b (begin b body);
+    let finish := test + 1 + first_value b advance - first_value b body;
+    three b jump inner pair last
+      |> cell b (mapped b (argument b body 0))
+      |> cell b (mapped b (argument b body 1))
+      |> cell b 1
+      |> cell b acc_type
+      |> three b leave 1 finish
+  )
+
+let instructions : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> match at with
+    | _ when at = ending b body -> to
+    | _ -> (
+      let more    := code.after b at;
+      let next_to := match code.operation b at with
+        | 0  -> copy b at more to
+        | op -> (
+          let start_at := copy b at (at + width) to
+            |> cell b (mapped b (left_of b at));
+          match words.is_pair op with
+            | true  -> cell b (mapped b (right_of b at)) start_at
+            | false -> start_at
+        );
+      instructions b more next_to
+    )
