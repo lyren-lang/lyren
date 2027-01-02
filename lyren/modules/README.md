@@ -272,6 +272,8 @@ there and these.
 6. [sums.lyr](sums.lyr) writes sums whose payloads need no memory.
 7. [expressions.lyr](expressions.lyr) writes expressions, operators and bindings.
 8. [calls.lyr](calls.lyr) writes calls and the forms of the prelude.
+   [helpers.lyr](helpers.lyr) records which arithmetic operations need helpers
+   and writes each requested definition once, after the declarations.
    [failures.lyr](failures.lyr) writes the two failures and their handlers.
 9. [records.lyr](records.lyr) writes constructions, field reads and updates.
 10. [matches.lyr](matches.lyr) writes matches. [joins.lyr](joins.lyr) carries

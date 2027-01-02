@@ -11,13 +11,13 @@ let say_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     let argument := next_sibling b head;
     match node_kind b head with
       | _ when is_function e (node_type b e node) -> unsupported e missing_expression at
-      | 26 -> say_select b e o head argument at
-      | 1  -> match call_piped = node_detail b node with
+      | kind when kind = tree_select              -> say_select b e o head argument at
+      | kind when kind = tree_name -> match call_piped = node_detail b node with
         | false -> say_headed b e o node head argument at
         | true  -> match next_sibling b argument with
           | 0 -> say_headed b e o node head argument at
           | _ -> say_piped  b e o node head argument at
-      | _  -> unsupported e missing_expression at
+      | _                          -> unsupported e missing_expression at
   )
 
 // A selected operation of the prelude.
@@ -26,14 +26,14 @@ let say_select : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let family := first_child b head;
     let form   := prelude_code b e family;
     match form with
-      | 27 -> match text_member_of b family with
+      | _ when form = word_str     -> match text_member_of b family with
         | gives_octets -> say_octets b e o argument at
         | _            -> unsupported e missing_expression at
-      | 44 -> say_slice b e o family argument at
-      | 60 -> say_bounded b e o family argument at form
-      | 61 -> say_bounded b e o family argument at form
-      | 62 -> say_bounded b e o family argument at form
-      | _  -> unsupported e missing_expression at
+      | _ when form = word_slice   -> say_slice b e o family argument at
+      | _ when form = word_checked -> say_bounded b e o family argument at form
+      | _ when form = word_overflowing -> say_bounded b e o family argument at form
+      | _ when form = word_saturating  -> say_bounded b e o family argument at form
+      | _                              -> unsupported e missing_expression at
   )
 
 let contents_header := 8
@@ -116,31 +116,32 @@ let say_length : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       say_atom b e o argument
     )
 
-// Bits 1, 2 and 4 request checked operations. The same three bits starting at
-// 128 request just their overflow tests, after the helpers for bit operations.
-// Starting at 32768 they request saturation at either end of the u32 range.
-let overflow_bit := 128
+let plus_byte  := 43
 
-let saturate_bit := 32768
+let minus_byte := 45
+
+let times_byte := 42
+
+let u32_width  := 32
 
 let say_bounded : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e o family argument at form -> (
     let member := next_sibling b family;
     let bit    := match bounded_operator b member with
-      | 43 -> 1
-      | 45 -> 2
-      | 42 -> 4
-      | _  -> 0;
+      | op when op = plus_byte  -> add_helper
+      | op when op = minus_byte -> sub_helper
+      | op when op = times_byte -> mul_helper
+      | _                       -> 0;
     let t := node_type b e argument;
     // The checker requires one integer type. A shared loan shows the same
     // word as a value, but a narrower or signed word has different bounds.
     match bit with
       | 0 -> unsupported e missing_expression at
-      | _ when integer_form e t = 32 -> (
+      | _ when integer_form e t = u32_width -> (
         let (weight, prefix) := match form with
-          | 60 -> (1, "checked_")
-          | 61 -> (overflow_bit, "overflowing_")
-          | _  -> (saturate_bit, "saturating_");
+          | _ when form = word_checked     -> (1, "checked_")
+          | _ when form = word_overflowing -> (overflow_bit, "overflowing_")
+          | _                              -> (saturate_bit, "saturating_");
         let _ := use_helper o (bit * weight);
         let _ := say o prefix;
         let _ := say_spelled b o member;
@@ -148,11 +149,11 @@ let say_bounded : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := say o "_at0";
         say_arguments b e o argument
       )
-      | _ when is_fixed_word e t     -> (
+      | _ when is_fixed_word e t -> (
         let _ := say_bounds e o t bit form;
         say_arguments b e o argument
       )
-      | _                            -> unsupported e missing_expression at
+      | _                        -> unsupported e missing_expression at
   )
 
 // For a signed word the half span fits even when the whole span does not.
@@ -164,15 +165,15 @@ let say_bounds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let half := two_to (integer_form e t % integer_signed - 1);
         (0 - half, half - 1)
       );
-    let _ := use_helper o 4096;
+    let _ := use_helper o fails_helper;
     let _ := match form with
-      | 61 -> say o "word_fails_at0 "
-      | 62 -> (
-        let _ := use_helper o 16384;
+      | _ when form = word_overflowing -> say o "word_fails_at0 "
+      | _ when form = word_saturating  -> (
+        let _ := use_helper o saturating_word_helper;
         say o "saturating_word_at0 "
       )
-      | _  -> (
-        let _ := use_helper o 8192;
+      | _ -> (
+        let _ := use_helper o checked_word_helper;
         say o "checked_word_at0 "
       );
     let _ := say_number o bit;
@@ -180,14 +181,6 @@ let say_bounds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := say_number o low;
     let _ := put_byte o space_byte;
     say_number o high
-  )
-
-let use_helper : bytes -> u32 -> u32 :=
-  | o bit -> (
-    let used := load_word o helper_bits;
-    match mask_has used bit with
-      | true  -> 0
-      | false -> store_word o helper_bits (used + bit)
   )
 
 let say_arguments : bytes -> bytes -> bytes -> u32 -> u32 :=
@@ -203,9 +196,9 @@ let say_arguments : bytes -> bytes -> bytes -> u32 -> u32 :=
 // pipeline, unless that has a name already.
 let say_atom : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o node -> match node_kind b node with
-    | 1 -> say_expression b e o node
-    | 2 -> say_expression b e o node
-    | 8 -> say_expression b e o node
+    | kind when kind = tree_name   -> say_expression b e o node
+    | kind when kind = tree_number -> say_expression b e o node
+    | kind when kind = tree_group  -> say_expression b e o node
     | _ -> match load_word o (named_row node) = numbered_name with
       | true  -> say_made o "given" node
       | false -> (
@@ -214,53 +207,80 @@ let say_atom : bytes -> bytes -> bytes -> u32 -> u32 :=
         put_byte o close_paren_byte
       )
 
+// The prelude codes in elaborate/words.lyr that the shared reader leaves
+// to the writer. Only conversions to integers that fit in a word are erased.
+let word_some := 1
+
+let word_u32  := 6
+
+let word_u8   := 18
+
+let word_i16  := 34
+
+let word_u16  := 35
+
+let word_i32  := 36
+
 let say_headed : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e o node head argument at -> (
-    let divides := match prelude_code b e head with
-      | 0 -> division_word b head
-      | _ -> 0;
-    match marked_meaning e head with
-      | means_declared index -> say_applied b e o node index argument at
-      | means_local _        -> unsupported e missing_expression at
-      | means_nothing        -> unsupported e missing_expression at
-      | means_prelude -> match prelude_code b e head with
-        | 0 when 0 < divides -> say_division b e o node divides argument at
+  | b e o node head argument at -> match marked_meaning e head with
+    | means_declared index -> say_applied b e o node index argument at
+    | means_local _        -> unsupported e missing_expression at
+    | means_nothing        -> unsupported e missing_expression at
+    | means_prelude -> match prelude_code b e head with
+      | 0 -> match division_word b head with
         | 0 when integer_scalar b head -> match is_word e (node_type b e node) with
           | true  -> say_converted b e o argument at
           | false -> unsupported e missing_expression at
-        | 1  -> say_some b e o argument
-        | 69 -> say_result b e o node word_ok  argument at
-        | 70 -> say_result b e o node word_err argument at
-        | 66 -> say_expression b e o argument
-        | 6  -> say_converted b e o argument at
-        | 18 -> say_converted b e o argument at
-        | 33 -> say_converted b e o argument at
-        | 34 -> say_converted b e o argument at
-        | 35 -> say_converted b e o argument at
-        | 36 -> say_converted b e o argument at
-        | 90 -> say_length    b e o argument at
-        | _  -> unsupported e missing_expression at
-  )
+        | 0  -> unsupported e missing_expression at
+        | op -> say_division b e o node op argument at
+      | code when code = word_some        -> say_some b e o argument
+      | code when code = word_ok          -> say_result b e o node code argument at
+      | code when code = word_err         -> say_result b e o node code argument at
+      | code when code = word_decide_bool -> say_expression b e o argument
+      | code when word_conversion code    -> say_converted b e o argument at
+      | code when code = word_len         -> say_length    b e o argument at
+      | _                                 -> unsupported e missing_expression at
+
+let word_conversion : u32 -> bool :=
+  | code -> match code with
+    | _ when code = word_u32 -> true
+    | _ when code = word_u8  -> true
+    | _ when code = word_i8  -> true
+    | _ when code = word_i16 -> true
+    | _ when code = word_u16 -> true
+    | _ when code = word_i32 -> true
+    | _                      -> false
+
+// See elaborate/declarations.lyr for the two kinds outside the shared reader.
+let function_kind   := 2
+
+let type_alias_kind := 9
 
 // A function, a constructor or a new type of the module. A type alias converts.
 let say_applied : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e o node index argument at -> (
     let t     := node_type b e node;
     let named := declaration_name e index;
-    let made  := type_kind e (resolve e (declaration_type e index)) = type_nominal;
     match declaration_kind e index with
-      | 1 when opposite made -> match is_word e t with
+      | kind when kind = kind_nominal     -> (
+        let declared := resolve e (declaration_type e index);
+        match type_kind e declared with
+          | tag when tag = type_nominal -> match fields_of e t with
+            | 0      -> say_direct b e o named argument at
+            | fields -> say_record b e o named fields argument at
+          | _ when is_word e t -> say_converted b e o argument at
+          | _                  -> unsupported e missing_expression at
+      )
+      | kind when kind = type_alias_kind  -> match is_word e t with
         | true  -> say_converted b e o argument at
         | false -> unsupported e missing_expression at
-      | 9 when is_word e t   -> say_converted b e o argument at
-      | 1 when 0 < fields_of e t -> say_record b e o named (fields_of e t) argument at
-      | 1 -> say_direct b e o named argument at
-      | 2 when returns_record b e o index -> unsupported e missing_expression at
-      | 2 when 0 < failure_arrow e (declaration_type e index) ->
-        unsupported e missing_effect_set at
-      | 2 -> say_direct b e o named argument at
-      | 7 -> say_direct b e o named argument at
-      | _ -> unsupported e missing_expression at
+      | kind when kind = function_kind    -> match returns_record b e o index with
+        | true  -> unsupported e missing_expression at
+        | false -> match failure_arrow e (declaration_type e index) with
+          | 0 -> say_direct b e o named argument at
+          | _ -> unsupported e missing_effect_set at
+      | kind when kind = kind_constructor -> say_direct b e o named argument at
+      | _                                 -> unsupported e missing_expression at
   )
 
 // The checker has shown that the value fits, so its word stays as it is.
@@ -280,18 +300,27 @@ let say_direct : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     say_arguments b e o argument
   )
 
+let slash_byte   := 47
+
+let percent_byte := 37
+
+// division_word numbers div, mod, quot and rem in that order.
+let floor_quotient     := 1
+
+let truncated_quotient := 3
+
 // div and quot, or mod and rem, are the same for numbers without a sign. The checker
 // has shown that the divisor is not zero.
 let say_division : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e o node divides argument at -> (
-    let t        := node_type b e node;
-    let operator := match divides % 2 with
-      | 1 -> 47
-      | _ -> 37;
+    let t := node_type b e node;
     match t with
       | _ when opposite (is_word e t) -> unsupported e missing_expression at
       | _ when is_signed e t          -> say_signed_division b e o t divides argument
       | _ -> (
+        let operator := match gives_quotient divides with
+          | true  -> slash_byte
+          | false -> percent_byte;
         let _ := put_byte o open_paren_byte;
         let _ := say_atom b e o argument;
         let _ := put_byte o space_byte;
@@ -302,23 +331,30 @@ let say_division : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
+let gives_quotient : u32 -> bool :=
+  | op -> match op with
+    | _ when op = floor_quotient     -> true
+    | _ when op = truncated_quotient -> true
+    | _                              -> false
+
 // Remainders already fit. A quotient can need the original width
 // again when the least signed value is divided by minus one.
 let say_signed_division : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e o t divides argument -> (
-    let span := match divides % 2 with
-      | 1 -> word_span e t
-      | _ -> 0;
-    let _ := use_helper o 2048;
-    let _ := match span with
+    let span := match gives_quotient divides with
+      | true  -> word_span e t
+      | false -> 0;
+    let half := span / binary_radix;
+    let _    := use_helper o divide_helper;
+    let _    := match span with
       | 0 -> put_byte o open_paren_byte
       | _ -> say o "((";
     let _ := say o "word_divide_at0 ";
     let _ := say_number o divides;
     let _ := say_arguments b e o argument;
-    let _ := say_offset o " + " (span / 2);
+    let _ := say_offset o " + "  half;
     let _ := say_offset o ") % " span;
-    let _ := say_offset o " - " (span / 2);
+    let _ := say_offset o " - "  half;
     put_byte o close_paren_byte
   )
 
@@ -337,210 +373,5 @@ let say_piped : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := set_name o input numbered_name;
         let _ := say_headed b e o node head argument at;
         put_byte o close_paren_byte
-      )
-  )
-
-let power_helper        := 64
-
-let signed_shift_helper := 1024
-
-// Each helper that the module uses, with what makes it fail and what it gives.
-let say_helpers : bytes -> u32 :=
-  | o -> (
-    let most := "4294967295 / (a + (match a with | 0 -> 1 | _ -> 0)) < b";
-    let _    := say_helper o 1 "add" "a + b < a" "a + b";
-    let _    := say_helper o 2 "sub" "a < b"     "a - b";
-    let _    := say_helper o 4 "mul" most        "a * b";
-    let _    := say_word_op o 16 "or"  "a + b - word_and a b";
-    let _    := say_word_op o 32 "xor" "a + b - 2 * word_and a b";
-    // The sign-extended value plus 2^31 is unsigned. The divisor divides
-    // that bias exactly, so subtracting its share rounds toward minus infinity.
-    let _ := say_word_op o signed_shift_helper "shr"
-      "(a + 2147483648) / b - 2147483648 / b";
-    let _ := say_word_divide     o;
-    let _ := say_word_fails      o;
-    let _ := say_checked_word    o;
-    let _ := say_saturating_word o;
-    let _ := say_word_and        o;
-    say_word_power o
-  )
-
-// Divide unsigned magnitudes even for the most negative word. Reconstruct
-// the truncating remainder in wrapping arithmetic. Only a nonzero remainder
-// and unlike signs need the adjustment from truncation to floor.
-let say_word_divide : bytes -> u32 :=
-  | o -> match mask_has (load_word o helper_bits) 2048 with
-    | false -> 0
-    | true  -> (
-      let _ := say o "\nlet word_divide_at0 :=\n  | (op x y : u32) : u32 -> (\n";
-      let _ := say o "    let a := match x < 2147483648 with ";
-      let _ := say o "| true -> x | false -> 0 - x;\n";
-      let _ := say o "    let b := match y < 2147483648 with ";
-      let _ := say o "| true -> y | false -> 0 - y;\n";
-      let _ := say o "    let same := x / 2147483648 = y / 2147483648;\n";
-      let _ := say o "    let q := match same with ";
-      let _ := say o "| true -> a / b | false -> 0 - (a / b);\n";
-      let _ := say o "    let r := x - q * y;\n";
-      let _ := say o "    let step := match true with ";
-      let _ := say o "| _ when same -> 0 | _ when r = 0 -> 0 | _ -> 1;\n";
-      let _ := say o "    match op with\n";
-      let _ := say o "      | 1 -> q - step\n      | 2 -> r + step * y\n";
-      say o "      | 3 -> q\n      | _ -> r\n  )\n"
-    )
-
-// Narrow unsigned inputs and sign-extended signed inputs share this test.
-// Both distances fit a word, even from the least i32 to the greatest.
-// For multiplication choose the allowed magnitude by the sign of the product.
-let say_word_fails : bytes -> u32 :=
-  | o -> match mask_has (load_word o helper_bits) 4096 with
-    | false -> 0
-    | true  -> (
-      let _ := say o "\nlet word_fails_at0 :=\n";
-      let _ := say o "  | (op low high x y : u32) : bool -> match op with\n";
-      let _ := say o "    | 1 when y < 2147483648 -> high - x < y\n";
-      let _ := say o "    | 1 -> x - low < 0 - y\n";
-      let _ := say o "    | 2 when y < 2147483648 -> x - low < y\n";
-      let _ := say o "    | 2 -> high - x < 0 - y\n";
-      let _ := say o "    | _ when y = 0 -> false\n    | _ -> (\n";
-      let _ := say o "      let a := match x < 2147483648 with ";
-      let _ := say o "| true -> x | false -> 0 - x;\n";
-      let _ := say o "      let b := match y < 2147483648 with ";
-      let _ := say o "| true -> y | false -> 0 - y;\n";
-      let _ := say o "      let bound := match x / 2147483648 = y / 2147483648 ";
-      let _ := say o "with | true -> high | false -> 0 - low;\n";
-      say o "      bound / b < a\n    )\n"
-    )
-
-let say_checked_word : bytes -> u32 :=
-  | o -> match mask_has (load_word o helper_bits) 8192 with
-    | false -> 0
-    | true  -> (
-      let _ := say o "\nlet checked_word_at0 :=\n";
-      let _ := say o "  | (op low high x y : u32) : (bool, u32) -> ";
-      let _ := say o "match word_fails_at0 op low high x y with\n";
-      let _ := say o "    | true  -> (false, 0)\n";
-      let _ := say o "    | false -> (true, (match op with ";
-      say o "| 1 -> x + y | 2 -> x - y | _ -> x * y))\n"
-    )
-
-// On overflow, the wrapped result cannot tell us which end to use.
-// Addition follows the sign of y, subtraction its opposite. A product
-// goes below the minimum only when the operands have different signs.
-let say_saturating_word : bytes -> u32 :=
-  | o -> match mask_has (load_word o helper_bits) 16384 with
-    | false -> 0
-    | true  -> (
-      let _ := say o "\nlet saturating_word_at0 :=\n";
-      let _ := say o "  | (op low high x y : u32) : u32 -> ";
-      let _ := say o "match word_fails_at0 op low high x y with\n";
-      let _ := say o "    | false -> match op with ";
-      let _ := say o "| 1 -> x + y | 2 -> x - y | _ -> x * y\n";
-      let _ := say o "    | true  -> match op with\n";
-      let _ := say o "      | 1 when y < 2147483648 -> high\n      | 1 -> low\n";
-      let _ := say o "      | 2 when y < 2147483648 -> low\n      | 2 -> high\n";
-      let _ := say o "      | _ when x / 2147483648 = y / 2147483648 -> high\n";
-      say o "      | _ -> low\n"
-    )
-
-let say_helper : bytes -> u32 -> bytes -> bytes -> bytes -> u32 :=
-  | o bit word fails gives -> (
-    let used := load_word o helper_bits;
-    let _    := match mask_has used (bit * overflow_bit) with
-      | false -> 0
-      | true  -> (
-        let _ := say o "\nlet overflowing_";
-        let _ := say o word;
-        let _ := say o "_at0 :=\n  | (a b : u32) : bool -> ";
-        let _ := say o fails;
-        put_byte o newline_byte
-      );
-    let _ := match mask_has used (bit * saturate_bit) with
-      | false -> 0
-      | true  -> (
-        let _ := say o "\nlet saturating_";
-        let _ := say o word;
-        let _ := say o "_at0 :=\n  | (a b : u32) : u32 -> match ";
-        let _ := say o fails;
-        let _ := say o " with\n    | true  -> ";
-        let _ := match bit with
-          | 2 -> say o "0"
-          | _ -> say o "4294967295";
-        let _ := say o "\n    | false -> ";
-        let _ := say o gives;
-        put_byte o newline_byte
-      );
-    match mask_has used bit with
-      | false -> 0
-      | true  -> (
-        let _ := say o "\nlet checked_";
-        let _ := say o word;
-        let _ := say o "_at0 :=\n  | (a b : u32) : (bool, u32) -> match ";
-        let _ := say o fails;
-        let _ := say o " with\n    | true  -> (false, 0)\n    | false -> (true, ";
-        let _ := say o gives;
-        say o ")\n"
-      )
-  )
-
-let say_word_op : bytes -> u32 -> bytes -> bytes -> u32 :=
-  | o bit word body -> match mask_has (load_word o helper_bits) bit with
-      | false -> 0
-      | true  -> (
-        let _ := say o "\nlet word_";
-        let _ := say o word;
-        let _ := say o " :=\n  | (a b : u32) : u32 -> ";
-        let _ := say o body;
-        put_byte o newline_byte
-      )
-
-// Matches word_and of lyren/generate/bits.lyr so linux_segments.lyr recognizes it.
-let say_word_and : bytes -> u32 :=
-  | o -> match mask_has (load_word o helper_bits) 8 with
-    | false -> 0
-    | true  -> (
-      let _ := say o "\nlet word_and :=\n  | (x y : u32) : u32 -> (\n";
-      let _ := say_and_digit o 1;
-      say o "  )\n"
-    )
-
-let say_and_digit : bytes -> u32 -> u32 :=
-  | o weight -> (
-    let _ := say o "    177 % (x / ";
-    let _ := say_number o weight;
-    let _ := say o " % 4 * (y / ";
-    let _ := say_number o weight;
-    let _ := say o " % 4) + 1) % 4 * ";
-    let _ := say_number o weight;
-    match weight * 4 with
-      | 0 -> put_byte o newline_byte
-      | _ -> (
-        let _ := say o " +\n";
-        say_and_digit o (weight * 4)
-      )
-  )
-
-// 2^n for an n below 32: a factor for each bit of n.
-let say_word_power : bytes -> u32 :=
-  | o -> match mask_has (load_word o helper_bits) power_helper with
-    | false -> 0
-    | true  -> (
-      let _ := say o "\nlet word_power :=\n  | (n : u32) : u32 -> (\n";
-      let _ := say o "    (n % 2 + 1) *";
-      let _ := say_power_factor o 2 4;
-      say o "\n  )\n"
-    )
-
-let say_power_factor : bytes -> u32 -> u32 -> u32 :=
-  | o weight factor -> (
-    let _ := say o "\n    (n / ";
-    let _ := say_number o weight;
-    let _ := say o " % 2 * ";
-    let _ := say_number o (factor - 1);
-    let _ := say o " + 1)";
-    match weight with
-      | 16 -> 0
-      | _  -> (
-        let _ := say o " *";
-        say_power_factor o (weight * 2) (factor * factor)
       )
   )
