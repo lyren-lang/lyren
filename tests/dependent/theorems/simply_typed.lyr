@@ -1,0 +1,648 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.(proof.numbers.(at_most), proof.path.(cong, symm))
+let env.cases.(or, left, right, void, absurd, by_cases)
+
+// Type safety for the simply typed lambda calculus with booleans (Pierce, Types and
+// Programming Languages, chapter 9), with call by value. A closed term that has a type
+// is a value or takes a step (progress), and a step keeps the type (preservation). The
+// variables are de Bruijn indices, and renamings and substitutions are functions on
+// all indices at once. So the two lemmas that carry a type through them need no
+// lemma about shifts: a substitution under a binder renames its terms with the
+// successor, and the renaming lemma covers that.
+
+// The types Bool and A -> B.
+let {pub} ty : type 0 := (
+  | boolean
+  | arrow (ty, ty)
+)
+
+// The terms: the variable with the index n, λ x : A. t, t s, true, false and
+// if s then t else u.
+let {pub} term : type 0 := (
+  | var  nat
+  | lam  (ty,   term)
+  | app  (term, term)
+  | yes
+  | no
+  | cond (term, term, term)
+)
+
+// A context lists the types of the variables, the innermost first.
+let {pub} ctx : type 0 := (
+  | empty
+  | extend (ty, ctx)
+)
+
+// The variable x has the type a in g.
+let {pub} has : ctx -> nat -> ty -> type 0 := elim (
+  | (g : ctx) -> nat -> ty -> type 0
+) (| (x : nat) (a : ty) -> void) (
+  | (p : (ty, ctx)) (r : nat -> ty -> type 0) (x : nat) (a : ty) ->
+    elim (| (x : nat) -> type 0) (p.0 = a) (| (k : nat) (s : type 0) -> r k a) x
+)
+
+// A renaming under a binder keeps 0 and moves the others as f does.
+let {pub} lift : (nat -> nat) -> nat -> nat :=
+  | f x -> elim (| (x : nat) -> nat) 0 (| (k m : nat) -> f k + 1) x
+
+let {pub} rename : term -> (nat -> nat) -> term := elim (
+  | (t : term) -> (nat -> nat) -> term
+) (| (x : nat) (f : nat -> nat) -> var (f x)) (
+  | (p : (ty, term)) (r : (nat -> nat) -> term) (f : nat -> nat) ->
+    lam (p.0, r (lift f))
+) (
+  | (p : (term, term)) (r q : (nat -> nat) -> term) (f : nat -> nat) -> app (r f, q f)
+) (| (f : nat -> nat) -> yes) (| (f : nat -> nat) -> no) (
+  | (p : (term, term, term)) (r q w : (nat -> nat) -> term) (f : nat -> nat) ->
+    cond (r f, q f, w f)
+)
+
+// The renaming of all variables to the next index.
+let {pub} next : nat -> nat :=
+  | x -> x + 1
+
+// A substitution under a binder keeps the variable 0 and renames the terms of s.
+let {pub} up : (nat -> term) -> nat -> term :=
+  | s x ->
+    elim (| (x : nat) -> term) (var 0) (| (k : nat) (m : term) -> rename (s k) next) x
+
+let {pub} subst : term -> (nat -> term) -> term := elim (
+  | (t : term) -> (nat -> term) -> term
+) (| (x : nat) (s : nat -> term) -> s x) (
+  | (p : (ty, term)) (r : (nat -> term) -> term) (s : nat -> term) ->
+    lam (p.0, r (up s))
+) (
+  | (p : (term, term)) (r q : (nat -> term) -> term) (s : nat -> term) -> app (r s, q s)
+) (| (s : nat -> term) -> yes) (| (s : nat -> term) -> no) (
+  | (p : (term, term, term)) (r q w : (nat -> term) -> term) (s : nat -> term) ->
+    cond (r s, q s, w s)
+)
+
+// The substitution of v for the variable 0, which moves the others one down.
+let {pub} single : term -> nat -> term :=
+  | v x -> elim (| (x : nat) -> term) v (| (k : nat) (m : term) -> var k) x
+
+// The typing rules (figure 9-1, with those of the booleans).
+let {pub} typed : ctx -> term -> ty -> type 0 := (
+  | t_var {g : ctx} {x : nat} {a : ty} (has g x a) : typed g (var x) a
+  | t_lam {g : ctx} {a b : ty} {t : term} (typed (extend (a, g)) t b) :
+    typed g (lam (a, t)) (arrow (a, b))
+  | t_app {g : ctx} {a b : ty} {t s : term} (typed g t (arrow (a, b)), typed g s a) :
+    typed g (app (t, s)) b
+  | t_yes {g : ctx} : typed g yes boolean
+  | t_no  {g : ctx} : typed g no  boolean
+  | t_cond {g : ctx} {s t u : term} {a : ty}
+    (typed g s boolean, typed g t a, typed g u a) : typed g (cond (s, t, u)) a
+)
+
+// f takes each variable of g to one of d with the same type.
+let {pub} renames : ctx -> (nat -> nat) -> ctx -> type 0 :=
+  | g f d -> ∀ (x : nat) (a : ty) -> has g x a -> has d (f x) a
+
+let lifted :
+  ∀ (g d : ctx) (f : nat -> nat) (a : ty) ->
+    renames g f d -> renames (extend (a, g)) (lift f) (extend (a, d)) := opaque
+      | g d f a h x ->
+        elim (
+          | (x : nat) ->
+            ∀ (b : ty) -> has (extend (a, g)) x b -> has (extend (a, d)) (lift f x) b
+        ) (| b e -> e) (| k r b e -> h k b e) x
+
+// The claim of the renaming lemma for a typing.
+let kept : ctx -> term -> ty -> type 0 :=
+  | g t a -> ∀ (d : ctx) (f : nat -> nat) -> renames g f d -> typed d (rename t f) a
+
+// A renaming keeps the type (weakening and exchange at once).
+let {pub} renaming : ∀ (g : ctx) (t : term) (a : ty) -> typed g t a -> kept g t a :=
+  opaque
+    | g t a k ->
+      elim (| (g : ctx) (t : term) (a : ty) (k : typed g t a) -> kept g t a) (
+        | {g : ctx} {x : nat} {a : ty} (e : has g x a) (d : ctx) (f : nat -> nat)
+          (h : renames g f d) -> t_var (h x a e)
+      ) (
+        | {g : ctx} {a b : ty} {t : term} (k : typed (extend (a, g)) t b)
+          (r : kept (extend (a, g)) t b) (d : ctx) (f : nat -> nat)
+          (h : renames g f d) -> t_lam (r (extend (a, d)) (lift f) (lifted g d f a h))
+      ) (
+        | {g : ctx} {a b : ty} {t s : term}
+          (p : (typed g t (arrow (a, b)), typed g s a)) (r : kept g t (arrow (a, b)))
+          (q : kept g s a) (d : ctx) (f : nat -> nat) (h : renames g f d) ->
+            t_app (r d f h, q d f h)
+      ) (
+        | {g : ctx} (d : ctx) (f : nat -> nat) (h : renames g f d) -> t_yes
+      ) (| {g : ctx} (d : ctx) (f : nat -> nat) (h : renames g f d) -> t_no) (
+        | {g : ctx} {s t u : term} {a : ty}
+          (p : (typed g s boolean, typed g t a, typed g u a)) (r : kept g s boolean)
+          (q : kept g t a) (w : kept g u a) (d : ctx) (f : nat -> nat)
+          (h : renames g f d) -> t_cond (r d f h, q d f h, w d f h)
+      ) k
+
+// s takes each variable of g to a term of d with its type.
+let {pub} substitutes : ctx -> (nat -> term) -> ctx -> type 0 :=
+  | g s d -> ∀ (x : nat) (a : ty) -> has g x a -> typed d (s x) a
+
+let weakened : ∀ (d : ctx) (a : ty) -> renames d next (extend (a, d)) := opaque
+  | d a x b e -> e
+
+let upped :
+  ∀ (g d : ctx) (s : nat -> term) (a : ty) ->
+    substitutes g s d -> substitutes (extend (a, g)) (up s) (extend (a, d)) := opaque
+      | g d s a h x ->
+        elim (
+          | (x : nat) ->
+            ∀ (b : ty) -> has (extend (a, g)) x b -> typed (extend (a, d)) (up s x) b
+        ) (| b e -> t_var e) (
+          | k r b e -> renaming d (s k) b (h k b e) (extend (a, d)) next (weakened d a)
+        ) x
+
+// The claim of the substitution lemma for a typing.
+let carried : ctx -> term -> ty -> type 0 :=
+  | g t a -> ∀ (d : ctx) (s : nat -> term) -> substitutes g s d -> typed d (subst t s) a
+
+// A substitution keeps the type (Pierce 9.3.8).
+let {pub} substitution :
+  ∀ (g : ctx) (t : term) (a : ty) -> typed g t a -> carried g t a := opaque
+    | g t a k ->
+      elim (| (g : ctx) (t : term) (a : ty) (k : typed g t a) -> carried g t a) (
+        | {g : ctx} {x : nat} {a : ty} (e : has g x a) (d : ctx) (s : nat -> term)
+          (h : substitutes g s d) -> h x a e
+      ) (
+        | {g : ctx} {a b : ty} {t : term} (k : typed (extend (a, g)) t b)
+          (r : carried (extend (a, g)) t b) (d : ctx) (s : nat -> term)
+          (h : substitutes g s d) -> t_lam (r (extend (a, d)) (up s) (upped g d s a h))
+      ) (
+        | {g : ctx} {a b : ty} {t u : term}
+          (p : (typed g t (arrow (a, b)), typed g u a)) (r : carried g t (arrow (a, b)))
+          (q : carried g u a) (d : ctx) (s : nat -> term) (h : substitutes g s d) ->
+            t_app (r d s h, q d s h)
+      ) (
+        | {g : ctx} (d : ctx) (s : nat -> term) (h : substitutes g s d) -> t_yes
+      ) (| {g : ctx} (d : ctx) (s : nat -> term) (h : substitutes g s d) -> t_no) (
+        | {g : ctx} {u t w : term} {a : ty}
+          (p : (typed g u boolean, typed g t a, typed g w a)) (r : carried g u boolean)
+          (q : carried g t a) (c : carried g w a) (d : ctx) (s : nat -> term)
+          (h : substitutes g s d) -> t_cond (r d s h, q d s h, c d s h)
+      ) k
+
+let retyped :
+  ∀ (g : ctx) (t : term) (a b : ty) -> a = b -> typed g t a -> typed g t b := opaque
+    | g t a b e k -> elim (| (c : ty) (q : a = c) -> typed g t c) k e
+
+let singled :
+  ∀ (g : ctx) (a : ty) (v : term) ->
+    typed g v a -> substitutes (extend (a, g)) (single v) g := opaque
+      | g a v k x ->
+        elim (
+          | (x : nat) -> ∀ (b : ty) -> has (extend (a, g)) x b -> typed g (single v x) b
+        ) (| b e -> retyped g v a b e k) (| n r b e -> t_var e) x
+
+// The values: abstractions and the booleans.
+let {pub} value : term -> type 0 := elim (
+  | (t : term) -> type 0
+) (| (x : nat) -> void) (| (p : (ty, term)) (r : type 0) -> 0 ≤ 0) (
+  | (p : (term, term)) (r q : type 0) -> void
+) (0 ≤ 0) (0 ≤ 0) (| (p : (term, term, term)) (r q w : type 0) -> void)
+
+// One step with call by value (figure 9-1).
+let {pub} step : term -> term -> type 0 := (
+  | beta {a : ty} {t v : term} (value v) :
+    step (app (lam (a, t), v)) (subst t (single v))
+  | app_fun {t r s : term} (step t r) : step (app (t, s)) (app (r, s))
+  | app_arg {v s r : term} (value v, step s r) : step (app (v, s)) (app (v, r))
+  | if_yes  {t u : term} : step (cond (yes, t, u)) t
+  | if_no   {t u : term} : step (cond (no,  t, u)) u
+  | if_step {s r t u : term} (step s r) : step (cond (s, t, u)) (cond (r, t, u))
+)
+
+// What a type of t in g needs: the premises of its rule (the inversion lemma, 9.3.1).
+let {pub} needs : term -> ctx -> ty -> type 0 := elim (
+  | (t : term) -> ctx -> ty -> type 0
+) (| (x : nat) (g : ctx) (a : ty) -> has g x a) (
+  | (p : (ty, term)) (r : ctx -> ty -> type 0) (g : ctx) (a : ty) -> (
+    b : ty,
+    a = arrow (p.0, b),
+    typed (extend (p.0, g)) p.1 b,
+  )
+) (
+  | (p : (term, term)) (r q : ctx -> ty -> type 0) (g : ctx) (a : ty) -> (
+    b : ty,
+    typed g p.0 (arrow (b, a)),
+    typed g p.1 b,
+  )
+) (| (g : ctx) (a : ty) -> a = boolean) (| (g : ctx) (a : ty) -> a = boolean) (
+  | (p : (term, term, term)) (r q w : ctx -> ty -> type 0) (g : ctx) (a : ty) -> (
+    typed g p.0 boolean,
+    typed g p.1.0 a,
+    typed g p.1.1 a,
+  )
+)
+
+let {pub} inversion : ∀ (g : ctx) (t : term) (a : ty) -> typed g t a -> needs t g a :=
+  opaque
+    | g t a k ->
+      elim (
+        | (g : ctx) (t : term) (a : ty) (k : typed g t a) -> needs t g a
+      ) (| {g : ctx} {x : nat} {a : ty} (e : has g x a) -> e) (
+        | {g : ctx} {a b : ty} {t : term} (k : typed (extend (a, g)) t b)
+          (r : needs t (extend (a, g)) b) -> (b, refl, k)
+      ) (
+        | {g : ctx} {a b : ty} {t s : term}
+          (p : (typed g t (arrow (a, b)), typed g s a)) (r : needs t g (arrow (a, b)))
+          (q : needs s g a) -> (a, p.0, p.1)
+      ) (| {g : ctx} -> refl) (| {g : ctx} -> refl) (
+        | {g : ctx} {s t u : term} {a : ty}
+          (p : (typed g s boolean, typed g t a, typed g u a)) (r : needs s g boolean)
+          (q : needs t g a) (w : needs u g a) -> p
+      ) k
+
+// The parts of an arrow, and its difference from Bool.
+let domain : ty -> ty := elim (| (a : ty) -> ty) boolean (
+  | (p : (ty, ty)) (r q : ty) -> p.0
+)
+
+let codomain : ty -> ty := elim (| (a : ty) -> ty) boolean (
+  | (p : (ty, ty)) (r q : ty) -> p.1
+)
+
+let kinds : ty -> nat := elim (| (a : ty) -> nat) 0 (| (p : (ty, ty)) (r q : nat) -> 1)
+
+let {pub} distinct : ∀ (a b : ty) -> arrow (a, b) = boolean -> void := opaque
+  | a b e -> at_most (cong kinds e)
+
+// The body of an abstraction that was applied, with the value for its variable.
+let reduced :
+  ∀ (g : ctx) (a b c : ty) (t v : term) ->
+    typed g (lam (a, t)) (arrow (c, b)) -> typed g v c ->
+    typed g (subst t (single v)) b := opaque
+      | g a b c t v k m ->
+        substitution (extend (a, g)) t b (
+          retyped (extend (a, g)) t (inversion g (lam (a, t)) (arrow (c, b)) k).0 b (
+            symm (cong codomain (inversion g (lam (a, t)) (arrow (c, b)) k).1.0)
+          ) (inversion g (lam (a, t)) (arrow (c, b)) k).1.1
+        ) g (single v) (
+          singled g a v (
+            retyped g v c a (
+              cong domain (inversion g (lam (a, t)) (arrow (c, b)) k).1.0
+            ) m
+          )
+        )
+
+// A step keeps the type (preservation, Pierce 9.3.9).
+let {pub} preservation :
+  ∀ (t r : term) -> step t r -> ∀ (g : ctx) (a : ty) -> typed g t a -> typed g r a :=
+  opaque
+    | t r k ->
+      elim (
+        | (t r : term) (k : step t r) ->
+          ∀ (g : ctx) (a : ty) -> typed g t a -> typed g r a
+      ) (
+        | {a : ty} {t v : term} (m : value v) (g : ctx) (b : ty)
+          (d : typed g (app (lam (a, t), v)) b) ->
+            reduced g a b (
+              inversion g (app (lam (a, t), v)) b d
+            ).0 t v (
+              inversion g (app (lam (a, t), v)) b d
+            ).1.0 (inversion g (app (lam (a, t), v)) b d).1.1
+      ) (
+        | {t r s : term} (k : step t r)
+          (h : ∀ (g : ctx) (a : ty) -> typed g t a -> typed g r a) (g : ctx) (b : ty)
+          (d : typed g (app (t, s)) b) ->
+            t_app (
+              h g (
+                arrow ((inversion g (app (t, s)) b d).0, b)
+              ) (inversion g (app (t, s)) b d).1.0,
+              (inversion g (app (t, s)) b d).1.1,
+            )
+      ) (
+        | {v s r : term} (p : (value v, step s r))
+          (h : ∀ (g : ctx) (a : ty) -> typed g s a -> typed g r a) (g : ctx) (b : ty)
+          (d : typed g (app (v, s)) b) ->
+            t_app (
+              (inversion g (app (v, s)) b d).1.0,
+              h g (inversion g (app (v, s)) b d).0 (inversion g (app (v, s)) b d).1.1,
+            )
+      ) (
+        | {t u : term} (g : ctx) (a : ty) (d : typed g (cond (yes, t, u)) a) ->
+          (inversion g (cond (yes, t, u)) a d).1.0
+      ) (
+        | {t u : term} (g : ctx) (a : ty) (d : typed g (cond (no, t, u)) a) ->
+          (inversion g (cond (no, t, u)) a d).1.1
+      ) (
+        | {s r t u : term} (k : step s r)
+          (h : ∀ (g : ctx) (a : ty) -> typed g s a -> typed g r a) (g : ctx) (a : ty)
+          (d : typed g (cond (s, t, u)) a) ->
+            t_cond (
+              h g boolean (inversion g (cond (s, t, u)) a d).0,
+              (inversion g (cond (s, t, u)) a d).1.0,
+              (inversion g (cond (s, t, u)) a d).1.1,
+            )
+      ) k
+
+let {pub} moves : term -> type 0 :=
+  | t -> (r : term, step t r)
+
+// The empty context.
+let {pub} closed : ctx -> type 0 := elim (| (g : ctx) -> type 0) (0 ≤ 0) (
+  | (p : (ty, ctx)) (r : type 0) -> void
+)
+
+let unbound : ∀ (g : ctx) (x : nat) (a : ty) -> has g x a -> closed g -> void :=
+  opaque elim (
+    | (g : ctx) -> ∀ (x : nat) (a : ty) -> has g x a -> closed g -> void
+  ) (| x a e c -> e) (| p r x a e c -> c)
+
+// An application of a value of an arrow type to a value or a term that steps takes a
+// step, and so does a test of a value of Bool (canonical forms, Pierce 9.3.4).
+let applies : ctx -> ty -> ty -> term -> term -> type 0 :=
+  | g c b s t ->
+    typed g t (arrow (c, b)) -> value t -> or (value s) (moves s) -> moves (app (t, s))
+
+let by_app : ∀ (g : ctx) (c b : ty) (s t : term) -> applies g c b s t := opaque
+  | g c b s ->
+    elim (| (t : term) -> applies g c b s t) (
+      | x d v o -> absurd (moves (app (var x, s))) v
+    ) (
+      | p r d v o ->
+        elim (
+          | (o : or (value s) (moves s)) -> moves (app (lam p, s))
+        ) (| w -> (subst p.1 (single s), beta w)) (
+          | m -> (app (lam p, m.0), app_arg (refl, m.1))
+        ) o
+    ) (| p r q d v o -> absurd (moves (app (app p, s))) v) (
+      | d v o ->
+        absurd (moves (app (yes, s))) (distinct c b (inversion g yes (arrow (c, b)) d))
+    ) (
+      | d v o ->
+        absurd (moves (app (no, s))) (distinct c b (inversion g no (arrow (c, b)) d))
+    ) (| p r q w d v o -> absurd (moves (app (cond p, s))) v)
+
+let tests : ctx -> term -> term -> term -> type 0 :=
+  | g t u s -> typed g s boolean -> value s -> moves (cond (s, t, u))
+
+let by_test : ∀ (g : ctx) (t u s : term) -> tests g t u s := opaque
+  | g t u ->
+    elim (| (s : term) -> tests g t u s) (
+      | x d v -> absurd (moves (cond (var x, t, u))) v
+    ) (
+      | p r d v ->
+        absurd (moves (cond (lam p, t, u))) (
+          distinct p.0 (inversion g (lam p) boolean d).0 (
+            symm (inversion g (lam p) boolean d).1.0
+          )
+        )
+    ) (
+      | p r q d v -> absurd (moves (cond (app p, t, u))) v
+    ) (| d v -> (t, if_yes)) (| d v -> (u, if_no)) (
+      | p r q w d v -> absurd (moves (cond (cond p, t, u))) v
+    )
+
+// The claim of progress for a typing.
+let progresses : ctx -> term -> ty -> type 0 :=
+  | g t a -> closed g -> or (value t) (moves t)
+
+let advancing : ∀ (g : ctx) (t : term) (a : ty) -> typed g t a -> progresses g t a :=
+  opaque
+    | g t a k ->
+      elim (| (g : ctx) (t : term) (a : ty) (k : typed g t a) -> progresses g t a) (
+        | {g : ctx} {x : nat} {a : ty} (e : has g x a) (c : closed g) ->
+          absurd (or (value (var x)) (moves (var x))) (unbound g x a e c)
+      ) (
+        | {g : ctx} {a b : ty} {t : term} (k : typed (extend (a, g)) t b)
+          (r : progresses (extend (a, g)) t b) (c : closed g) -> left refl
+      ) (
+        | {g : ctx} {a b : ty} {t s : term}
+          (p : (typed g t (arrow (a, b)), typed g s a))
+          (r : progresses g t (arrow (a, b))) (q : progresses g s a) (c : closed g) ->
+            right (
+              elim (
+                | (o : or (value t) (moves t)) -> moves (app (t, s))
+              ) (
+                | (v : value t) -> by_app g a b s t p.0 v (q c)
+              ) (| (m : moves t) -> (app (m.0, s), app_fun m.1)) (r c)
+            )
+      ) (| {g : ctx} (c : closed g) -> left refl) (
+        | {g : ctx} (c : closed g) -> left refl
+      ) (
+        | {g : ctx} {s t u : term} {a : ty}
+          (p : (typed g s boolean, typed g t a, typed g u a))
+          (r : progresses g s boolean) (q : progresses g t a) (w : progresses g u a)
+          (c : closed g) ->
+            right (
+              elim (
+                | (o : or (value s) (moves s)) -> moves (cond (s, t, u))
+              ) (| (v : value s) -> by_test g t u s p.0 v) (
+                | (m : moves s) -> (cond (m.0, t, u), if_step m.1)
+              ) (r c)
+            )
+      ) k
+
+// A closed term with a type is a value or takes a step (progress, Pierce 9.3.5).
+let {pub} progress :
+  ∀ (t : term) (a : ty) -> typed empty t a -> or (value t) (moves t) := opaque
+    | t a k -> advancing empty t a k refl
+
+// A value takes no step.
+let {pub} done : ∀ (t r : term) -> step t r -> value t -> void := opaque
+  | t r k ->
+    elim (| (t r : term) (k : step t r) -> value t -> void) (
+      | {a : ty} {t v : term} (m : value v) (w : void) -> w
+    ) (| {t r s : term} (k : step t r) (h : value t -> void) (w : void) -> w) (
+      | {v s r : term} (p : (value v, step s r)) (h : value s -> void) (w : void) -> w
+    ) (| {t u : term} (w : void) -> w) (| {t u : term} (w : void) -> w) (
+      | {s r t u : term} (k : step s r) (h : value s -> void) (w : void) -> w
+    ) k
+
+// Runs of any length.
+let {pub} runs : term -> term -> type 0 := (
+  | stop {t : term} : runs t t
+  | more {t r q : term} (step t r, runs r q) : runs t q
+)
+
+// A run from a closed term with a type keeps the type and never gets stuck.
+let {pub} safety :
+  ∀ (t r : term) (a : ty) ->
+    typed empty t a -> runs t r -> (typed empty r a, or (value r) (moves r)) := opaque
+      | t r a d m ->
+        elim (
+          | (t r : term) (m : runs t r) ->
+            typed empty t a -> (typed empty r a, or (value r) (moves r))
+        ) (| {t : term} (d : typed empty t a) -> (d, progress t a d)) (
+          | {t r q : term} (p : (step t r, runs r q))
+            (h : typed empty r a -> (typed empty q a, or (value q) (moves q)))
+            (d : typed empty t a) -> h (preservation t r p.0 empty a d)
+        ) m d
+
+// A term is stuck if it is no value and takes no step.
+let {pub} stuck : term -> type 0 :=
+  | t -> (value t -> void, moves t -> void)
+
+let {pub} never_stuck :
+  ∀ (t r : term) (a : ty) -> typed empty t a -> runs t r -> stuck r -> void := opaque
+    | t r a d m g -> by_cases void (safety t r a d m).1 g.0 g.1
+
+// The parts of an application, and the kind of a term.
+let function : term -> term := elim (| (t : term) -> term) (| (x : nat) -> yes) (
+  | (p : (ty, term)) (r : term) -> yes
+) (| (p : (term, term)) (r q : term) -> p.0) yes yes (
+  | (p : (term, term, term)) (r q w : term) -> yes
+)
+
+let argument : term -> term := elim (| (t : term) -> term) (| (x : nat) -> yes) (
+  | (p : (ty, term)) (r : term) -> yes
+) (| (p : (term, term)) (r q : term) -> p.1) yes yes (
+  | (p : (term, term, term)) (r q w : term) -> yes
+)
+
+let shape : term -> nat := elim (| (t : term) -> nat) (| (x : nat) -> 0) (
+  | (p : (ty, term)) (r : nat) -> 1
+) (| (p : (term, term)) (r q : nat) -> 2) 3 4 (
+  | (p : (term, term, term)) (r q w : nat) -> 5
+)
+
+let value_at : ∀ (t w : term) -> t = w -> value w -> value t := opaque
+  | t w e v ->
+    elim (| (z : term) (q : t = z) -> value z -> value t) (| (x : value t) -> x) e v
+
+// An application of two values steps only if the function is an abstraction.
+let applied : term -> term -> type 0 :=
+  | t r ->
+    ∀ (s u : term) ->
+      t = app (s, u) -> value s -> value u -> (a : ty, b : term, s = lam (a, b))
+
+let blocked : ∀ (t r : term) -> step t r -> applied t r := opaque
+  | t r k ->
+    elim (| (t r : term) (k : step t r) -> applied t r) (
+      | {a : ty} {t v : term} (m : value v) (s u : term)
+        (e : app (lam (a, t), v) = app (s, u)) (x : value s) (y : value u) -> (
+          a,
+          t,
+          symm (cong function e),
+        )
+    ) (
+      | {t r w : term} (k : step t r) (h : applied t r) (s u : term)
+        (e : app (t, w) = app (s, u)) (x : value s) (y : value u) ->
+          absurd (a : ty, b : term, s = lam (a, b)) (
+            done t r k (value_at t s (cong function e) x)
+          )
+    ) (
+      | {v w r : term} (p : (value v, step w r)) (h : applied w r) (s u : term)
+        (e : app (v, w) = app (s, u)) (x : value s) (y : value u) ->
+          absurd (a : ty, b : term, s = lam (a, b)) (
+            done w r p.1 (value_at w u (cong argument e) y)
+          )
+    ) (
+      | {t w : term} (s u : term) (e : cond (yes, t, w) = app (s, u)) (x : value s)
+        (y : value u) ->
+          absurd (a : ty, b : term, s = lam (a, b)) (at_most (cong shape e))
+    ) (
+      | {t w : term} (s u : term) (e : cond (no, t, w) = app (s, u)) (x : value s)
+        (y : value u) ->
+          absurd (a : ty, b : term, s = lam (a, b)) (at_most (cong shape e))
+    ) (
+      | {q r t w : term} (k : step q r) (h : applied q r) (s u : term)
+        (e : cond (q, t, w) = app (s, u)) (x : value s) (y : value u) ->
+          absurd (a : ty, b : term, s = lam (a, b)) (at_most (cong shape e))
+    ) k
+
+// true false is stuck, and it has no type. So progress needs the types.
+let {pub} yes_no : stuck (app (yes, no)) := (
+  | (v : void) -> v,
+  | (m : moves (app (yes, no))) ->
+    at_most (cong shape (blocked (app (yes, no)) m.0 m.1 yes no refl refl refl).1.1),
+)
+
+let {pub} untyped : ∀ (g : ctx) (a : ty) -> typed g (app (yes, no)) a -> void := opaque
+  | g a d ->
+    distinct (inversion g (app (yes, no)) a d).0 a (
+      inversion g yes (
+        arrow ((inversion g (app (yes, no)) a d).0, a)
+      ) (inversion g (app (yes, no)) a d).1.0
+    )
+
+// Only applications and tests take steps.
+let moving : ∀ (t r : term) -> step t r -> 2 ≤ shape t := opaque
+  | t r k ->
+    elim (| (t r : term) (k : step t r) -> 2 ≤ shape t) (
+      | {a : ty} {t v : term} (m : value v) -> refl
+    ) (| {t r s : term} (k : step t r) (h : 2 ≤ shape t) -> refl) (
+      | {v s r : term} (p : (value v, step s r)) (h : 2 ≤ shape s) -> refl
+    ) (| {t u : term} -> refl) (| {t u : term} -> refl) (
+      | {s r t u : term} (k : step s r) (h : 2 ≤ shape s) -> refl
+    ) k
+
+// The variable 0 has a type where the context gives it one, and it is stuck. So
+// progress needs the term to be closed.
+let {pub} free_typed : typed (extend (boolean, empty)) (var 0) boolean := t_var refl
+
+let {pub} free : stuck (var 0) := (
+  | (v : void)          -> v,
+  | (m : moves (var 0)) -> moving (var 0) m.0 m.1,
+)
+
+// λ x : Bool. if x then false else true, and λ f : Bool -> Bool. λ x : Bool. f (f x).
+let {pub} negate : term := lam (boolean, cond (var 0, no, yes))
+
+let {pub} twice : term := lam (
+  arrow (boolean, boolean),
+  lam (boolean, app (var 1, app (var 1, var 0))),
+)
+
+let {pub} program : term := app (app (twice, negate), yes)
+
+let negate_typed : typed empty negate (arrow (boolean, boolean)) := t_lam (
+  t_cond (t_var refl, t_no, t_yes)
+)
+
+// The context in the body of twice.
+let inner : ctx := extend (boolean, extend (arrow (boolean, boolean), empty))
+
+let called : typed inner (var 1) (arrow (boolean, boolean)) := t_var refl
+
+let given : typed inner (var 0) boolean := t_var refl
+
+let twice_typed :
+  typed empty twice (arrow (arrow (boolean, boolean), arrow (boolean, boolean))) :=
+  t_lam (t_lam (t_app (called, t_app (called, given))))
+
+let composed : typed empty (app (twice, negate)) (arrow (boolean, boolean)) := t_app (
+  twice_typed,
+  negate_typed,
+)
+
+let {pub} program_typed : typed empty program boolean := t_app (composed, t_yes)
+
+// The substitution of negate into twice renames negate under the inner binder, which
+// leaves it as it is, since it has no free variables.
+let first :
+  step program (app (lam (boolean, app (negate, app (negate, var 0))), yes)) :=
+  app_fun (beta refl)
+
+let second :
+  step (
+    app (lam (boolean, app (negate, app (negate, var 0))), yes)
+  ) (app (negate, app (negate, yes))) :=
+  beta refl
+
+let third :
+  step (app (negate, app (negate, yes))) (app (negate, cond (yes, no, yes))) :=
+  app_arg (refl, beta refl)
+
+let fourth : step (app (negate, cond (yes, no, yes))) (app (negate, no)) := app_arg (
+  refl,
+  if_yes,
+)
+
+let fifth : step (app (negate, no)) (cond (no, no, yes)) := beta refl
+
+let sixth : step (cond (no, no, yes)) yes := if_no
+
+let {pub} program_runs : runs program yes := more (
+  first,
+  more (second, more (third, more (fourth, more (fifth, more (sixth, stop))))),
+)
+
+let {pub} program_value : value yes := refl
