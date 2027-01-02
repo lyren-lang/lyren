@@ -332,6 +332,10 @@ access. If the inputs stay in their registers that long, each access takes
 the base, index and scale directly
 ([shared_scale](../../../tests/compiler/coda/graph/modules/shared_scale.coda)). A fixed table needs only the scaled
 index and displacement. The access keeps its original fault and fuel point.
+When a sum takes its second input from the carry flag, [scales.lyr](scales.lyr)
+withdraws the address candidate. The sum must consume the flag before a
+[load or store](../../../tests/compiler/coda/graph/modules/deferred_index.coda)
+can use its result.
 The [bounded cases](../../../tests/compiler/coda/graph/modules/bounded.coda)
 exercise both forms, wrapping arithmetic and the last bytes of memory.
 
