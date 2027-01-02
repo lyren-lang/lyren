@@ -237,7 +237,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | `ranges` | Unsigned [bounds & bit facts](bounds.md) of `i32` and [`i64`](bounds.md#words-of-64-bits); folds ops, checks, and switches | S7, S12, C4, K1 |
 | `callers` | [Combine argument bounds](bounds.md#bounds-from-callers) across direct calls to remove checks and branches | S7, I6 |
 | `inputs` | Uniform/self-loop block-param elimination (worklist + reverse-round chain collapse); merges [word halves](shorter.md#halves-that-a-block-gets) and [float bits](shorter.md#floats-that-a-block-gets) | C3 |
-| `line` | Identical [switch arms](arms.lyr) → jump, 0/1 comparison arms, [`x<y`/`y<x` → `x≠y`](either.lyr), [tag and payload](#testing-a-packed-word), [scaled results](#a-scaled-result), [conditional increments](#conditional-increments), [guarded joins](#guarded-joins), single-pred block merge, empty jump-block elision | C1 |
+| `line` | Identical [switch arms](arms.lyr) → jump, 0/1 comparison arms, [`x<y`/`y<x` → `x≠y`](either.lyr), [signed bounds on one word](#signed-bounds-on-one-word), [tag and payload](#testing-a-packed-word), [scaled results](#a-scaled-result), [conditional increments](#conditional-increments), [guarded joins](#guarded-joins), single-pred block merge, empty jump-block elision | C1 |
 | `cases` | [Tests of one word → one switch](#one-switch-for-several-tests) with ascending cases, for tables and searches | C6 |
 | `thread` | Jump threading across blocks decided by edge literals ([thread.md](thread.md)) | C5 |
 | `retest` | [Specialize a join](thread.md#a-guard-repeated-after-a-join) on a repeated guard or a [known result tag](thread.md#a-known-result-tag) | C5 |
@@ -482,6 +482,18 @@ ascend as signed numbers. At 1,024 of them the next test starts another switch.
 Fewer than three cases stay as they are, since a table does not help there. The pass
 runs near the end, because `thread`, `seek` and the loop passes look for switches with
 one case. `small` leaves it out. See [the cases](../../tests/compiler/coda/graph/README.md#cascades).
+
+### Signed bounds on one word
+
+For a non-negative literal `k`, the signed tests `x <s 0` and `k <s x` can
+share one unsigned test `k <u x`. Every negative word lies above `k` in
+unsigned order. The endpoints 0 and `k` are both in range.
+
+[The line pass](either.lyr) accepts either order when the second test
+has a single incoming edge, only literals precede it and the two true
+arms agree. It leaves the first comparison available to any other use.
+[Examples](../../tests/compiler/coda/graph/modules/signed_bounds.coda)
+cover both word widths and different arguments to a common destination.
 
 ### Testing a packed word
 
