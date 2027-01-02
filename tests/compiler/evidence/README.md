@@ -160,6 +160,12 @@ the two coefficients after distribution, rejects a changed coefficient
 and checks a zero among the factors.
 See [numbers.md](../../../lyren/compiler/dependent/numbers.md#long-chains-of-additions-and-multiplications).
 
+The [leading calls](places.lyr) add `call 1` on the left of a fourth power
+of a sum of 24 variables. Nest 48 additions to get `48 * call 1` plus
+the original 17,550 products. Changing 48 to 47 must give `E38` at
+`refl`. A smaller case combines convertible calls across a projection
+and checks the displayed order when the projection changes.
+
 The library rows check
 [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
 for hidden constants and coefficients, swaps, rotations and neutral applications.
