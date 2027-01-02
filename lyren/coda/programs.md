@@ -312,8 +312,8 @@ registers still hold all the words needed to print the failure.
 
 Other returned owners and owned failures that need storage after the drop give
 `unsupported memory`. So do an owner that a library gets from its
-host without making any, a type under `new` with an array or a cell in
-line, and one that is part of its own [cycle](#drops-without-recursion).
+host without making any, and a type under `new` with an array or a cell in
+line.
 
 ### Drops without recursion
 
@@ -327,7 +327,7 @@ A *container* is a block or a vec element. A *way* is a handle in it that leads 
 - Numbers use the bits that are 0 in each address. If there are more, the address moves up by 4 bits, which gives 64 numbers in the 4,096 pages of a program. A type with more ways is refused.
 - Owners outside of the cycle start one loop per field or vec element. Fields outside of the cycle drop via calls of bounded depth.
 
-Fields drop in the order of a recursive drop. Only the block of a last way goes back earlier, which no program sees. Owners with a [destructor](#destructors) in the containers end in this order too. The destructor of a type inside the cycle itself has two functions. One has only its body and leaves what the value holds. The loop calls that when it comes to such a value, before it goes down into its parts. The other one calls the first and then drops the parts, for a value that a name or another drop function ends. The checker lets no destructor take a part of its value, so the loop finds each of them. One whose value has parts in memory of its own is refused. Unlike the [generator](../generate/program.md) (which defers child drops until reuse), eager drops run destructors at `drop x` ([21](../.x/spec/21-resources.md#usage-and-lifetime)).
+Fields drop in the order of a recursive drop. Only the block of a last way goes back earlier, which no program sees. Owners with a [destructor](#destructors) in the containers end in this order too. The destructor of a type inside the cycle itself has two functions. One has only its body and leaves what the value holds. The loop calls that when it comes to such a value, before it goes down into its parts. The other one calls the first and then drops the parts, for a value that a name or another drop function ends. A record with parameters has these two functions for each set of arguments. The body can move a field, as `close s.v` does. Then its function also gets the address of the value and [clears what it takes](taken_fields.lyr), and the drop of an empty field does nothing. So the other fields still end in order, whichever way the body went. A field whose empty form would not do is refused: one with a destructor of its own in line, a counted handle or a node. Unlike the [generator](../generate/program.md) (which defers child drops until reuse), eager drops run destructors at `drop x` ([21](../.x/spec/21-resources.md#usage-and-lifetime)).
 
 ## 6. Instances
 
