@@ -374,7 +374,9 @@ the fields used by the destructor to remain available. For a destructor
 such as `(close s.file; unlock s.key)`, one deferred action preserves
 the order of the calls. The [declaration check](destructors.lyr) checks
 each copied helper against the original call at its source position.
-A local with the same name cannot take its place.
+The root of the first projection identifies the receiver type. Only its
+destructor may contain the original call. A local with the same name
+cannot take its place.
 
 [kept_work.lyr](kept_work.lyr) records the cleanup tree against the binding
 while checking the scope and its cleanup. A move by the source must leave
@@ -489,6 +491,14 @@ box. [Split interfaces](../coda/split/README.md#ownership) carry these
 same permissions and the text that plans the cleanup. The subject can have type
 parameters, and one promise is for all arguments, see
 [MEM.PLACE.452 and 453](../.x/tests/ownership/places/grants.lyr).
+
+In [the race with an owned buffer](../build/tests/grants/app/owned.lyr),
+the client supplies an `option payload` to the provider's `stream a`.
+Cancelling at the first pause runs the stream destructor before the
+payload in its buffer. Once the buffer moves to a later binding, that
+binding ends first on cancellation, return or failure. The
+[package test](../build/tests/mixed.lyr) checks both orders in the
+interpreter and in a separately compiled native program.
 
 ## An owner that a call borrows
 
