@@ -73,8 +73,8 @@ that are no keywords:
 | --- | --- |
 | [env.core.bool](../../../std/core/bool.lyr) | bool, false, true |
 | [env.core.num](../../../std/core/num.lyr) | u32 |
-| [env.s0.io](../../../std/s0/io.lyr) | read, write |
-| [env.s0.mem](../../../std/s0/mem.lyr) | alloc, bytes, get, get4, put, put4, size, slack |
+| [env.s0.io](../../../bootstrap/c0/io.lyr) | read, write |
+| [env.s0.mem](../../../bootstrap/c0/mem.lyr) | alloc, bytes, get, get4, put, put4, size, slack |
 
 ~~~lyren
 let env.core.num.(u32)

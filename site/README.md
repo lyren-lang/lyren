@@ -206,7 +206,7 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
   for the 12 KiB listings. Playground sources can occupy this region themselves.
 - Hovering/focusing/tapping a listing name or prose keyword opens its [card](DESIGN.md#cards)
   via `card.wasm` ([card.lyr](ui/card.lyr)) and `words.txt` ([words.lyr](tools/words.lyr),
-  from [std/core](../lyren/std/core) comments and [words.ja.txt](ui/words.ja.txt);
+  from [std/core](../lyren/std/core), [C0](../lyren/bootstrap/c0) and [words.ja.txt](ui/words.ja.txt);
   missing Japanese rows fail [frames.lyr](tests/frames.lyr); without JS only type shows).
   Both programs and the contributor page import [card text](core/card_text.lyr).
   The [type scanner](core/card_types.lyr) splits a card at top-level arrows,

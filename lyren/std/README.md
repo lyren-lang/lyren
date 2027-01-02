@@ -104,7 +104,6 @@ joins before its own code.
 | [random](random/README.md) | Three seeded generators, ranges, tasks and choices |
 | [reactive](reactive/README.md) | Signal dependencies and request lifetimes |
 | [regex](regex/README.md) | Regular expressions in linear time, and another engine for looks and references |
-| [s0](s0/) | The words that only [S0](../.x/spec/s0/modules.md#the-words-of-the-language) has, as `read` and `alloc` |
 | [sat](sat/README.md) | Whether clauses can all hold, with reasons if they cannot |
 | [shader](shader/README.md) | GLSL ES stages and [Vulkan compute plans](shader/compute.md) |
 | [smt](smt/README.md) | Formulas of SMT-LIB over truth values and linear integers |
