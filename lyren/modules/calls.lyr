@@ -36,6 +36,8 @@ let say_select : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _  -> unsupported e missing_expression at
   )
 
+let contents_header := 8
+
 // Read a constant by the same rules as the other consumers of the tree.
 // A hole has its own expression and effects. Decoding a literal never
 // takes more bytes than its source. The reader needs two header words.
@@ -50,43 +52,49 @@ let say_octets : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ -> (
         let start := node_start b text;
         let end   := node_end   b text;
-        let out   := alloc (8 + end - start);
+        let out   := alloc (contents_header + end - start);
         match syntax_contents b out start end with
           | false -> unsupported e missing_expression at
           | true  -> (
-            let _ := put_byte o 34;
-            say_decoded o out 8 (load_word out 0)
+            let _ := put_byte o quote_byte;
+            say_decoded o out contents_header (load_word out 0)
           )
       )
   )
+
+let printable_count := 95
 
 // Write quotes and backslashes as hex too, so a quote always ends
 // the literal when check_depth reads the generated declaration.
 let say_decoded : bytes -> bytes -> u32 -> u32 -> u32 :=
   | o out i stop -> match i = stop with
-    | true  -> put_byte o 34
+    | true  -> put_byte o quote_byte
     | false -> (
       let c := get (out, i);
       let _ := match c with
-        | 34                 -> say_hex_byte o c
-        | 92                 -> say_hex_byte o c
-        | _ when c - 32 < 95 -> put_byte o c
-        | _                  -> say_hex_byte o c;
+        | _ when c = quote_byte     -> say_hex_byte o c
+        | _ when c = backslash_byte -> say_hex_byte o c
+        | _ when c - space_byte < printable_count -> put_byte o c
+        | _                                       -> say_hex_byte o c;
       say_decoded o out (i + 1) stop
     )
 
+let hex_escape_byte := 120
+
+let hex_base        := 16
+
 let say_hex_byte : bytes -> u32 -> u32 :=
   | o c -> (
-    let _ := put_byte o 92;
-    let _ := put_byte o 120;
-    let _ := put_byte o (hex_digit (c / 16));
-    put_byte o (hex_digit (c % 16))
+    let _ := put_byte o backslash_byte;
+    let _ := put_byte o hex_escape_byte;
+    let _ := put_byte o (hex_digit (c / hex_base));
+    put_byte o (hex_digit (c % hex_base))
   )
 
 let hex_digit : u32 -> u32 :=
-  | n -> match n < 10 with
-    | true  -> 48 + n
-    | false -> 87 + n
+  | n -> match n < decimal_base with
+    | true  -> zero_byte + n
+    | false -> lowercase_a - decimal_base + n
 
 let say_slice : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e o family argument at -> match slice_member_of b family with
@@ -168,25 +176,25 @@ let say_bounds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         say o "checked_word_at0 "
       );
     let _ := say_number o bit;
-    let _ := put_byte o 32;
+    let _ := put_byte o space_byte;
     let _ := say_number o low;
-    let _ := put_byte o 32;
+    let _ := put_byte o space_byte;
     say_number o high
   )
 
 let use_helper : bytes -> u32 -> u32 :=
   | o bit -> (
-    let used := load_word o 8;
+    let used := load_word o helper_bits;
     match mask_has used bit with
       | true  -> 0
-      | false -> store_word o 8 (used + bit)
+      | false -> store_word o helper_bits (used + bit)
   )
 
 let say_arguments : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o argument -> match argument with
     | 0 -> 0
     | _ -> (
-      let _ := put_byte o 32;
+      let _ := put_byte o space_byte;
       let _ := say_atom b e o argument;
       say_arguments b e o (next_sibling b argument)
     )
@@ -201,9 +209,9 @@ let say_atom : bytes -> bytes -> bytes -> u32 -> u32 :=
     | _ -> match load_word o (named_row node) = numbered_name with
       | true  -> say_made o "given" node
       | false -> (
-        let _ := put_byte o 40;
+        let _ := put_byte o open_paren_byte;
         let _ := say_expression b e o node;
-        put_byte o 41
+        put_byte o close_paren_byte
       )
 
 let say_headed : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -284,13 +292,13 @@ let say_division : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when opposite (is_word e t) -> unsupported e missing_expression at
       | _ when is_signed e t          -> say_signed_division b e o t divides argument
       | _ -> (
-        let _ := put_byte o 40;
+        let _ := put_byte o open_paren_byte;
         let _ := say_atom b e o argument;
-        let _ := put_byte o 32;
+        let _ := put_byte o space_byte;
         let _ := put_byte o operator;
-        let _ := put_byte o 32;
+        let _ := put_byte o space_byte;
         let _ := say_atom b e o (next_sibling b argument);
-        put_byte o 41
+        put_byte o close_paren_byte
       )
   )
 
@@ -303,7 +311,7 @@ let say_signed_division : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> 0;
     let _ := use_helper o 2048;
     let _ := match span with
-      | 0 -> put_byte o 40
+      | 0 -> put_byte o open_paren_byte
       | _ -> say o "((";
     let _ := say o "word_divide_at0 ";
     let _ := say_number o divides;
@@ -311,7 +319,7 @@ let say_signed_division : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := say_offset o " + " (span / 2);
     let _ := say_offset o ") % " span;
     let _ := say_offset o " - " (span / 2);
-    put_byte o 41
+    put_byte o close_paren_byte
   )
 
 // x |> f a runs x first, though f takes it last.
@@ -328,7 +336,7 @@ let say_piped : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := say o "; ";
         let _ := set_name o input numbered_name;
         let _ := say_headed b e o node head argument at;
-        put_byte o 41
+        put_byte o close_paren_byte
       )
   )
 
@@ -361,7 +369,7 @@ let say_helpers : bytes -> u32 :=
 // the truncating remainder in wrapping arithmetic. Only a nonzero remainder
 // and unlike signs need the adjustment from truncation to floor.
 let say_word_divide : bytes -> u32 :=
-  | o -> match mask_has (load_word o 8) 2048 with
+  | o -> match mask_has (load_word o helper_bits) 2048 with
     | false -> 0
     | true  -> (
       let _ := say o "\nlet word_divide_at0 :=\n  | (op x y : u32) : u32 -> (\n";
@@ -384,7 +392,7 @@ let say_word_divide : bytes -> u32 :=
 // Both distances fit a word, even from the least i32 to the greatest.
 // For multiplication choose the allowed magnitude by the sign of the product.
 let say_word_fails : bytes -> u32 :=
-  | o -> match mask_has (load_word o 8) 4096 with
+  | o -> match mask_has (load_word o helper_bits) 4096 with
     | false -> 0
     | true  -> (
       let _ := say o "\nlet word_fails_at0 :=\n";
@@ -404,7 +412,7 @@ let say_word_fails : bytes -> u32 :=
     )
 
 let say_checked_word : bytes -> u32 :=
-  | o -> match mask_has (load_word o 8) 8192 with
+  | o -> match mask_has (load_word o helper_bits) 8192 with
     | false -> 0
     | true  -> (
       let _ := say o "\nlet checked_word_at0 :=\n";
@@ -419,7 +427,7 @@ let say_checked_word : bytes -> u32 :=
 // Addition follows the sign of y, subtraction its opposite. A product
 // goes below the minimum only when the operands have different signs.
 let say_saturating_word : bytes -> u32 :=
-  | o -> match mask_has (load_word o 8) 16384 with
+  | o -> match mask_has (load_word o helper_bits) 16384 with
     | false -> 0
     | true  -> (
       let _ := say o "\nlet saturating_word_at0 :=\n";
@@ -436,7 +444,7 @@ let say_saturating_word : bytes -> u32 :=
 
 let say_helper : bytes -> u32 -> bytes -> bytes -> bytes -> u32 :=
   | o bit word fails gives -> (
-    let used := load_word o 8;
+    let used := load_word o helper_bits;
     let _    := match mask_has used (bit * overflow_bit) with
       | false -> 0
       | true  -> (
@@ -444,7 +452,7 @@ let say_helper : bytes -> u32 -> bytes -> bytes -> bytes -> u32 :=
         let _ := say o word;
         let _ := say o "_at0 :=\n  | (a b : u32) : bool -> ";
         let _ := say o fails;
-        put_byte o 10
+        put_byte o newline_byte
       );
     let _ := match mask_has used (bit * saturate_bit) with
       | false -> 0
@@ -459,7 +467,7 @@ let say_helper : bytes -> u32 -> bytes -> bytes -> bytes -> u32 :=
           | _ -> say o "4294967295";
         let _ := say o "\n    | false -> ";
         let _ := say o gives;
-        put_byte o 10
+        put_byte o newline_byte
       );
     match mask_has used bit with
       | false -> 0
@@ -475,19 +483,19 @@ let say_helper : bytes -> u32 -> bytes -> bytes -> bytes -> u32 :=
   )
 
 let say_word_op : bytes -> u32 -> bytes -> bytes -> u32 :=
-  | o bit word body -> match mask_has (load_word o 8) bit with
+  | o bit word body -> match mask_has (load_word o helper_bits) bit with
       | false -> 0
       | true  -> (
         let _ := say o "\nlet word_";
         let _ := say o word;
         let _ := say o " :=\n  | (a b : u32) : u32 -> ";
         let _ := say o body;
-        put_byte o 10
+        put_byte o newline_byte
       )
 
 // Matches word_and of lyren/generate/bits.lyr so linux_segments.lyr recognizes it.
 let say_word_and : bytes -> u32 :=
-  | o -> match mask_has (load_word o 8) 8 with
+  | o -> match mask_has (load_word o helper_bits) 8 with
     | false -> 0
     | true  -> (
       let _ := say o "\nlet word_and :=\n  | (x y : u32) : u32 -> (\n";
@@ -504,7 +512,7 @@ let say_and_digit : bytes -> u32 -> u32 :=
     let _ := say o " % 4) + 1) % 4 * ";
     let _ := say_number o weight;
     match weight * 4 with
-      | 0 -> put_byte o 10
+      | 0 -> put_byte o newline_byte
       | _ -> (
         let _ := say o " +\n";
         say_and_digit o (weight * 4)
@@ -513,7 +521,7 @@ let say_and_digit : bytes -> u32 -> u32 :=
 
 // 2^n for an n below 32: a factor for each bit of n.
 let say_word_power : bytes -> u32 :=
-  | o -> match mask_has (load_word o 8) power_helper with
+  | o -> match mask_has (load_word o helper_bits) power_helper with
     | false -> 0
     | true  -> (
       let _ := say o "\nlet word_power :=\n  | (n : u32) : u32 -> (\n";

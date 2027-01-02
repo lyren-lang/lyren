@@ -61,7 +61,7 @@ Each of these changes to the writer made the suite fail:
 | Look for a hidden name among the locals alone | `hidden_declaration` |
 | Look for it among the declarations alone | `hidden_name` |
 | Take `size` for a free name | `public_name_reserved` |
-| Keep names that look like those of the writer | `number_behind_name` |
+| Keep names that look like those of the writer | `number_behind_name`, `public_name_numbered` |
 | Leave the last numeral of a `u1` in place of `_` | `last_numeral` |
 | Give the name of the second truth value nothing | `named_truth` |
 | Write a product of one part | `product_of_one` |

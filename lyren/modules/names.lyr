@@ -63,16 +63,18 @@ let readable : bytes -> u32 -> bool :=
 let plain_letters : bytes -> u32 -> bool :=
   | b name -> letters_from b (node_start b name) (node_end b name)
 
+let lowercase_count := 26
+
 let letters_from : bytes -> u32 -> u32 -> bool :=
   | b i stop -> match i < stop with
     | false -> true
     | true  -> (
       let c := source_byte b i;
       match c with
-        | 95                 -> letters_from b (i + 1) stop
-        | _ when c - 97 < 26 -> letters_from b (i + 1) stop
-        | _ when c - 48 < 10 -> letters_from b (i + 1) stop
-        | _                  -> false
+        | _ when c = underscore_byte               -> letters_from b (i + 1) stop
+        | _ when c - lowercase_a < lowercase_count -> letters_from b (i + 1) stop
+        | _ when c - zero_byte < decimal_base      -> letters_from b (i + 1) stop
+        | _                                        -> false
     )
 
 // Whether the bytes from one offset to another are a word of a list, in which a space
@@ -91,32 +93,38 @@ let listed : bytes -> u32 -> u32 -> bytes -> u32 -> bool :=
 
 let word_stop : bytes -> u32 -> u32 :=
   | words i -> match get (words, i) with
-    | 32 -> i
-    | _  -> word_stop words (i + 1)
+    | c when c = space_byte -> i
+    | _                     -> word_stop words (i + 1)
 
-// Whether a name ends in _at and digits, as those with a number do.
+let number_marker := "_at"
+
+// Leave at least one byte before the marker and one digit after it.
 let numbered : bytes -> u32 -> u32 -> bool :=
-  | b from stop -> match stop - from < 5 with
-    | true  -> false
-    | false -> match source_byte b (stop - 1) - 48 < 10 with
-      | false -> false
-      | true  -> match spelled_there b (stop - 4) "_at" 0 3 with
+  | b from stop -> (
+    let width := size number_marker;
+    let last  := stop - 1;
+    match stop - from with
+      | n when n < 1 + width + 1 -> false
+      | _ when source_byte b last - zero_byte < decimal_base ->
+        match spelled_there b (last - width) number_marker 0 width with
         | true  -> true
-        | false -> numbered b from (stop - 1)
+        | false -> numbered b from last
+      | _                                                    -> false
+  )
 
 // The first word of a name, up to a _, or all of it.
 let first_word : bytes -> u32 -> u32 -> u32 :=
   | b i stop -> match i < stop with
     | false -> stop
     | true  -> match source_byte b i with
-      | 95 -> i
-      | _  -> first_word b (i + 1) stop
+      | c when c = underscore_byte -> i
+      | _                          -> first_word b (i + 1) stop
 
 let set_name : bytes -> u32 -> u32 -> u32 :=
   | o node name -> store_word o (named_row node) name
 
 let named_row : u32 -> u32 :=
-  | node -> named_base + (node - syntax_node_base) / 20 * 4
+  | node -> named_base + node_number node * writer_word
 
 // A pattern can give what already has a name one more, which the text leaves out.
 let introduce_as : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -142,17 +150,18 @@ let say_named : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     let name := load_word o (named_row node);
     match name with
       | 0 -> unsupported e missing_expression at
-      | 1 -> say_spelled b o node
-      | 2 when node_kind b node = tree_name -> match plain_letters b node with
-        | true  -> (
-          let _ := say_spelled b o node;
-          say_numbered o node
-        )
-        | false -> say_made o "x" node
-      | 2 -> say_made o "it" node
-      | 3 -> say_made o "it" node
-      | 4 -> say_imported b e o node at
-      | _ -> say_named    b e o name at
+      | _ when name = own_name -> say_spelled b o node
+      | _ when name = numbered_name -> match node_kind b node with
+        | kind when kind = tree_name -> match plain_letters b node with
+          | true  -> (
+            let _ := say_spelled b o node;
+            say_numbered o node
+          )
+          | false -> say_made o "x" node
+        | _                          -> say_made o "it" node
+      | _ when name = made_name     -> say_made o "it" node
+      | _ when name = imported_name -> say_imported b e o node at
+      | _                           -> say_named    b e o name at
   )
 
 let say_spelled : bytes -> bytes -> u32 -> u32 :=
@@ -160,12 +169,14 @@ let say_spelled : bytes -> bytes -> u32 -> u32 :=
 
 let say_numbered : bytes -> u32 -> u32 :=
   | o node -> (
-    let _ := say o "_at";
+    let _ := say o number_marker;
     say_number o (node_number node)
   )
 
+let syntax_node_stride := 20
+
 let node_number : u32 -> u32 :=
-  | node -> (node - syntax_node_base) / 20
+  | node -> (node - syntax_node_base) / syntax_node_stride
 
 // A name that this writer made, as the subject of a match.
 let say_made : bytes -> bytes -> u32 -> u32 :=

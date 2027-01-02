@@ -94,10 +94,14 @@ that makes a million `option (u32, u32)` or as many values of such a private sum
 any memory. One that makes as many of a public sum may stop, since S0 callers match on
 it, and so may one of a sum that holds itself, as a tree does.
 
-A public name keeps its spelling, and the module is refused if S0 cannot read it. Any
-other name changes when S0 would refuse or mistake it: when it hides another one, is a
-word that S0 keeps, as `size`, has letters other than `a` to `z`, or looks like a name
-of the writer. It then ends in the number of its node, as `count_at41`.
+A public name must keep its spelling. The writer refuses a public name that S0
+cannot read or that could collide with a generated name. For example, `a_at0`
+ends in `_at` and one or more digits, so the writer reserves it. Both `a_at` and
+`a_at1x` are available.
+
+The writer can rename a private declaration or local binding. It adds the node
+number, as in `count_at41`, when a name hides another one, uses a reserved word
+such as `size`, contains letters S0 cannot read or looks like a generated name.
 
 ## Local field updates
 

@@ -25,22 +25,30 @@ let input_words : bytes -> bytes -> u32 -> u32 :=
   | e o ty -> (
     let arrow := resolve e ty;
     match type_kind e arrow with
-      | 10 -> (
+      | kind when kind = type_arrow -> (
         let rest := input_words e o (type_second e arrow);
-        words_of e o (type_first e arrow) 8 + rest
+        words_of e o (type_first e arrow) word_count_depth + rest
       )
-      | _  -> 0
+      | _                           -> 0
   )
 
 // Check the text of a declaration, which begins at from.
 let check_depth : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e o from at -> (
-    let stop := text_base + load_word o 0;
+    let stop := text_base + load_word o text_used;
     let (_, deep) := read_levels o (text_base + from) stop 0;
     match deep with
       | false -> 0
       | true  -> exhausted e limit_nesting at
   )
+
+let bar_byte   := 124
+
+let let_word   := "let "
+
+let match_word := "match "
+
+let when_word  := "when "
 
 // Read up to the end of a group. Parentheses, a match and what follows a local stand
 // one level deeper. The bool is whether that is too deep.
@@ -49,21 +57,22 @@ let read_levels : bytes -> u32 -> u32 -> u32 -> (u32, bool) :=
     | false -> (i, false)
     | true  -> match get (o, i) with
       | _ when widest_depth < depth -> (i, true)
-      | 34  -> read_levels o (after_octets o (i + 1) stop) stop depth
-      | 41  -> (i + 1, false)
-      | 40  -> (
+      | c when c = quote_byte -> read_levels o (after_octets o (i + 1) stop) stop depth
+      | c when c = close_paren_byte -> (i + 1, false)
+      | c when c = open_paren_byte  -> (
         let (after, deep) := read_levels o (i + 1) stop (depth + 1);
         match deep with
           | true  -> (after, true)
           | false -> read_levels o after stop depth
       )
-      | 59  -> read_levels o (i + 1) stop (depth + 1)
-      | 124 -> read_levels o (pattern_end o (i + 1) 0) stop depth
-      | 108 when starts_word o i "let "   -> match get (o, i - 1) with
-        | 10 -> read_levels o (pattern_end o i 0) stop 0
-        | _  -> read_levels o (pattern_end o i 0) stop depth
-      | 109 when starts_word o i "match " -> read_levels o (i + 6) stop (depth + 1)
-      | _                                 -> read_levels o (i + 1) stop depth
+      | c when c = semicolon_byte   -> read_levels o (i + 1) stop (depth + 1)
+      | c when c = bar_byte -> read_levels o (pattern_end o (i + 1) 0) stop depth
+      | c when begins_word o i c let_word   -> match get (o, i - 1) with
+        | before when before = newline_byte -> read_levels o (pattern_end o i 0) stop 0
+        | _ -> read_levels o (pattern_end o i 0) stop depth
+      | c when begins_word o i c match_word ->
+        read_levels o (i + size match_word) stop (depth + 1)
+      | _                                   -> read_levels o (i + 1) stop depth
 
 // say_decoded writes any embedded quote in hexadecimal. A quote ends
 // the literal unless the output buffer filled before the closing quote.
@@ -71,28 +80,35 @@ let after_octets : bytes -> u32 -> u32 -> u32 :=
   | o i stop -> match i < stop with
     | false -> stop
     | true  -> match get (o, i) with
-      | 34 -> i + 1
-      | _  -> after_octets o (i + 1) stop
+      | c when c = quote_byte -> i + 1
+      | _                     -> after_octets o (i + 1) stop
 
 // The end of a pattern, which is :=, -> or when outside of its parentheses, or that of
 // the line of a constructor.
 let pattern_end : bytes -> u32 -> u32 -> u32 :=
   | o i level -> match get (o, i) with
-    | 40               -> pattern_end o (i + 1) (level + 1)
-    | 41               -> pattern_end o (i + 1) (level - 1)
-    | _ when 0 < level -> pattern_end o (i + 1) level
-    | 10               -> i
-    | 58 when get (o, i + 1) = 61      -> i + 2
-    | 45 when get (o, i + 1) = 62      -> i + 2
-    | 119 when starts_word o i "when " -> i + 5
-    | _                                -> pattern_end o (i + 1) level
+    | c when c = open_paren_byte    -> pattern_end o (i + 1) (level + 1)
+    | c when c = close_paren_byte   -> pattern_end o (i + 1) (level - 1)
+    | _ when 0 < level              -> pattern_end o (i + 1) level
+    | c when c = newline_byte       -> i
+    | c when pair_at     o i c ":=" -> i + size ":="
+    | c when pair_at     o i c "->" -> i + size "->"
+    | c when begins_word o i c when_word -> i + size when_word
+    | _                                  -> pattern_end o (i + 1) level
 
-let starts_word : bytes -> u32 -> bytes -> bool :=
-  | o i word -> match get (o, i - 1) with
-    | 32 -> spelled_from o i word 0
-    | 10 -> spelled_from o i word 0
-    | 40 -> spelled_from o i word 0
-    | _  -> false
+let pair_at : bytes -> u32 -> u32 -> bytes -> bool :=
+  | o i c pair -> match c = get (pair, 0) with
+    | true  -> get (o, i + 1) = get (pair, 1)
+    | false -> false
+
+let begins_word : bytes -> u32 -> u32 -> bytes -> bool :=
+  | o i c word -> match c = get (word, 0) with
+    | false -> false
+    | true  -> match get (o, i - 1) with
+      | prev when prev = space_byte      -> spelled_from o i word 1
+      | prev when prev = newline_byte    -> spelled_from o i word 1
+      | prev when prev = open_paren_byte -> spelled_from o i word 1
+      | _                                -> false
 
 let spelled_from : bytes -> u32 -> bytes -> u32 -> bool :=
   | o i word k -> match size word - k with
