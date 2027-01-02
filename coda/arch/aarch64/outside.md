@@ -16,8 +16,9 @@ the output that waits, and ends with status 1.
 Another fault keeps its meaning, for example one in a function of C. The handler asks two
 questions: whether the instruction stands in front of the handler, where only the functions
 and the routines are, and whether the address is less than 4 GiB and 16 MiB behind the start
-of the memory. After one no, it gives the signal its usual action and returns. The instruction
-faults once more, and the system ends the program as it would without a handler.
+of the memory, or behind its end where an address has 64 bits. After one no, it gives the
+signal its usual action and returns. The instruction faults once more, and the system ends the
+program as it would without a handler.
 
 - A `check` of `s < L` needs no code if an access at s behind it leads outside of the memory
   for every s from L on. For four bytes at the distance D that is so if `L + D + 4` is more
