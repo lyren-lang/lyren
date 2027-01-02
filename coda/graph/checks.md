@@ -206,6 +206,14 @@ A chain of branches, `a[i] = c && a[i + 1] = d`, stays. It reads the second byte
 [scatter.lyr](scatter.lyr) merges same-block consecutive low-byte stores of a word (via div/shift/mask/rem) into `store64` (8 bytes of an `i64`), `store32` (the first 4) or `store16` (first 2 of 2–3 bytes; [store_cells.coda](../../tests/compiler/coda/graph/modules/store_cells.coda)). The lower half `wrap w` and `w` itself count as one word, and a shorter store of an `i64` cuts the half off. The store names its word by a value number, which a literal does not have, so the `wrap` of a literal stays the word ([literal_cells.coda](../../tests/compiler/coda/graph/modules/literal_cells.coda)). A byte that was loaded also counts where the same loads made the word, so four bytes copied one by one become one load and one store ([wide_cells.coda](../../tests/compiler/coda/graph/modules/wide_cells.coda): `copied` joins, `beside` has a byte from another address and `changed` one from behind a store).
 - Runs end at loads, other stores, or calls; skipped in threaded modules; requires `< 65,536` pages. Checks may intervene (trap memory is unobservable), while `spend` allows only already-proven in-bounds bytes to wait. Big-endian and multi-block byte stores are not yet merged.
 - Split 64-bit stores `store32 a (wrap x); store32 (a+4) (wrap (x shr_u 32))` merge into `store64 a x` (even unchecked; checks/divs may intervene, `spend` may not per [semantics](../.x/spec/semantics.md); [covered-bytes](../../tests/compiler/coda/graph/runs.md#covered-bytes) checks apply across scales/wraps).
+- Two adjacent `st32` stores of known numbers can also become one `st64`.
+  The lower address supplies the low 32 bits. The writer gives the new
+  literal a value number of its own. Keep the stores apart if another
+  instruction uses the same value number for the upper address, so
+  [loads.lyr](loads.lyr) can forward that field from an exact-width store.
+  A separate value number for an equal address does not count. See
+  [literal_stores.coda](../../tests/compiler/coda/graph/modules/literal_stores.coda)
+  and [its rewrite](../../tests/compiler/coda/graph/modules/literal_stores_less.coda).
 
 ### Tagged byte addresses
 
