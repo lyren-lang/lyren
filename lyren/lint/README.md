@@ -282,7 +282,7 @@ keep each read after the check that permits it. See the
 parentheses around the subject. A longer Boolean expression is distinct.
 
 L10 blocks new roots, `.x/lint/`, `lyren/docs/`, `lyren/document/`, `lyren/editors/`,
-`lyren/fmt/`, `lyren/goals/`, `lyren/lint/` and `lyren/modules/`.
+`lyren/fmt/`, `lyren/goals/`, `lyren/lint/`, `lyren/modules/` and `lyren/test/`.
 In directories still [being converted](../../.x/lint/core/conditions.lyr) it warns.
 Move each directory to the blocking set when its last occurrence is gone.
 

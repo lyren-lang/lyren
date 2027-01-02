@@ -112,8 +112,9 @@ A filter that selects no case fails with `0 passed, 2 filtered out`, so
 a misspelled title cannot pass unnoticed. lyr gives the text to every
 test program on stdin, a binary included. The suite runtime reads all
 of stdin as the filter and stops before the first case when it exceeds
-255 bytes, the longest title. With several targets each one needs a
-selected case.
+255 bytes, the longest title. At that limit a filter can only match a
+whole title, including its last byte. With several targets each one needs
+a selected case.
 
 The bootstrap accepts u32 expressions separated by a space, to_be and a
 space. Evaluation is left to right and each expression runs once.
