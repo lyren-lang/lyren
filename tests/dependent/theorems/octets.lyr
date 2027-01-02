@@ -263,17 +263,18 @@ let inspect : term -> action := elim (| (t : term) -> action) (
   | (p : (term, term, term)) (c x y : action) -> branch_action p.1.0 p.1.1 c
 )
 
+// Both the next action and the final observation use this remainder.
 let sum_agrees :
-  ∀ (m n q z : nat) ->
-    (modulus * q + z = m + n, z < modulus) ->
-    sum_step (remainder (m + n) modulus) = sum_step z := opaque
-      | m n q z e i -> sum_step (only_remainder (m + n) modulus q z e.0 e.1 i)
+  ∀ (a : type 0) (f : nat -> a) (m n q z : nat) ->
+    (modulus * q + z = m + n, z < modulus) -> f (remainder (m + n) modulus) = f z :=
+  opaque
+    | a f m n q z e i -> f (only_remainder (m + n) modulus q z e.0 e.1 i)
 
 let follows : ∀ (t r : term) -> step t r -> inspect t = advance r := opaque
   | t r k ->
-    elim (
-      | (t r : term) (k : step t r) -> inspect t = advance r
-    ) (| {m n q z : nat} -> sum_agrees m n q z) (
+    elim (| (t r : term) (k : step t r) -> inspect t = advance r) (
+      | {m n q z : nat} -> sum_agrees action sum_step m n q z
+    ) (
       | {x r y : term} -> (| k h i -> sum_action y (h i) (inspect y))
     ) (
       | {m : nat} {y r : term} -> (| k h i -> after_number m (h i))
@@ -578,3 +579,75 @@ let {pub} inferred_prefix :
 
 let only_zero : ∀ (v : term) -> runs boundary v -> value octet v -> number 0 = v :=
   unique_value octet octet boundary (number 0) (more (wraps, stop)) (0, refl)
+
+// Interpret the syntax directly, without constructing or inspecting a
+// step. The invalid case makes the operation total on raw syntax.
+let {pub} observation : type 0 := (
+  | observed_number nat
+  | observed_bit    bool
+  | invalid
+)
+
+let plus_right : nat -> observation -> observation :=
+  | m ->
+    elim (| (x : observation) -> observation) (
+      | n -> observed_number (remainder (m + n) modulus)
+    ) (| b -> invalid) invalid
+
+let plus_result : observation -> observation -> observation :=
+  | x y ->
+    elim (
+      | (a : observation) -> observation
+    ) (| m -> plus_right m y) (| b -> invalid) invalid x
+
+let chosen : observation -> observation -> observation -> observation :=
+  | c x y ->
+    elim (| (a : observation) -> observation) (| n -> invalid) (
+      | b -> elim (| (b : bool) -> observation) y x b
+    ) invalid c
+
+let {pub} meaning : term -> observation := elim (
+  | (t : term) -> observation
+) (| n -> observed_number n) (| b -> observed_bit b) (
+  | p x y -> plus_result x y
+) (| p c x y -> chosen c x y)
+
+let unchanged : ∀ (t r : term) -> step t r -> meaning t = meaning r := opaque
+  | t r k ->
+    elim (| (t r : term) (k : step t r) -> meaning t = meaning r) (
+      | {m n q z : nat} -> sum_agrees observation observed_number m n q z
+    ) (| {x r y : term} -> (| k h i -> plus_result (h i) (meaning y))) (
+      | {m : nat} {y r : term} -> (| k h i -> plus_result (observed_number m) (h i))
+    ) (| {x y : term} -> refl) (| {x y : term} -> refl) (
+      | {c r x y : term} -> (| k h i -> chosen (h i) (meaning x) (meaning y))
+    ) k
+
+let compose : ∀ (a b c : observation) -> a = b -> b = c -> a = c := opaque
+  | a b c p q -> elim (| (x : observation) (e : b = x) -> a = x) p q
+
+let {pub} same_result : ∀ (t u : term) -> runs t u -> meaning t = meaning u := opaque
+  | t u k ->
+    elim (
+      | (t u : term) (k : runs t u) -> meaning t = meaning u
+    ) (| {t : term} -> refl) (
+      | {t r u : term} -> (
+        | p h -> compose (meaning t) (meaning r) (meaning u) (unchanged t r p.0) h
+      )
+    ) k
+
+let wrap_result : meaning boundary = observed_number 0 := same_result boundary (
+  number 0
+) (more (wraps, stop))
+
+let skip_result : meaning skipped = observed_number 0 := same_result skipped (
+  number 0
+) (more (taken, stop))
+
+let outcome : term -> sort -> type 0 :=
+  | t s -> (u : term, runs t u, typed u s, value s u, meaning t = meaning u)
+
+let observe_run : ∀ (t : term) (s : sort) -> result t s -> outcome t s :=
+  | t s r -> (r.0, r.1.0, r.1.1.0, r.1.1.1, same_result t r.0 r.1.0)
+
+let {pub} agreement : ∀ (t : term) (s : sort) -> infer t = some s -> outcome t s :=
+  | t s e -> observe_run t s (inferred_run t s e)

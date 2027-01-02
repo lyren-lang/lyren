@@ -106,6 +106,15 @@ a value of the inferred sort. At every finite prefix, `inferred_prefix`
 shows that inference still returns the same sort. These results do not
 require unique proof terms.
 
+The function `meaning` computes an observation from syntax alone. It
+adds numbers modulo 256 and uses the Boolean guard to choose between
+observations. It also handles raw input. In particular, the choice that
+skips 256 still yields 0, although inference rejects it. The proof
+`same_result` shows that every finite run preserves the observation.
+Combining this with `inferred_run`, the proof `agreement` gives a run
+from every accepted expression to a value of the inferred sort whose
+observation is the one computed directly.
+
 Replay with `lyr check --dependent tests/dependent/theorems/octets.lyr`.
 [Suite 92](../../../tests/compiler/evidence/theorems.md) also checks the
 rejection of a derivation for 0 used at 256. Correspondence with the
