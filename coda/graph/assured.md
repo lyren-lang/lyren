@@ -273,3 +273,20 @@ full row. See the [tests](../../tests/compiler/coda/graph/README.md#adjacent-rea
 
 The module `fitting` of the [suite](../../tests/compiler/coda/graph/README.md#passes) has a
 function for each rule.
+
+## A unit stride
+
+When nothing else in the function needs a copy, [strides.lyr](strides.lyr)
+looks for an index and an accumulator passed through two blocks. The header
+compares the unsigned index with a bound. The body adds an invariant step
+to the index. A switch on entry selects a separate copy with a literal step
+of one. All other steps, including zero and steps that wrap, use the old
+loop. Both loops retain the same unsigned comparison.
+
+The copy can read an invariant length before its first test. It reads a
+leading data pointer only after that test succeeds. Both moves require an
+ordinary read-only body and a header with no other instructions. A store
+loop can use the same switch when its bound is already available and no
+read moves. The copy keeps the addresses and the order of its stores.
+The exit must either return the accumulator or accept the final values
+on an edge also reached without passing through the header.

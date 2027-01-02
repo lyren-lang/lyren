@@ -1,0 +1,269 @@
+// The four consecutive blocks of a counted reduction are its entry,
+// header, body and exit. Keep the old loop for every non-unit stride.
+// The exit either returns the reduction or takes its inputs on an edge
+// also reachable from outside the loop, as in a copy made by apart.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+let env.package.graph.cells
+let env.package.graph.cells.(load, store)
+let env.package.graph.words
+let env.package.graph.code
+let env.package.graph.flow.(start, ending, first_value, dominates)
+let env.package.graph.stand
+let env.package.graph.arms
+let env.package.graph.number.(misses)
+let env.package.graph.pen
+let env.package.graph.annex
+let env.package.graph.annex.(put_cell)
+let env.package.graph.assured
+let env.package.graph.twice
+let env.package.graph.loop_shape.(
+  width, right, first_edge, pair, add, below, leave, jump, branch,
+  begin, inputs, left_of, right_of, jumps, forks, argument, key
+)
+
+let {pub} writer := 18
+
+// The chosen header survives until the writer opens its own scratch.
+let header     := places.notes
+
+let word_bytes := 4
+
+// Limit growth to a short body, one guard and at most two returns.
+let max_values   := 64
+
+let guard_blocks := 2
+
+let loop_blocks  := 2
+
+let returns      := 2
+
+let extra_blocks := guard_blocks + loop_blocks + returns
+
+let step : bytes -> u32 -> u32 :=
+  | b h -> stand.definition b (argument b (h + 1) 0)
+
+let stride : bytes -> u32 -> u32 :=
+  | b h -> right_of b (step b h)
+
+let test : bytes -> u32 -> u32 :=
+  | b h -> stand.definition b (key b h)
+
+// The header has just an unsigned comparison. An invariant load of
+// the length may precede it only if the whole loop is read-only.
+let header_fits : bytes -> u32 -> bool :=
+  | b h -> (
+    let first := begin b h;
+    let cmp   := test b h;
+    let i     := first_value b h;
+    match cmp with
+      | _ when misses (stand.is_operation b cmp below) -> false
+      | _ when misses (left_of b cmp = i)              -> false
+      | _ when misses (code.after b cmp = ending b h)  -> false
+      | _ when first = cmp -> right_of b cmp < i
+      | _ when misses (code.width_of_load b first = word_bytes) -> false
+      | _ when misses (left_of b first < i)      -> false
+      | _ when misses (code.after b first = cmp) -> false
+      | _                                        -> right_of b cmp = i + pair
+  )
+
+let returns_sum : bytes -> u32 -> bool :=
+  | b h -> (
+    let out := h + loop_blocks;
+    let ret := ending b out;
+    match inputs b out with
+      | 0 when misses (begin   b out = ret)   -> false
+      | 0 when misses (load    b ret = leave) -> false
+      | 0 when misses (left_of b ret = 1)     -> false
+      | 0 -> right_of b ret = first_value b h + 1
+      | _ -> misses (dominates b h out)
+  )
+
+// Moving a read requires proof that no iteration writes. Even a pure
+// load is taken only on the edge on which it originally ran.
+let moves_read : bytes -> u32 -> bool :=
+  | b h -> (
+    let at := begin b (h + 1);
+    match code.width_of_load b at with
+      | n when n = word_bytes -> left_of b at < first_value b h
+      | _                     -> false
+  )
+
+let stores_word : u32 -> bool :=
+  | op -> match words.form_of op with
+    | words.acting -> match words.action_of op with
+      | words.store32 -> true
+      | _             -> false
+    | _            -> false
+
+let body_fits : bytes -> u32 -> u32 -> bool -> bool -> bool :=
+  | b at stop read_only found -> match at with
+    | _ when at = stop -> found
+    | _ -> (
+      let next := code.after b at;
+      match code.operation b at with
+        | op when words.is_plain op          -> body_fits b next stop read_only found
+        | _ when 0 < code.width_of_load b at -> body_fits b next stop read_only true
+        | _ when read_only       -> false
+        | op when stores_word op -> body_fits b next stop read_only true
+        | _                      -> false
+    )
+
+let fits : bytes -> u32 -> bool :=
+  | b h -> (
+    let body := h + 1;
+    let out  := h + loop_blocks;
+    let i    := first_value b h;
+    match inputs b h with
+      | n when misses (n = pair) -> false
+      | _ when 0 < inputs b body -> false
+      | _ when misses (load b (arms.arrivals h) = pair) -> false
+      | _ when misses (load b (arms.arrivals body) = 1) -> false
+      | _ when misses (jumps b (h - 1) h)               -> false
+      | _ when misses (forks b h out body)              -> false
+      | _ when misses (jumps b body h)            -> false
+      | _ when max_values < first_value b out - i -> false
+      | _ when misses (stand.is_operation b (step b h) add) -> false
+      | _ when misses (left_of b (step b h) = i)            -> false
+      | _ when misses (stride b h < i)             -> false
+      | _ when stand.is_i32_literal b (stride b h) -> false
+      | _ when misses (header_fits b h)            -> false
+      | _ when misses (returns_sum b h)            -> false
+      | _ when moves_read b h -> match inputs b out with
+        | 0 -> body_fits b (begin b body) (ending b body) true false
+        | _ -> false
+      | _ when misses (begin b h = test b h) -> false
+      | _ -> body_fits b (begin b body) (ending b body) false false
+  )
+
+let scan : bytes -> u32 -> u32 -> u32 :=
+  | b h count -> match h + loop_blocks < count with
+    | false -> 0
+    | true  -> match fits b h with
+      | false -> scan b (h + 1) count
+      | true  -> (
+        let _ := store b header h;
+        let _ := stand.mark_loops b writer;
+        1
+      )
+
+let {pub} find : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match count with
+    | _ when reached < count            -> 0
+    | _ when count < loop_blocks + pair -> 0
+    | _ when places.block_room < count + extra_blocks                -> 0
+    | _ when places.value_room < values + max_values + extra_blocks  -> 0
+    | _ when 0 < get (b, places.has_owned) + get (b, places.threads) -> 0
+    | _ -> (
+      let _ := arms.count_arrivals b reached count;
+      scan b 1 count
+    )
+
+// The two return blocks take the initial and final accumulator respectively.
+let return_value : bytes -> u32 -> u32 :=
+  | b v -> (
+    let _ := put_cell b 0;
+    cells.load4 b annex.place |> pen.three b leave 1 v |> cells.store4 b annex.place
+  )
+
+let replace : bytes -> u32 -> u32 -> u32 :=
+  | b v w -> store b (twice.moved + width * v) w
+
+let emit_read : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := annex.copy b at (code.after b at);
+    annex.new_value b
+  )
+
+let guard : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h fast out -> (
+    let _ := put_cell b 0;
+    let n := match begin b h = test b h with
+      | true  -> right_of b (test b h)
+      | false -> (
+        let bound := emit_read b (begin b h);
+        let _     := replace b (first_value b h + pair) bound;
+        bound
+      );
+    let entry   := h - 1;
+    let cmp     := annex.pair b below (argument b entry 0) n;
+    let _       := annex.choose_alone b cmp (out - 1);
+    let _       := annex.edge_alone b (fast - 1);
+    let _       := put_cell b 0;
+    let load_at := begin b (h + 1);
+    let _       := emit_read b load_at |> replace b (first_value b (h + 1));
+    let _       := assured.drop b load_at;
+    let _       := put_cell b jump;
+    let _       := put_cell b fast;
+    let _       := annex.copy b (ending b entry + right) (start b h);
+    n
+  )
+
+let loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h fast out n -> (
+    let body := h + 1;
+    let i    := first_value b h;
+    let _    := twice.open_like b h;
+    let _    := twice.own b i pair;
+    let cmp  := annex.pair b below (twice.moved_to b i) n;
+    let _    := replace b (key b h) cmp;
+    let _    := annex.open_switch b cmp;
+    let _ := twice.hand_on b out (inputs b (h + loop_blocks)) (ending b h + first_edge);
+    let _ := annex.edge_alone b (fast + 1);
+    let _ := put_cell b 0;
+    let _ := annex.number b 1 |> replace b (stride b h);
+    let _ := twice.instructions b (begin b body) (ending b body) (first_value b body);
+    let _ := put_cell b jump;
+    twice.hand_on b fast pair (ending b body + width)
+  )
+
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
+    let _         := pen.start b;
+    let h         := load b header;
+    let old       := ending b (h - 1);
+    let first     := annex.block_count b at;
+    let end       := code.after_ending b (ending b (first - 1));
+    let branch_to := pen.copy b at old to
+      |> pen.three b branch (stride b h) 1
+      |> pen.word b 1
+      |> pen.cell b first;
+    let guarded := moves_read b h;
+    let arm     := match guarded with
+      | false -> pen.copy b (old + right) (start b h) branch_to
+      | true  -> pen.cell b 0 branch_to;
+    let _      := pen.copy b (old + width) end arm |> cells.store4 b annex.place;
+    let values := load b places.value_count;
+    let _      := store b annex.next_value values;
+    let _      := cells.clear b twice.moved (twice.moved + width * values);
+    // twice reads the instructions to omit from the same table as assured.
+    // Its earlier survey may have left entries for a different loop.
+    let _    := store b assured.gone_count 0;
+    let fast := match guarded with
+      | true  -> first + guard_blocks
+      | false -> first;
+    let extra := match guarded with
+      | true  -> 1
+      | false -> 0;
+    let out := match inputs b (h + loop_blocks) with
+      | 0 -> fast + loop_blocks + extra
+      | _ -> h + loop_blocks;
+    let n := match guarded with
+      | true  -> guard b h fast out
+      | false -> right_of b (test b h);
+    let _ := loop b h fast out n;
+    let _ := match guarded with
+      | true  -> return_value b (argument b (h - 1) 1)
+      | false -> 0;
+    let count := match inputs b (h + loop_blocks) with
+      | 0 -> (
+        let _ := twice.moved_to b (first_value b h + 1) |> return_value b;
+        out + 1
+      )
+      | _ -> fast + loop_blocks;
+    match pen.space_of b with
+      | places.overflows -> to
+      | places.fits      -> annex.finish b at to count
+  )

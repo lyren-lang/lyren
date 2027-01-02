@@ -244,6 +244,12 @@ The second reduction adds the column and must restart it on each row.
 whose scaled index wraps, the last complete row below the word limit and
 a load crossing the end of memory.
 
+[Runtime strides](modules/stride_version.coda) check the [entry switch](modules/stride_version_less.coda)
+for a reduction and an in-place map. [The loaded bound](modules/stride_bound.coda)
+checks both trap boundaries. The length is read even for an empty range, but
+the first data word is read only when the range has an element. The ordinary
+loop still wraps a negative step as an unsigned word.
+
 [Stride effects](modules/stride_effects.coda) in [loop_actions.txt](loop_actions.txt)
 keep a fill visible to the next iteration and charge the header once per test,
 including the final one. A unit step must still skip the load on an empty range.
