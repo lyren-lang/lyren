@@ -443,10 +443,12 @@ example, `2*f(x) + z + 48 ≤ z + 2*f(x) + 47` fails on `48 ≤ 47` without
 rebuilding the prefix `z`.
 
 From twelve terms in total, an order with calls or projections and two
-left products can search the right sum twice. Skip the exact slot used
+single-factor terms on the left can search the right sum twice. Skip the slot used
 by the first match. A repeated product may match another slot but cannot
 reuse the first one. This gives the same result as removing the first
-match without copying the prefix.
+match without copying the prefix. With several factors in a term,
+removing an inner factor could repeatedly rebuild a prefix. Keep the
+index for these products so that the scratch records are released.
 
 For other comparisons at or above the same threshold,
 [name convertible factors](factor_keys.lyr) for calls and projections.

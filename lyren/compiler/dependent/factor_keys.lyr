@@ -77,12 +77,17 @@ let index_threshold := 12
 // there is no room for an index or a shorter sum.
 let {super} compare_calls : bytes -> u32 -> u32 -> u32 -> bool :=
   | b x y bound -> (
-    let (m, n, room) := named_sizes b x y;
+    let (m, n, longest, room) := named_sizes b x y;
+    // Looking for a factor inside a product can rebuild its entire prefix.
+    // Leave those products to the index, which releases its scratch space.
+    let scan := match longest with
+      | 1 -> bound = order_bound
+      | _ -> false;
     match incompatible b x y bound m n with
       | true  -> false
       | false -> match m with
         | _ when m + n < index_threshold -> by_search b x y bound
-        | 2 when bound = order_bound     -> fits_pair b x y
+        | 2 when scan -> fits_pair b x y
         | _ when room -> (
           let start := load32 b 20;
           let (xs, ys) := indexed_sums b x y m n false;
@@ -107,22 +112,25 @@ let {super} incompatible : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
     | 1 when m < n -> true
     | _            -> bound < 1 + compare_nat b (constant b x) (constant b y) 0
 
-// Report both counts and whether to name the factors. A damaged link
+// Report both counts, the longest left product and room for names. A damaged link
 // on either side leaves both counts unknown. Otherwise keep the counts
 // even below the threshold or without room for the links and output.
-let {super} named_sizes : bytes -> u32 -> u32 -> (u32, u32, bool) :=
+let {super} named_sizes : bytes -> u32 -> u32 -> (u32, u32, u32, bool) :=
   | b x y -> (
-    let (m, _) := dimensions b x 0 1;
+    let (m, longest) := dimensions b x 0 1;
     let (n, _) := dimensions b y 0 1;
     match m with
-      | 0            -> (0, 0, false)
-      | _ when n = 0 -> (0, 0, false)
+      | 0            -> (0, 0, 0, false)
+      | _ when n = 0 -> (0, 0, 0, false)
       | _ -> (
-        let room := match true with
-          | _ when m + n < index_threshold -> false
-          | _ when key_limit b m n < load32 b 20 + 20 * (m + n) -> false
-          | _                                                   -> true;
-        (m, n, room)
+        let terms := m + n;
+        let room  := match terms < index_threshold with
+          | true  -> false
+          | false -> (
+            let end := load32 b arena.arena_cursor + arena.record_bytes * terms;
+            end < key_limit b m n + 1
+          );
+        (m, n, longest, room)
       )
   )
 
@@ -187,7 +195,7 @@ let sum_links : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
 // private link holds the product used to probe the table.
 let {super} match_calls : bytes -> u32 -> u32 -> u32 :=
   | b x y -> (
-    let (m, n, room) := named_sizes b x y;
+    let (m, n, _, room) := named_sizes b x y;
     match n with
       | _ when n < 4 -> 0
       | _ when arena.blocks b < load32 b 20 + 80 * (m + n + 1) -> 0

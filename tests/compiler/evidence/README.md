@@ -287,7 +287,8 @@ Part 23 also checks `2 * f x + 47` against `z + 2 * f x + 47` with no free arena
 records. The extra slot permits the order and rules out equality.
 With two left products it checks the constants 47 and 48 in both directions.
 At the twelve-term threshold, two occurrences of `2 * f x` must consume
-two different slots.
+two different slots. Comparing `xyz` to `zyx` at the same threshold must
+leave the arena cursor unchanged.
 
 Join each standalone benchmark after the core. The [identity probe](../../../lyren/compiler/dependent/tests/identity_bench.lyr)
 checks a 200-row form 10,000 times and rejects a difference of one.
