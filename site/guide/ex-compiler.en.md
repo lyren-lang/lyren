@@ -38,7 +38,7 @@ let plan := (
   form  : string,
   value : u32,
   code  : string,
-  peak  : u32
+  peak  : u32,
 )
 
 let main :=

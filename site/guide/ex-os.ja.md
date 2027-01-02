@@ -129,7 +129,7 @@ let outcome : ref ring -> str :=
   | queue (
     cpu (_, _, _, _, halted, _),
     cpu (_, _, _, _, halted, _),
-    cpu (_, _, _, _, halted, _)
+    cpu (_, _, _, _, halted, _),
   ) -> "complete"
   | _ -> "deadlock"
 
