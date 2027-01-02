@@ -55,6 +55,11 @@ require [generation](../../generate/) or [separate compilation](../../cli/separa
 The evaluator requires a joined unit. These are implementation boundaries
 under [one checked program](33-build.md#one-checked-program).
 
+Wasm Core and [WIT components](../../cli/world.lyr) lower the marked tree
+with the same checked `comptime` values. The [component replay](../../../tests/next/world/transcript.txt)
+checks that failed evaluation reports N34 before world matching. A missing
+export still reports N40.
+
 ## Differences to keep visible
 
 - S0 revision 7 accepts unsigned integer slash and traps on division by

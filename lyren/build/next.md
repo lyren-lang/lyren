@@ -672,7 +672,8 @@ an operation. `fail oom` is no part of a type: it ends the call with a trap.
 
 `log` requires `import wasi:cli/stdout@0.2.0;` (and `async func` under `@0.3.0`). Current
 limits: no flags, resources or interfaces of one's own; `<= 16` inputs; reachable unit must fit
-[direct Coda](../coda/README.md) without `comptime` (else `N38`); `1` MiB allocation cap
+[direct Coda](../coda/README.md) after [staging](../elaborate/stages.md) (else `N38`).
+A failed `comptime` reports `N34` before emission. Libraries have a 1 MiB allocation cap
 per call (overflow traps). A source with a handler, a provider scope or a function value that
 can fail gets [the memory of a program](../coda/world.md#the-memory-of-a-program) instead,
 with 64 MiB and `oom`. World type mismatches report `N40` with a suggested signature
