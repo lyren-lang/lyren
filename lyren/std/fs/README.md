@@ -63,7 +63,7 @@ backup: absent.txt: there is no such file
 | `hard_link original link` | `fs.write` | A second path for the same file |
 | `symlink_to original link` | `fs.write` | A link that keeps the text `original` |
 | `read_link path` | `fs.read` | The text that a link keeps |
-| `canonicalize path` | `fs.read` | The path from the root without `.`, `..` and links. A circle of links, or more than 40 on the way, is `failed` |
+| `canonicalize path` | `fs.read` | The path from the root without `.`, `..` and links. A circle of links, or more than 40 on the way, is `failed`, and `file/..` or `file/.` is `no_directory` |
 | `current_dir ()` | `fs.read` | The directory in which the program runs |
 
 `facts` has the fields `kind`, `size`, `permissions` and `modified`. The kind is `file`,
