@@ -2,12 +2,13 @@
 
 [Plan](../optimizations.md) · [Columns and codes](../optimizations.md#how-to-read-a-row) · [Facts](facts.md) · [Rule](rule.md)
 
-These rows look at more than one function. Their input is a summary per
-function, not the body.
+These rows use information about other functions. The [call passes](../graph/README.md#passes-on-calls)
+can inspect callee bodies directly. [Quiet calls](../graph/README.md#quiet-calls)
+use facts about what a call can do.
 
 | # | Optimization | Found in | Needs | Promise in the original, and what replaces it | Today | Size |
 | --- | --- | --- | --- | --- | --- | --- |
-| I1 | **Inlining**<br>bottom-up, with a cost and a growth budget | [LLVM inline], [LLVM module-inline], [MLIR inline], [Cranelift inline.rs], [V8 inlining], [Zig language reference] | SSA, summary | None. | Partial: `inline` of [Coda graphs](../graph/README.md#passes-on-calls) for leaves of one block, `embed` for light functions of a few blocks, `move` for [those with a single call](../graph/tails.md#the-place-of-the-only-call), and the [B0 inliner](../../lyren/compiler/inspect/README.md#inlining), leaves of up to 48 records, opt-in | M |
+| I1 | **Inlining**<br>bottom-up, with a cost and a growth budget | [LLVM inline], [LLVM module-inline], [MLIR inline], [Cranelift inline.rs], [V8 inlining], [Zig language reference] | SSA, summary | None. | Partial: `inline` of [Coda graphs](../graph/README.md#passes-on-calls) for leaves of one block, `embed` for small acyclic functions, [`nest`](../graph/embed.md#leaf-loops) for selected loops and accessors, `move` for [those with a single call](../graph/tails.md#the-place-of-the-only-call), and the [B0 inliner](../../lyren/compiler/inspect/README.md#inlining), leaves of up to 48 records, opt-in | M |
 | I2 | **Hot part inlined, cold part outlined**<br>also as separate functions | [LLVM partial-inliner], [LLVM hotcoldsplit] | SSA, profile | None. | Partial: [`embed`](../graph/embed.md#guarded-return-paths) takes in the short way of a callee and leaves the call on the other one, `nest` does so for [reads that can fail](../graph/embed.md#accessors) at any call, and [rare arms](../machine/README.md#rare-arms) stand behind the function. No rare arm becomes a function of its own | M |
 | I3 | **Constants across calls**<br>a copy of the function per constant | [LLVM ipsccp], [LLVM function-specialization], [LLVM called-value-propagation] | SSA, summary | None. | Partial: the [specializer](../../lyren/compiler/dependent/specialize.md), for types and known functions, and `given` of [Coda graphs](../graph/README.md#passes-on-calls) for numbers that all calls share, its [`modes`](../graph/modes.md) for `i32` numbers of some calls that decide a switch, and its [`answers`](../graph/answers.md) for those that a function always returns | M |
 | I4 | **Unused inputs and results**<br>removed from the signature | [LLVM deadargelim], [MLIR remove-dead-values] | summary | LLVM passes `poison` where it cannot change the signature. In Coda the input disappears or stays. | Exists: [`given`](../graph/README.md#passes-on-calls) leaves out inputs that nobody reads or that all callers give alike, and `unread` the results, also through recursion | S |

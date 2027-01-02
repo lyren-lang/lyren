@@ -2,27 +2,32 @@
 
 [Plan](../optimizations.md) · [Facts](facts.md) · [Rule](rule.md)
 
-Each step uses only what the steps before it leave behind. The codes point to
+The steps group related work by dependency. The codes point to
 the tables ([S, C, K](values.md), [M](memory.md), [L, V](loops.md),
 [I](program.md), [G](machine.md), [J](jit.md)) and to the [facts](facts.md).
 
 ## Steps
 
-Today Coda has a verifier, a reference interpreter and a Wasm compiler for
-[Coda](../graph/README.md), which has the blocks of step 3, 64-bit words and
-tail calls. Of step 8 it has [loads and stores](../graph/README.md#actions) in
-one memory without owners, which the Wasm compiler does not know yet. The
-[passes](../graph/README.md#optimize-a-module) have the driver
-of step 1. Of step 2 they do S1, S2, S4, S5 and I1 for small leaves, of step 3
-C1 to C3, and C4 and K1 for conditions with literals, of step 4 the self calls
-of C9 and the tail calls that are the only ones, and of step 7 the intervals inside one
-function (S7, S12). The suite runs every rule on all 8-bit inputs. The rules
-on values have a [proof for every width](../rules/README.md), but those on intervals and
-on the graph of blocks do not [yet](../rules/README.md#not-yet). Step 6
-[has aarch64](../arch/aarch64/README.md) and [x86-64](../arch/x64/README.md) with a witness for
-the registers, up to whole programs. The rules for choosing
-instructions have [proofs and a check by a solver](../rules/aarch64.md#checking-what-comes-out)
-for some forms.
+The table gives completion criteria. Several later steps already have working
+passes while earlier steps still have open rows.
+
+- **Graph and calls (1–4).** The [driver](../graph/README.md#optimize-a-module)
+  checks rewritten functions and reverts refused changes. The
+  [call passes](../graph/README.md#passes-on-calls) inline single-block leaves,
+  small acyclic functions and selected loops. The [rule proofs](../rules/README.md)
+  cover only [part of the optimizer](../rules/README.md#not-yet).
+- **Native code (6, 11).** The [machine layer](../machine/README.md) checks
+  register and stack placement. The [target table](../targets/README.md)
+  lists the programs and objects each backend can write. Some aarch64
+  selections also have [solver checks](../rules/aarch64.md#checking-what-comes-out).
+- **Types and memory (7–8).** The [Wasm compiler](../graph/README.md#compile-a-module)
+  handles flat memory loads and stores, floats and vectors.
+  [Owned memory](../graph/owned.md) has a verifier, an interpreter and a
+  separate lowering to flat memory.
+- **Loops and vectors (9, 14).** Coda can [hoist loads](../graph/reduction.md#a-read-on-the-entry-edge),
+  [fuse adjacent loops](../graph/fusion.md) and [delete finite loops](../graph/prune.lyr)
+  under restricted conditions. The [vector passes](../graph/vectors.md#in-the-passes)
+  handle straight-line packs and selected inner and outer loops.
 
 | Step | Adds | Rows and facts | Done when |
 | --- | --- | --- | --- |
@@ -49,9 +54,9 @@ needs speed.
 
 ### Where the work is tracked
 
-The last columns of the tables say for each row whether it exists, what is missing of it
-and how large it is, and the steps above say when its turn is. Nothing else lists them, so
-a commit that adds to a row changes that row. A row gets an issue once a program shows
+When a change affects a row, update its `Today` column. If its status changes,
+also recount the area and total in [Where Coda stands](../optimizations.md#where-coda-stands).
+A row gets an issue once a program shows
 what it costs, with the program and the numbers, as
 [#10078](https://github.com/lyren-lang/lyren/issues/10078) and
 [#9920](https://github.com/lyren-lang/lyren/issues/9920) did. Issues that only repeated
@@ -59,16 +64,22 @@ rows, 10104 to 10119, are closed for that reason and not because their rows are 
 
 ### Order of the passes
 
-Within one build the order follows the [tables](../optimizations.md).
+The [graph guide](../graph/README.md#optimize-a-module) lists the current
+`all` sequence. It repeats clean-up between other passes. The
+[vector passes](../graph/vectors.md#in-the-passes) run with `all lanes` or
+`bare lanes`. Plain `all` leaves them out.
+
+The plan groups passes into four stages.
 
 1. On terms, before Coda: F3, F9, F10, F11.
 2. Per function, callees first: S, C and K rows, then I1, then S, C and K again.
 3. Memory, then loops, then vectors, with a short clean-up after each.
 4. Machine code: G1, scheduling, registers, G15, G16.
 
-Development builds run the clean-up of step 2 once and use G9. Release builds
-run everything. Both run all checks. The build key records the pass list, the
-target and the budgets, and a budget counts
+The plan calls for development builds to run the clean-up of step 2 once
+and use G9. Release builds would run the full sequence. Both would keep
+all checks and record the pass list, target and budgets in the build key.
+Each budget counts
 [work, not time](../../lyren/.x/spec/34-artifacts.md#query-identity).
 
 ## Measurements

@@ -2,14 +2,14 @@
 
 [Plan](../optimizations.md) · [Columns and codes](../optimizations.md#how-to-read-a-row) · [Facts](facts.md) · [Rule](rule.md)
 
-These rows start where Coda ends. The native lowerers read B0 today, not Coda.
-Their techniques carry over, their input does not. The
-[machine path](../machine/README.md) of Coda writes code for two
-[processors](../arch/README.md), and the filters of a Mac go through it.
+Coda's [machine layer](../machine/README.md) assigns registers and stack slots
+to graph values and checks the assignment. The [processor backends](../arch/README.md)
+emit instructions for seven architectures. Some rows also describe earlier
+optimizations in the native lowerers that read B0.
 
 | # | Optimization | Found in | Needs | Promise in the original, and what replaces it | Today | Size |
 | --- | --- | --- | --- | --- | --- | --- |
-| G1 | **Instruction selection by rules**<br>largest matching pattern first | [LLVM code generator], [Cranelift lower.rs], [Cranelift aarch64 lower.isle], [V8 instruction selection], [JSC lower to Air], [Zig backends] | target | LLVM patterns may use the flags. In Coda each rule carries its own [obligation](rule.md#how-a-pass-is-validated). | Partial: the [routines of C0](../../lyren/compiler/backends/native/darwin_arm64.md#routines-of-c0) on Darwin and [Linux](../../lyren/compiler/backends/native/README.md#compact-linux-programs) match fixed B0 sequences | L |
+| G1 | **Instruction selection by rules**<br>largest matching pattern first | [LLVM code generator], [Cranelift lower.rs], [Cranelift aarch64 lower.isle], [V8 instruction selection], [JSC lower to Air], [Zig backends] | target | LLVM patterns may use the flags. In Coda each rule carries its own [obligation](rule.md#how-a-pass-is-validated). | Partial: Coda checks [selected aarch64 patterns](../rules/aarch64.md#checking-what-comes-out). The [routines of C0](../../lyren/compiler/backends/native/darwin_arm64.md#routines-of-c0) on Darwin and [Linux](../../lyren/compiler/backends/native/README.md#compact-linux-programs) match fixed B0 sequences | L |
 | G2 | **Addresses and immediates**<br>folded into the instruction | [LLVM codegenprepare], [LLVM x86-optimize-leas], [JSC memory offsets], [V8 machine optimization] | target | A folded address must wrap or be checked exactly as before. | Partial: [Darwin segments](../../lyren/compiler/backends/native/darwin_arm64.md#straight-line-segments) use 12-bit immediates, and [operations of Coda](../arch/aarch64/README.md#operations) hold small literals. So do its [loads and stores](../arch/aarch64/README.md#memory-and-streams) with an address below 4,096. On x86-64 an access holds [the literal that is added to its address](../arch/x64/README.md#distances) | S |
 | G3 | **Compare with branch**<br>flags used once, or reused | [LLVM aarch64-condopt], [LLVM peephole-opt], [Cranelift aarch64 lower.isle], [V8 duplication] | target | None. | Partial: a switch or a `check` behind a comparison [uses its flags](../machine/README.md#where-values-live) | S |
 | G4 | **Multiply-add**<br>and multiply-subtract | [LLVM machine-combiner], [Cranelift aarch64 lower.isle] | target | Always for integers. For floats only in the `fast` profile. | Exists for words: aarch64 has `madd` and `msub`, see [products](../arch/aarch64/products.md). Floats keep both roundings | S |

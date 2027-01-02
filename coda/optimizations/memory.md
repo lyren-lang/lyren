@@ -2,11 +2,10 @@
 
 [Plan](../optimizations.md) · [Columns and codes](../optimizations.md#how-to-read-a-row) · [Facts](facts.md) · [Rule](rule.md)
 
-[Coda](../graph/README.md#actions) has one memory of bytes with loads and
-stores. [loads.lyr](../graph/loads.lyr) forwards stores to loads and leaves out
-[loads that ask again](../graph/checks.md) at exactly the same address (M6). Most other
-rows here wait for the state tokens of the
-[graph rules](../.x/spec/semantics.md#memory).
+On [flat memory](../graph/README.md#actions), Coda can forward stores to
+loads and move reads out of loops (M6). The [owned memory](../graph/owned.md)
+profile has its own checks. Lowering it to flat memory lets the graph passes
+run, but each pass still needs evidence for the accesses it moves.
 
 | # | Optimization | Found in | Needs | Promise in the original, and what replaces it | Today | Size |
 | --- | --- | --- | --- | --- | --- | --- |
