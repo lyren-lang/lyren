@@ -24,7 +24,7 @@ let never_given : bytes -> u32 -> bool :=
     match true with
       | _ when opposite (is_open e t) -> false
       | _ when 0 < fraction_asked e t -> false
-      | _ -> get (e, t + held_open) = by_table + of_table + as_input
+      | _ -> get (e, t + held_open) % of_local = by_table + of_table + as_input
   )
 
 // The width that computations ask of an open number, or zero if none of them runs.
@@ -40,6 +40,21 @@ let mark_table : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _ := mark_numbers e ty (general_tie e by_table + of_table) 0 0;
     mark_supplies b e value 0 ty
   )
+
+// The same for a local that holds clause values: only fresh open numbers of this value
+// belong to the local table, and they close when their enclosing declaration ends.
+let mark_local_table : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e value ty -> (
+    let _ := mark_numbers e ty (general_tie e by_table + of_table + of_local) 0 0;
+    mark_supplies b e value 0 ty
+  )
+
+let escaped_local := of_local + once_given
+
+// An open number of a local table that escapes in its declaration's type may still be
+// called by a caller, so it cannot take the wrapping default.
+let mark_escaped_local : bytes -> u32 -> u32 :=
+  | e ty -> mark_numbers e ty escaped_local 0 0
 
 // Tie each open number of a type to the uses of its function, see stand_for. A function
 // that hands on what it takes to a clause of a table has a number of that table, which
@@ -62,11 +77,23 @@ let mark_numbers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let place := t + held_open;
         let own   := get (e, place);
         let added := match true with
-          | _ when takes_open e arrow count t -> as_input
+          | _ when takes_open e arrow count t -> match mask_has own of_table with
+            | true  -> as_input
+            | false -> 0
+          | _ when tie = once_given    -> match mask_has own of_table with
+            | true  -> once_given
+            | false -> 0
+          | _ when tie = escaped_local -> match mask_has own of_local with
+            | true  -> once_given
+            | false -> 0
           | _ when tie < of_table -> match own < of_table with
             | true  -> tie
             | false -> 0
-          | _                     -> tie;
+          | _ when mask_has tie of_local ->
+            match own + get (e, t + asks_sharing) with
+              | 0 -> tie
+              | _ -> 0
+          | _                            -> tie;
         put (e, place, mask_union own added 1)
       )
       | _ when opposite (holds_part kind) -> 0
@@ -105,13 +132,15 @@ let mark_supplies : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                           -> 0;
     let noted := noted_type e inner;
     let _     := match true with
-      | _ when 0 < parts            -> mark_supplies b e parts 1 whole
-      | _ when kind = tree_text     -> mark_text b e first whole
-      | _ when noted = 0            -> mark_given e whole
-      | _ when kind = tree_clauses  -> mark_clause b e first noted
-      | _ when kind = tree_name     -> mark_given e noted
+      | _ when 0 < parts           -> mark_supplies b e parts 1 whole
+      | _ when kind = tree_text    -> mark_text b e first whole
+      | _ when noted = 0           -> mark_given e whole
+      | _ when kind = tree_clauses -> mark_clause b e first noted
+      | _ when kind = tree_name     -> match passive_name b e inner with
+        | true  -> 0
+        | false -> mark_given e noted
       | _ when numeral_node b inner -> mark_given e noted
-      | _                           -> mark_given e whole;
+      | _                           -> mark_given e noted;
     match later * next_sibling b node with
       | 0    -> 0
       | next -> mark_supplies b e next 1 whole
@@ -143,3 +172,41 @@ let only_holds : bytes -> bytes -> u32 -> bool :=
       | _ when result_word code -> unshadowed_head b e head
       | _                       -> false
   )
+
+// A constructor name or none holds nothing on its own and supplies no number.
+let passive_name : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match only_holds b e node with
+    | true  -> true
+    | false -> match word_code b node = 2 with
+      | true  -> unshadowed_head b e node
+      | false -> false
+
+// Whether calling head cannot fabricate a value of open on its own: a constructor,
+// or a checked generic declaration or polymorphic local whose own type does not name
+// open. All arguments of the call are still checked by mark_supplies.
+let safe_call_head : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e first open -> (
+    let head := unwrapped b first;
+    match true with
+      | _ when only_holds b e head          -> true
+      | _ when node_is_not b head tree_name -> false
+      | _ -> match find_local b e head with
+        | 0     -> safe_declared_head b e head open
+        | local -> (
+          let ty := resolve e (binding_type e (local - 1));
+          match type_kind e ty = type_polymorphic with
+            | true  -> opposite (holds e ty open)
+            | false -> false
+        )
+  )
+
+let safe_declared_head : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e head open -> match find_declaration b e head with
+    | 0     -> false
+    | found -> (
+      let index := found - 1;
+      match true with
+        | _ when opposite (declaration_state e index = 2)           -> false
+        | _ when opposite (declaration_kind e index = kind_generic) -> false
+        | _ -> opposite (holds e (declaration_type e index) open)
+    )

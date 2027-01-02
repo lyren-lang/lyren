@@ -18,7 +18,7 @@
 // on as before.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 
 // The type of a clause value. The value of the declaration being checked ends later,
 // after a call of the declaration itself has met it, see elaborate_awaiting.
@@ -100,6 +100,22 @@ let told_within : bytes -> bytes -> u32 -> u32 -> u32 :=
         )
   )
 
+// The same for a local that is no clause value itself: once its clause values tell
+// their inputs with open numbers, mark those numbers as a local table so its uses
+// share one monomorphic width and an unused input takes its default when the
+// declaration ends.
+let told_local : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e value ty -> (
+    let before := load_word e untold_at;
+    let _      := told_within b e value ty;
+    let _      := match true with
+      | _ when before = 0                -> 0
+      | _ when 0 < load_word e untold_at -> 0
+      | _ when elaborate_failed e        -> 0
+      | _                                -> mark_local_table b e value ty;
+    ty
+  )
+
 // The parser stores the clauses node just after its last clause. Only
 // a single clause can have the waiting clause as its first and last.
 let waiting_clauses : bytes -> bytes -> u32 -> u32 :=
@@ -114,6 +130,159 @@ let waiting_clauses : bytes -> bytes -> u32 -> u32 :=
       | _ when node_is_not b clauses tree_clauses        -> 0
       | _                                                -> clauses
   )
+
+// After a call finishes, retry an inner waiting clause whose outer argument fixed it,
+// or settle an open numeric clause input that never escapes the call and is never
+// supplied a value by any argument, as in keep (| n -> n + 1) for keep : (a -> a) -> u32.
+let told_after_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node head given -> (
+    let _ := told_after_arguments b e head;
+    told_unheld_call b e node head given
+  )
+
+let told_unheld_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node head given -> (
+    let at    := load_word e untold_at;
+    let open  := resolve e (load_word e untold_type);
+    let arrow := load_word e untold_whole;
+    let other := load_word e untold_unsure;
+    match true with
+      | _ when at = 0             -> 0
+      | _ when elaborate_failed e -> 0
+      | _ when other = 1          -> 0
+      | _ when at < node_start b node + 1 -> 0
+      | _ when node_end b node < at       -> 0
+      | _ when opposite (fresh_in_call b e node open) -> 0
+      | _ when holds e given open -> 0
+      | _ when opposite (others_fresh b e node given other) -> 0
+      | _ when opposite (safe_call_head b e head open)      -> 0
+      | _ -> match waiting_clauses b e node with
+        | 0       -> 0
+        | clauses -> try_unheld_call b e head clauses open arrow other
+  )
+
+let try_unheld_call :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e head clauses open arrow other -> (
+    let tie := general_tie e by_table + of_table + of_local;
+    let _   := put (e, open + held_open, tie);
+    let _   := mark_other_opens e other tie;
+    let _   := mark_supplies b e (next_sibling b head) 1 arrow;
+    let ok  := match never_given e open with
+      | true  -> others_never_given e other
+      | false -> false;
+    match ok with
+      | true  -> (
+        let _ := told_inputs b e clauses arrow true;
+        match load_word e untold_at with
+          | 0 -> tell_call_parameters b e head open
+          | _ -> clear_unheld_opens e open other
+      )
+      | false -> clear_unheld_opens e open other
+  )
+
+let clear_unheld_opens : bytes -> u32 -> u32 -> u32 :=
+  | e open other -> (
+    let _ := put (e, open + held_open, 0);
+    clear_other_opens e other
+  )
+
+// Send each type parameter of a generic call head whose unknown holds the settled open
+// number to the generator, since the untyped clause argument itself writes no type.
+let tell_call_parameters : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e first open -> (
+    let head := unwrapped b first;
+    let at   := node_start b head;
+    match true with
+      | _ when node_is_not b head tree_name -> 0
+      | _ when 0 < find_local b e head      -> 0
+      | _ -> match find_declaration b e head with
+        | 0     -> 0
+        | found -> ask_open_parameters b e (parameters_of e (found - 1)) open at
+  )
+
+let ask_open_parameters : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e parameter open at -> match parameter with
+    | 0 -> 0
+    | _ -> (
+      let unknown := type_effects e parameter;
+      let send    := match true with
+        | _ when type_kind e parameter = type_effect_parameter     -> false
+        | _ when opposite (parameter_sort e parameter = sort_type) -> false
+        | _ when named_by_entry e parameter -> false
+        | _ when unknown = 0                -> false
+        | _                                 -> holds e unknown any_open;
+      let _ := match send with
+        | true  -> (
+          let about := new_type e 0 unknown (type_first e parameter) sort_type at;
+          defer b e (settles_use at) about
+        )
+        | false -> 0;
+      ask_open_parameters b e (type_second e parameter) open at
+    )
+
+// Whether ty is a fresh open whole-number type created inside node.
+let fresh_in_call : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node ty -> match true with
+    | _ when opposite (is_open e ty)        -> false
+    | _ when 0 < fraction_asked e ty        -> false
+    | _ when 0 < get (e, ty + held_open)    -> false
+    | _ when 0 < get (e, ty + asks_sharing) -> false
+    | _ -> (
+      let origin := type_effects e ty;
+      match true with
+        | _ when origin = 0 -> false
+        | _ when node_start b origin < node_start b node -> false
+        | _ -> node_end b origin < node_end b node + 1
+    )
+
+let others_fresh : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e node given end -> match end with
+    | 0 -> true
+    | 1 -> false
+    | _ when end = untold_others -> true
+    | _ -> (
+      let ty := resolve e (noted_type e (load_word e (end - 4)));
+      match true with
+        | _ when ty = 0 -> false
+        | _ when opposite (fresh_in_call b e node ty) -> false
+        | _ when holds e given ty -> false
+        | _                       -> others_fresh b e node given (end - 4)
+    )
+
+let mark_other_opens : bytes -> u32 -> u32 -> u32 :=
+  | e end tie -> match end with
+    | 0 -> 0
+    | 1 -> 0
+    | _ when end = untold_others -> 0
+    | _ -> (
+      let ty := resolve e (noted_type e (load_word e (end - 4)));
+      let _  := put (e, ty + held_open, tie);
+      mark_other_opens e (end - 4) tie
+    )
+
+let clear_other_opens : bytes -> u32 -> u32 :=
+  | e end -> match end with
+    | 0 -> 0
+    | 1 -> 0
+    | _ when end = untold_others -> 0
+    | _ -> (
+      let ty := resolve e (noted_type e (load_word e (end - 4)));
+      let _  := put (e, ty + held_open, 0);
+      clear_other_opens e (end - 4)
+    )
+
+let others_never_given : bytes -> u32 -> bool :=
+  | e end -> match end with
+    | 0 -> true
+    | 1 -> false
+    | _ when end = untold_others -> true
+    | _ -> (
+      let ty := resolve e (noted_type e (load_word e (end - 4)));
+      match never_given e ty with
+        | true  -> others_never_given e (end - 4)
+        | false -> false
+    )
 
 // In (| f -> (| g -> g (f (u32 1))) (| x -> x * 10)) (| n -> n + 1),
 // x waits for the result of f. Once the argument of the outer clause
