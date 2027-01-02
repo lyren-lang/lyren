@@ -10,7 +10,27 @@ let env.std.encoding.little
 let env.std.io.print
 let env.std.text.ascii
 
-let imports_at := 197610
+// The first three regions hold the source, parenthesis depths and match
+// indents. Leave room for the sentinel and the outermost level in each.
+let source_limit := 65535
+
+let groups_at    := 65536
+
+let matches_at   := 131072
+
+let blocks_at    := 196610
+
+let most_blocks  := 1000
+
+let imports_at   := 197610
+
+let import_bytes := 32
+
+let byte_values  := 256
+
+let max_indent   := 255
+
+let width_limit  := 88
 
 // A run reads one source, or many behind a zero byte and a record separator.
 // Each of the many comes as its path, NUL, its text and NUL, as the files for a
@@ -18,7 +38,7 @@ let imports_at := 197610
 // starts with a zero byte is empty.
 let main : u32 -> u32 :=
   | _ -> (
-    let b     := alloc (imports_at + 32 + bars.room);
+    let b     := alloc (imports_at + import_bytes + bars.room);
     let r     := steps.fresh most_blocks;
     let first := read 0;
     match first with
@@ -44,7 +64,7 @@ let source : bytes -> steps.reading -> u32 -> u32 -> u32 :=
   | b r x i -> match x with
     | 0          -> ended b r i
     | 4294967295 -> ended b r i
-    | _ when i = 65535 -> (
+    | _ when i = source_limit -> (
       let _ := skip (read 0);
       warn 5 1 1
     )
@@ -94,13 +114,13 @@ let lint : bytes -> steps.reading -> u32 :=
   )
 
 let directive : bytes -> u32 -> bytes -> u32 -> width_mode :=
-  | b start marker i -> match true with
-    | _ when i = size marker -> match bars.line_end (get (b, start + i)) with
+  | b start marker i -> match i = size marker with
+    | true  -> match bars.line_end (get (b, start + i)) with
       | true  -> checking
       | false -> disabled
-    | _ when get (b, start + i) = get (marker, i) ->
-      directive b start marker (i + 1)
-    | _                                           -> disabled
+    | false -> match get (b, start + i) = get (marker, i) with
+      | true  -> directive b start marker (i + 1)
+      | false -> disabled
 
 // Enter at the next token or line ending. Skip indentation only once.
 let walk :
@@ -175,7 +195,10 @@ let walk :
             nesting (raw + 1, deeper, parents)
           )
           | 41 when raw = 0 -> nesting (0, 0, parents)
-          | 41              -> nesting (raw - 1, get (b, 65535 + raw), parents)
+          | 41  -> (
+            let parent := raw - 1;
+            nesting (parent, get (b, groups_at + parent), parents)
+          )
           | 108 -> (
             let outer := raw + first - base;
             nesting (raw, enter_let b i end outer place above prev depth, parents)
@@ -191,11 +214,11 @@ let walk :
           | checking -> match x with
             | 34 -> checking
             | 39 -> checking
-            | _ when base + 88 < end -> (
+            | _ when base + width_limit < end -> (
               let _ := warn 6 line (wide_column column);
               reported
             )
-            | _                      -> checking
+            | _                               -> checking
           | _        -> mode;
         walk (
           b, r, past_blanks b end, margin (line, base, first, checked), groups,
@@ -216,8 +239,8 @@ let past_blanks : bytes -> u32 -> u32 :=
 // The first code byte past the limit may fall inside a name.
 let wide_column : u32 -> u32 :=
   | col -> match col with
-    | _ when col < 89 -> 89
-    | _               -> col
+    | _ when col < width_limit + 1 -> width_limit + 1
+    | _                            -> col
 
 // Adjacent high bytes cannot introduce a delimiter or change the reading.
 // Keep their full extent for L6, including a split inside a UTF-8 character.
@@ -232,18 +255,13 @@ let line_stop : bytes -> u32 -> u32 :=
     | true  -> i
     | false -> line_stop b (i + 1)
 
-// No sensible source has so many blocks in each other.
-let most_blocks := 1000
-
-// The depth at a token before which open blocks have become now. A table from
-// 196610 on keeps the depth around each one, since the expression there goes on
-// behind it.
+// When a block ends, resume the expression that surrounded it.
 let depth_at : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b open now depth -> match now with
     | _ when now = open -> depth
-    | _ when now < open -> get (b, 196610 + now)
+    | _ when now < open -> get (b, blocks_at + now)
     | _ -> (
-      let _ := put (b, 196610 + open, depth % 256);
+      let _ := put (b, blocks_at + open, depth % byte_values);
       depth
     )
 
@@ -311,11 +329,12 @@ let text_end : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
     let indent := past_blanks b s;
     let run    := past_quotes b indent;
     let stop   := line_stop b run;
-    match true with
-      | _ when closes_text (closing_run b s (run - indent)) delimiter (get (b, run)) ->
-        (line, s, indent, run)
-      | _ when get (b, stop) = 0 -> (line, s, stop, stop)
-      | _ -> text_end b (line_start b stop (get (b, stop))) delimiter (line + 1)
+    let width  := closing_run b s (run - indent);
+    match closes_text width delimiter (get (b, run)) with
+      | true  -> (line, s, indent, run)
+      | false -> match get (b, stop) with
+        | 0 -> (line, s, stop, stop)
+        | x -> text_end b (line_start b stop x) delimiter (line + 1)
   )
 
 // A run can only close the text on a line behind a line feed.
@@ -342,8 +361,8 @@ let closes_text : u32 -> u32 -> u32 -> bool :=
 let pop_matches : bytes -> u32 -> u32 -> u32 :=
   | b active indent -> match active with
     | 0 -> 0
-    | _ when get (b, 131072 + active) < indent -> active
-    | _                                        -> pop_matches b (active - 1) indent
+    | _ when get (b, matches_at + active) < indent -> active
+    | _                                            -> pop_matches b (active - 1) indent
 
 // The letters of let, of matc and of env. as little.load packs them. A
 // literal to compare with would take space in the arena at every name.
@@ -371,8 +390,8 @@ let close_declaration : bytes -> u32 -> location -> distance -> u32 :=
 // last two words hold a position and its previous declaration.
 let clear_imports : bytes -> u32 -> u32 :=
   | b at -> match at with
-    | _ when at < imports_at + 32 -> clear_imports b (little.store b 0 at)
-    | _                           -> 0
+    | _ when at < imports_at + import_bytes -> clear_imports b (little.store b 0 at)
+    | _                                     -> 0
 
 let grouped : bytes -> u32 -> bool :=
   | b i -> match i with
@@ -503,9 +522,9 @@ let open_match : bytes -> u32 -> u32 -> location -> u32 :=
   | b active indent loc -> (
     let location (line, col) := loc;
     let level := match indent with
-      | _ when indent < 255 -> indent
-      | _                   -> 255;
-    let saved      := put (b, 131073 + active, level);
+      | _ when indent < max_indent -> indent
+      | _                          -> max_indent;
+    let saved      := put (b, matches_at + active + 1, level);
     let diagnostic := match active with
       | 3 -> warn 2 line col
       | _ -> 0;
@@ -544,7 +563,7 @@ let check_clause : bytes -> u32 -> after_bar :=
   | b i -> look_ahead b (i + 1) (i + longest_clause) pattern pattern
 
 let read_after : bytes -> u32 -> after_bar :=
-  | b i -> look_ahead b i 65536 operand operand
+  | b i -> look_ahead b i (source_limit + 1) operand operand
 
 // 88 columns of three bytes each. More does not fit on a line.
 let longest_clause := 264
@@ -609,7 +628,7 @@ let delimiter : bytes -> u32 -> after_bar -> u32 :=
 let open_group : bytes -> u32 -> u32 -> u32 -> location -> u32 :=
   | b i raw depth loc -> (
     let location (line, col) := loc;
-    let saved   := put (b, 65536 + raw, depth % 256);
+    let saved   := put (b, groups_at + raw, depth % byte_values);
     let warning := match depth with
       | 3 when opens_let b (i + 1) -> 0
       | 3 -> warn 1 line col
