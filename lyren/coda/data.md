@@ -32,10 +32,29 @@ and the verdict would depend on that one.
 In Library mode the same count tells whether the frames have to stand behind the
 texts.
 
+## Constants that are known
+
+A loan of a constant with an array in it reads the start data if each byte is known before the
+program runs (I15). [sure_bytes.lyr](sure_bytes.lyr) finds that out from the source:
+
+- numerals of integers and floats, `true` and `false`
+- the name of another such constant
+- `+`, `-`, `*`, `&`, `|` and `^` on integers up to 64 bits, which wrap at the width of the type
+- arrays, records and products of these in any nesting, and defaults of fields that are left out
+
+[tables.lyr](tables.lyr) puts the bytes there as the layout of the type has them, with zeros
+between the fields. A loan gives the address of an array, and each scalar of a record as it
+is. So no loop asks whether somebody has filled a place, and nothing in it writes: the
+passes can read the pointer and the length of a vec in front of it.
+
+Any other constant still gets a [place](constants.lyr) that the first loan fills: one with a
+call, a text or a sum, a default that reads an earlier field, a type with a destructor, a
+packed layout, or an alignment above 8. A shader has no start data, so there all of them do.
+
 ## Tables of a library
 
 The bump heap of a library starts behind its texts, so more data there would leave less
-of the heap. Its [tables](tables.lyr) of numbers have a second segment instead, behind the
+of the heap. Its [tables](tables.lyr) have a second segment instead, behind the
 [places](constants.lyr) of the other constants. The scan adds up their room before the
 frames get their address. The first loan of a table puts its bytes at the end of the pool,
 where they wait for the end of the module. A table that nothing lends takes room in memory

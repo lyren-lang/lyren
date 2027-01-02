@@ -1,0 +1,312 @@
+// Constants whose bytes are known before the program runs, for tables.lyr. Such a value is
+// made of numerals, true and false, names of other such constants, arrays and records of
+// them, and +, -, *, &, | and ^ on integers up to 64 bits. Its bytes stand in the start
+// data as the layout of its type has them, so a loan of it is an address, no loop asks
+// whether somebody has filled a place, and a pass can read its words in front of a loop.
+//
+// Whatever this does not know gets a place that the first loan fills, see constants.lyr:
+// a call, a text, a sum, a default that names an earlier field, and a type that ends with
+// a destructor.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+// How many names, operators and parts may stand in each other.
+let sure_depth := 48
+
+// Write the bytes of a value from `to` on, and tell whether all of them are known. With 0
+// for `to` this only asks.
+let sure_put : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f node ty to depth at -> (
+    let t    := resolve e ty;
+    let leaf := sure_leaf b e node t depth;
+    match true with
+      | _ when leaf = 0               -> false
+      | _ when 0 < coda_fields_of e t -> sure_record b e f leaf t to depth at
+      | _ when type_kind e t = type_array   -> match node_kind b leaf = tree_array with
+        | false -> false
+        | true  -> sure_items b e f (table_first b leaf) (type_first e t) to
+          (coda_layout_size e (type_first e t) at) depth at
+      | _ when type_kind e t = type_product ->
+        sure_parts b e f (sure_first b leaf) t (bare_layout 0 1) to depth at
+      | _                                   -> sure_scalar b e f leaf t to depth at
+  )
+
+// The node that a chain of names of constants leads to, or 0. A numeral that stands for
+// another type there is read again at the type of the use.
+let sure_leaf : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node ty depth -> (
+    let inner := unwrapped b node;
+    match true with
+      | _ when sure_depth < depth -> 0
+      | _ when opposite (node_kind b inner = tree_name) -> inner
+      | _ -> match marked_meaning e inner with
+        | means_prelude        -> inner
+        | means_declared index -> sure_constant b e index ty depth
+        | means_local _        -> 0
+        | means_nothing        -> 0
+  )
+
+let sure_constant : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e index ty depth -> (
+    let value := declaration_value e index;
+    let held  := resolve e (declaration_type e index);
+    match true with
+      | _ when opposite (declaration_kind e index = 3) -> 0
+      | _ when type_kind e held = type_kind e ty  ->
+        sure_leaf b e value ty (depth + 1)
+      | _ when numeral_node b (unwrapped b value) -> sure_leaf b e value ty (depth + 1)
+      | _                                         -> 0
+  )
+
+let sure_items :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f item elem to stride depth at -> match item with
+    | 0 -> true
+    | _ -> match sure_put b e f item elem to (depth + 1) at with
+      | false -> false
+      | true  -> sure_items b e f (next_sibling b item) elem (sure_further to stride)
+        stride depth at
+
+let sure_further : u32 -> u32 -> u32 :=
+  | to count -> match to with
+    | 0 -> 0
+    | _ -> to + count
+
+// A record may leave out fields that have a default.
+let sure_record :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f leaf t to depth at -> (
+    let (written, given) := sure_group b e leaf t;
+    match true with
+      | _ when opposite written                 -> false
+      | _ when placing_code e t = layout_packed -> false
+      | _ when 0 < des_find e f t               -> false
+      | _ -> sure_fields b e f (coda_fields_of e t) given (bare_layout 0 1) to depth at
+  )
+
+// Whether this writes a record, as (x := 1) or point (x := 1) do, and its first field.
+let sure_group : bytes -> bytes -> u32 -> u32 -> (bool, u32) :=
+  | b e leaf t -> match node_kind b leaf with
+    | 9 -> (
+      let first := first_child b leaf;
+      (node_kind b first = tree_assignment, first)
+    )
+    | 7 -> (
+      let head := first_child b leaf;
+      match fr_places_parts b e head t with
+        | false -> (false, 0)
+        | true  -> match record_argument_of b (next_sibling b head) with
+          | field_group first -> (true, first)
+          | no_field_group    -> (false, 0)
+          | product_argument  -> (false, 0)
+    )
+    | _ -> (false, 0)
+
+let sure_fields :
+  bytes -> bytes -> bytes -> u32 -> u32 -> layout -> u32 -> u32 -> u32 -> bool :=
+  | b e f field given placed to depth at -> match field with
+    | 0 -> given = 0
+    | _ -> (
+      let ty := field_type e field;
+      let (value, rest) := sure_field b e field given;
+      let (flay, _)     := coda_type_layout e ty at;
+      let off  := field_start placed flay false;
+      let here := match true with
+        | _ when value = 0 -> false
+        | _ -> sure_put b e f value ty (sure_further to off) (depth + 1) at;
+      match here with
+        | false -> false
+        | true  -> sure_fields b e f (next_field e field) rest
+          (coda_add_field e placed flay false at) to depth at
+    )
+
+// The node that gives a field its value, its default if it is left out, and the written
+// fields behind it.
+let sure_field : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e field given -> match gives_field b e field given with
+    | true  -> (next_sibling b (first_child b given), next_sibling b given)
+    | false -> (field_initializer b (field_element e field), given)
+
+let sure_first : bytes -> u32 -> u32 :=
+  | b leaf -> match node_kind b leaf = tree_tuple with
+    | true  -> first_child b leaf
+    | false -> 0
+
+let sure_parts :
+  bytes -> bytes -> bytes -> u32 -> u32 -> layout -> u32 -> u32 -> u32 -> bool :=
+  | b e f part comp placed to depth at -> match comp with
+    | 0               -> part = 0
+    | _ when part = 0 -> false
+    | _ -> (
+      let ty := type_first e comp;
+      let (clay, _) := coda_type_layout e ty at;
+      let off  := field_start placed clay false;
+      let from := sure_further to off;
+      match sure_put b e f (sure_part b part) ty from (depth + 1) at with
+        | false -> false
+        | true  -> sure_parts b e f (next_sibling b part) (type_second e comp)
+          (coda_add_field e placed clay false at) to depth at
+    )
+
+let sure_part : bytes -> u32 -> u32 :=
+  | b part -> match node_kind b part = tree_assignment with
+    | true  -> next_sibling b (first_child b part)
+    | false -> part
+
+let sure_scalar : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f leaf t to depth at -> match true with
+    | _ when coda_is_float e t -> match numeral_node b leaf with
+      | false -> false
+      | true  -> match to with
+        | 0 -> true
+        | _ -> (
+          let (low, high) := numeral_words b e f leaf t at;
+          sure_store f to low high (coda_layout_size e t at)
+        )
+    | _ -> (
+      let (ok, low, high) := sure_word b e leaf t depth;
+      match true with
+        | _ when opposite ok -> false
+        | _ when to = 0      -> true
+        | _                  -> sure_store f to low high (coda_layout_size e t at)
+    )
+
+let sure_store : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | f to low high width -> (
+    let _ := match width with
+      | 1 -> put (f, to, low % 256)
+      | 2 -> (
+        let _ := put (f, to, low % 256);
+        put (f, to + 1, low / 256 % 256)
+      )
+      | 4 -> store_word f to low
+      | _ -> (
+        let _ := store_word f to low;
+        store_word f (to + 4) high
+      );
+    true
+  )
+
+// A bool or an integer of up to 64 bits. The operators here only carry upwards, so the low
+// bits of a result are right whatever stands above the width of its type.
+let sure_word : bytes -> bytes -> u32 -> u32 -> u32 -> (bool, u32, u32) :=
+  | b e node t depth -> (
+    let leaf := sure_leaf b e node t depth;
+    match true with
+      | _ when leaf = 0 -> (false, 0, 0)
+      | _ when type_kind e t = type_bool  -> match node_kind b leaf = tree_name with
+        | false -> (false, 0, 0)
+        | true  -> match word_code b leaf with
+          | 3 -> (true,  1, 0)
+          | 4 -> (true,  0, 0)
+          | _ -> (false, 0, 0)
+      | _ when opposite (coda_is_int e t) -> (false, 0, 0)
+      | _ when numeral_node b leaf -> coda_parse_numeral b leaf
+      | _ when opposite (node_kind b leaf = tree_infix) -> (false, 0, 0)
+      | _ when integer_form e t = 0 -> (false, 0, 0)
+      | _ -> (
+        let left := first_child b leaf;
+        let (one, a, c) := sure_word b e left t (depth + 1);
+        match one with
+          | false -> (false, 0, 0)
+          | true  -> (
+            let (two, x, y) := sure_word b e (next_sibling b left) t (depth + 1);
+            match two with
+              | false -> (false, 0, 0)
+              | true  -> sure_infix (node_detail b leaf) a c x y
+          )
+      )
+  )
+
+let sure_infix : u32 -> u32 -> u32 -> u32 -> u32 -> (bool, u32, u32) :=
+  | op a c x y -> match op with
+    | 43  -> sure_sum a c x y
+    | 45  -> (
+      let (low, high) := coda_negate64 x y;
+      sure_sum a c low high
+    )
+    | 42  -> sure_product a c x y
+    | 38  -> (true, joined_word op a x, joined_word op c y)
+    | 124 -> (true, joined_word op a x, joined_word op c y)
+    | 94  -> (true, joined_word op a x, joined_word op c y)
+    | _   -> (false, 0, 0)
+
+let sure_sum : u32 -> u32 -> u32 -> u32 -> (bool, u32, u32) :=
+  | a c x y -> (
+    let low   := a + x;
+    let carry := match low < a with
+      | true  -> 1
+      | false -> 0;
+    (true, low, c + y + carry)
+  )
+
+// The first number times each half of the low word of the second one, and the rest counts
+// only for the high word.
+let sure_product : u32 -> u32 -> u32 -> u32 -> (bool, u32, u32) :=
+  | a c x y -> (
+    let (up_low, up_high) := coda_mul_add64 a c (x / 65536) 0;
+    let (by_low, by_high) := coda_mul_add64 up_low up_high 65536 0;
+    let (one, two)        := coda_mul_add64 a c (x % 65536) 0;
+    sure_sum by_low by_high one (two + a * y)
+  )
+
+// The words of a known record or product whose bytes stand at addr: a scalar as it is, and
+// an array as its address.
+let sure_push : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node ty addr depth at -> (
+    let t := resolve e ty;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when type_kind e t = type_array ->
+        ir_vlist_push e f (emit_const_ptr e f addr at) at
+      | _ -> (
+        let leaf := sure_leaf b e node t depth;
+        match true with
+          | _ when 0 < coda_fields_of e t -> (
+            let (_, given) := sure_group b e leaf t;
+            let fields := coda_fields_of e t;
+            sure_push_fields b e f fields given (bare_layout 0 1) addr depth at
+          )
+          | _ when type_kind e t = type_product ->
+            sure_push_parts b e f (sure_first b leaf) t (bare_layout 0 1) addr depth at
+          | _ -> ir_vlist_push e f (sure_value b e f leaf t depth at) at
+      )
+  )
+
+let sure_push_fields :
+  bytes -> bytes -> bytes -> u32 -> u32 -> layout -> u32 -> u32 -> u32 -> u32 :=
+  | b e f field given placed addr depth at -> match field with
+    | 0 -> 0
+    | _ -> (
+      let ty := field_type e field;
+      let (value, rest) := sure_field b e field given;
+      let (flay, _)     := coda_type_layout e ty at;
+      let off := field_start placed flay false;
+      let _   := sure_push b e f value ty (addr + off) (depth + 1) at;
+      sure_push_fields b e f (next_field e field) rest
+        (coda_add_field e placed flay false at) addr depth at
+    )
+
+let sure_push_parts :
+  bytes -> bytes -> bytes -> u32 -> u32 -> layout -> u32 -> u32 -> u32 -> u32 :=
+  | b e f part comp placed addr depth at -> match comp with
+    | 0 -> 0
+    | _ -> (
+      let ty := type_first e comp;
+      let (clay, _) := coda_type_layout e ty at;
+      let off := field_start placed clay false;
+      let _   := sure_push b e f (sure_part b part) ty (addr + off) (depth + 1) at;
+      sure_push_parts b e f (next_sibling b part) (type_second e comp)
+        (coda_add_field e placed clay false at) addr depth at
+    )
+
+let sure_value : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f leaf t depth at -> match coda_is_float e t with
+    | true  -> lower_numeral b e f leaf t at
+    | false -> (
+      let (_, low, high) := sure_word b e leaf t depth;
+      match coda_is_wide e t with
+        | true  -> emit_normalize e f (emit_const64 e f low high at) t at
+        | false -> emit_normalize e f (emit_const32 e f low at) t at
+    )

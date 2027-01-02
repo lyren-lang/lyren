@@ -1,13 +1,13 @@
-// Arrays of numbers that a program lends. Their bytes are known before it runs, so they
-// stand among the texts of data.lyr, each with its length in front. A loan is an address
-// then, and nothing fills a place, see constants.lyr for all other constants.
+// Constants with an array that a program lends and whose bytes are known before it runs, see
+// sure_bytes.lyr. They stand among the texts of data.lyr, each with its length in front. A
+// loan is an address then, and nothing fills a place, see constants.lyr for all others.
 //
 // A library has its texts in front of the bump heap, whose start is known only at the end.
 // So its tables stand behind the places of the other constants, in a segment of their own.
 // Their bytes wait at the end of the pool of data.lyr. A shader has no start data.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, put)
+let env.s0.mem.(bytes)
 
 // The room for the tables of a library, its offset among the places and how much is taken.
 let table_room_off := fr_meta_base + 240
@@ -63,31 +63,18 @@ let table_plan : bytes -> u32 :=
       store_word f fr_place_room_off (from + room)
     )
 
-// The bytes of the array, or 0 if a word of it is not known or this is no array of numbers.
+// The bytes of a constant that a loan reads in place, or 0 if one of them is not known
+// before the program runs, see sure_bytes.lyr.
 let table_bytes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e f index at -> (
-    let value := unwrapped b (declaration_value e index);
-    match gpu_asked f with
-      | true  -> 0
-      | false -> match node_kind b value = tree_array with
-        | false -> 0
-        | true  -> table_size b e (table_first b value) (table_element e index) at
+    let ty    := resolve e (declaration_type e index);
+    let value := declaration_value e index;
+    match true with
+      | _ when gpu_asked f -> 0
+      | _ when opposite (sure_put b e f value ty 0 0 at) -> 0
+      | _ when 8 < coda_layout_align e ty at             -> 0
+      | _ -> round_up (coda_layout_size e ty at) 8
   )
-
-let table_size : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e first elem at -> match table_is_known b first with
-    | false -> 0
-    | true  -> match table_has_numbers e elem with
-      | false -> 0
-      | true  -> table_count b first 0 * coda_layout_size e elem at
-
-let table_element : bytes -> u32 -> u32 :=
-  | e index -> resolve e (type_first e (resolve e (declaration_type e index)))
-
-let table_has_numbers : bytes -> u32 -> bool :=
-  | e elem -> match coda_is_float e elem with
-    | true  -> true
-    | false -> coda_is_int e elem
 
 let table_first : bytes -> u32 -> u32 :=
   | b value -> (
@@ -97,18 +84,6 @@ let table_first : bytes -> u32 -> u32 :=
       | false -> inner
   )
 
-let table_is_known : bytes -> u32 -> bool :=
-  | b item -> match item with
-    | 0 -> true
-    | _ -> match numeral_node b item with
-      | false -> false
-      | true  -> table_is_known b (next_sibling b item)
-
-let table_count : bytes -> u32 -> u32 -> u32 :=
-  | b item count -> match item with
-    | 0 -> count
-    | _ -> table_count b (next_sibling b item) (count + 1)
-
 // The address of the first number of a table whose word this is. The bytes go behind the
 // last text, which may turn out to have the same ones.
 let table_address : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -116,15 +91,12 @@ let table_address : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0 when opposite (fr_is_prog f) -> table_placed b e f index at
     | 0 -> (
       let _     := table_align f;
-      let elem  := table_element e index;
-      let width := coda_layout_size e elem at;
       let from  := data_buf_base + load_word f data_used_off + 4;
-      let item  := table_first b (unwrapped b (declaration_value e index));
-      let stop  := table_put b e f item elem width from at;
+      let count := table_fill b e f index from at;
       match elaborate_failed e with
         | true  -> 0
         | false -> (
-          let found := data_intern_string e f f from (stop - from) at + 4;
+          let found := data_intern_string e f f from count at + 4;
           let _     := store_word f (fr_place_word index) (table_bit + found);
           found
         )
@@ -134,16 +106,41 @@ let table_address : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 let table_placed : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e f index at -> (
     let _     := ir_use_memory f;
-    let elem  := table_element e index;
-    let width := coda_layout_size e elem at;
     let used  := load_word f table_used_off;
-    let from  := table_bytes_at f + used;
-    let item  := table_first b (unwrapped b (declaration_value e index));
-    let stop  := table_put b e f item elem width from at;
+    let count := table_fill b e f index (table_bytes_at f + used) at;
     let addr  := table_segment f + used;
-    let _     := store_word f table_used_off (used + round_up (stop - from) 8);
+    let _     := store_word f table_used_off (used + count);
     let _     := store_word f (fr_place_word index) (table_bit + addr);
     addr
+  )
+
+// Write the bytes of the constant, with zeros where its layout leaves some out, and give
+// their number.
+let table_fill : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f index to at -> (
+    let ty    := resolve e (declaration_type e index);
+    let count := round_up (coda_layout_size e ty at) 8;
+    let _     := table_clear f to (to + count);
+    let _     := sure_put b e f (declaration_value e index) ty to 0 at;
+    count
+  )
+
+let table_clear : bytes -> u32 -> u32 -> u32 :=
+  | f to stop -> match to < stop with
+    | false -> 0
+    | true  -> (
+      let _ := store_word f to 0;
+      table_clear f (to + 4) stop
+    )
+
+// The words of a loan of a table: the address of an array, and for a record each scalar as
+// it is and each array by its address.
+let table_words : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f index addr at -> (
+    let ty    := resolve e (declaration_type e index);
+    let first := ir_vlist_start f;
+    let _     := sure_push b e f (declaration_value e index) ty addr 0 at;
+    (first, coda_flat_count e f ty at)
   )
 
 // Where the bytes of the tables wait for the end of the module.
@@ -165,24 +162,3 @@ let table_align : bytes -> u32 :=
       )
       | _ -> 0
   )
-
-let table_put :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f item elem width to at -> match item with
-    | 0 -> to
-    | _ when elaborate_failed e -> to
-    | _ -> (
-      let (low, high) := numeral_words b e f item elem at;
-      let _ := match width with
-        | 1 -> put (f, to, low % 256)
-        | 2 -> (
-          let _ := put (f, to, low % 256);
-          put (f, to + 1, low / 256 % 256)
-        )
-        | 4 -> store_word f to low
-        | _ -> (
-          let _ := store_word f to low;
-          store_word f (to + 4) high
-        );
-      table_put b e f (next_sibling b item) elem width (to + width) at
-    )
