@@ -1,10 +1,11 @@
 // Records by value of C, hosts.md. Only one with the layout of C has the
 // places of its fields fixed, so any other one is refused. A function with the Lyren
 // signature takes the fields, puts them into words of eight bytes and calls the import.
-// A word that belongs into a float register goes as an f64. On x86-64 that is each word
-// with nothing but floats, and on Apple silicon the words of a record of doubles only. A
-// result of two words is a second result of the import. Above 16 bytes C writes the result
-// to a place in the frame of that function, whose address is its first input.
+// On x86-64 a word with nothing but floats goes as an f64. On Apple silicon up to four
+// floats of one type stay as they are. Any other record above 16 bytes goes to a place in
+// the frame of that function there, and C gets the address. A result of two words is a
+// second result of the import. Above 16 bytes C writes the result to such a place on
+// x86-64, whose address is its first input.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -55,14 +56,18 @@ let c_record_adapter :
         let _      := ir_enter_block     f blk;
         let first  := ir_blk_args_vstart f blk;
         let size   := c_answer_bytes e o given at;
-        match size with
+        let framed := match size with
+          | 0 -> c_has_copy e o ty at
+          | _ -> true;
+        let _ := match framed with
+          | true  -> fr_begin_func e f id 0 given false at
+          | false -> 0;
+        let _ := match size with
           | 0 -> (
             let words := c_pack_all e o f ty row first (0, 0, 0) n at;
-            let _     := c_return e o f given target row words at;
-            ir_add_func b e o f id
+            c_return e o f given target row words at
           )
           | _ -> (
-            let _     := fr_begin_func e f id 0 given false at;
             let place := fr_alloc_slot e f size 8 at;
             let start := c_put_range e o f (row + 9) place size c_write_bytes at;
             let words := c_pack_all e o f ty row first (start, 1, 0) n at;
@@ -70,10 +75,12 @@ let c_record_adapter :
             let _     := put (o, row + 8, 0);
             let _     := emit_call e f target vs words 0 at;
             let (to, m) := heap_load_value e f given place 0 at;
-            let _ := ir_end_return f to m;
-            let _ := fr_finalize_func e f id at;
-            ir_add_func b e o f id
-          )
+            ir_end_return f to m
+          );
+        let _ := match framed with
+          | true  -> fr_finalize_func e f id at
+          | false -> 0;
+        ir_add_func b e o f id
       )
   )
 
@@ -87,6 +94,33 @@ let c_answer_bytes : bytes -> bytes -> u32 -> u32 -> u32 :=
       | size -> match host_on_mac o with
         | true  -> unsupported e missing_type_form at
         | false -> size
+
+// Whether C gets the address of a copy of one of the inputs.
+let c_has_copy : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e o ty at -> match type_kind e ty = type_arrow with
+    | false -> false
+    | true  -> match c_is_copied e o (resolve e (type_first e ty)) at with
+      | true  -> true
+      | false -> c_has_copy e o (resolve e (type_second e ty)) at
+
+let c_is_copied : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e o t at -> match c_and (host_on_mac o) (c_is_record e t) with
+    | false -> false
+    | true  -> c_and (16 < coda_layout_size e t at) (c_equal_reals e o t = 0)
+
+// How many floats a record has if Apple silicon gives each of them a register of its
+// own, or 0. These are up to four of one type with nothing beside them.
+let c_equal_reals : bytes -> bytes -> u32 -> u32 :=
+  | e o t -> match host_on_mac o with
+    | false -> 0
+    | true  -> (
+      let n := c_leaves e t 0;
+      match true with
+        | _ when 4 < n -> 0
+        | _ when c_leaves e t type_f64 = n -> n
+        | _ when c_leaves e t type_f32 = n -> n
+        | _                                -> 0
+    )
 
 let c_result_of : bytes -> u32 -> u32 :=
   | e ty -> match type_kind e ty = type_arrow with
@@ -208,14 +242,17 @@ let c_pack :
     )
 
 // How many registers of each kind an input takes if it finds them all. Above 16 bytes a
-// record goes on the stack of x86-64, and nothing has so many registers.
+// record goes on the stack of x86-64, and nothing has so many registers. The address of a
+// copy counts like a pointer.
 let c_registers : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | e o t at -> match true with
     | _ when type_kind e t = type_unit -> (0, 0)
     | _ when c_is_pointer e t          -> (1, 0)
+    | _ when c_is_copied e o t at      -> (1, 0)
     | _ when opposite (c_is_record e t) -> match 6 < c_tag e t at with
       | true  -> (0, 1)
       | false -> (1, 0)
+    | _ when 0 < c_equal_reals e o t    -> (0, c_equal_reals e o t)
     | _ -> (
       let size := coda_layout_size e t at;
       match true with
@@ -239,6 +276,13 @@ let c_put_input :
   | e o f t v on_stack to at -> match true with
     | _ when type_kind e t = type_unit -> 0
     | _ when c_is_pointer e t          -> c_put_pointer e o f t v to at
+    | _ when c_is_copied e o t at      -> c_put_copy    e o f t v to at
+    | _ when c_and (c_is_record e t) (0 < c_equal_reals e o t) -> (
+      let tag := match c_leaves e t type_f64 with
+        | 0 -> 7
+        | _ -> 8;
+      c_put_reals e o f tag v (c_equal_reals e o t) to at
+    )
     | _ when c_is_record e t -> (
       let words := round_up (coda_layout_size e t at) 8 / 8;
       c_put_words e o f t v on_stack 0 words to at
@@ -247,6 +291,37 @@ let c_put_input :
       let _ := put (o, to, c_tag e t at);
       let _ := ir_vlist_push e f v at;
       1
+    )
+
+// C may change its copy, so each call makes one of its own. The words have zeros in the
+// padding, also behind the record if its size ends in one.
+let c_put_copy : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e o f t v to at -> (
+    let size  := coda_layout_size e t at;
+    let words := round_up size 8 / 8;
+    let place := fr_alloc_slot e f (8 * words) 8 at;
+    let _     := c_copy_words e f t v place 0 words at;
+    c_put_range e o f to place size c_write_bytes at
+  )
+
+let c_copy_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f t v place part words at -> match part = words with
+    | true  -> 0
+    | false -> (
+      let (_, word) := c_gather e f t v 0 part 0 at;
+      let _ := emit_store64 e f (heap_addr_at e f place (8 * part) at) word at;
+      c_copy_words e f t v place (part + 1) words at
+    )
+
+// Hand on the n floats from value v on.
+let c_put_reals :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e o f tag v n to at -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (o, to, tag);
+      let _ := ir_vlist_push e f v at;
+      1 + c_put_reals e o f tag (v + 1) (n - 1) (to + 1) at
     )
 
 // On the stack each word of a record is a whole one, since floats there would look for
@@ -316,7 +391,7 @@ let c_and : bool -> bool -> bool :=
 
 // Whether an input finds its registers. A record is in registers as a whole or on the
 // stack as a whole. The stack of Apple silicon has no room of eight bytes for each input,
-// so there a record has to find registers.
+// so there a record has to find registers. The address of a copy can go on that stack.
 let c_must_fit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | e o t ints reals at -> (
     let mac  := host_on_mac o;
@@ -324,7 +399,7 @@ let c_must_fit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       | true  -> 8
       | false -> 6;
     let fit := c_and (ints < most + 1) (reals < 9);
-    match c_is_record e t with
+    match c_and (c_is_record e t) (opposite (c_is_copied e o t at)) with
       | false -> fit
       | true  -> (
         let _ := match true with
@@ -346,8 +421,8 @@ let c_put_word :
     ir_vlist_push e f it at
   )
 
-// Whether a word of a record goes in a float register. Apple silicon gives each of
-// several f32 a register of its own, so such a record is refused.
+// Whether a word of a record goes in a float register. Apple silicon gives each float of
+// a record of two to four f32 a register of its own, so such a result is refused.
 let c_goes_real : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | e o t part at -> match host_on_mac o with
     | false -> c_all_real e t part 0
