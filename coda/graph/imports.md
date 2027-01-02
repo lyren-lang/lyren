@@ -311,7 +311,8 @@ It may affect streams, trap or never return. Never drop or share it.
 
 For [load forwarding](../../tests/compiler/coda/graph/forward.md#call-grants),
 use the [host contract](../.x/spec/host.md#33-what-a-pass-may-assume) only
-in a module without threads where every import has `!args` reach. This
+where every import has `!args` reach. With threads a call that
+reaches an import can change any word. This
 rules out delayed writes and callbacks. A call with no writable ranges
 preserves flat memory. A [memory definition](memory_versions.lyr) can
 record up to eight nonempty writable ranges. Bound each by 65,535 bytes

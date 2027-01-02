@@ -173,7 +173,8 @@ and not of the format:
 
 | Pass | With threads |
 | --- | --- |
-| `loads`, `given` | Forget the memory at both forms, as at an [atomic form](atomics.md#in-the-passes) |
+| `loads`, `given` | Forget the memory at both forms, as at an [atomic form](atomics.md#in-the-passes), and at a call that reaches one |
+| `loads`, `hoist`, `fuse`, `nest`, `assured`, the packs of [lanes](vectors.md) | Move and join plain accesses [between two such places](#plain-accesses-between-two-orders) |
 | All | Treat `wait` and `wake` as such a form, which stays where it is |
 | `dead`, `pure`, `share`, `hoist` | Leave each `spawn` and `join` where it is, also if nobody reads the handle. A function with one acts |
 | `charges` | Joins no `enter` over one. A `leave` may move, since no other thread sees the room |
@@ -182,6 +183,30 @@ and not of the format:
 | [`seek`](reduction.md#a-byte-that-a-loop-looks-for) | Leaves each loop of a module with one. A word has bytes that the loop did not read, and another thread may write them |
 | [`move`](tails.md) | A `spawn` keeps its target from moving into a tail call |
 | `inline`, `embed` | Take nothing into the place of a `spawn`. A function that has one can go to the place of its call |
+
+### Plain accesses between two orders
+
+Whether a module has threads says nothing about a loop. What counts is where the loop or the
+block can learn from another thread: at a `spawn`, a `join`, a `wait`, a `wake`, an atomic
+form, a fence, an import, or a call of a function that reaches one of them. Between two such
+places the [rules for hosts](../.x/spec/host.md#4-threads) let a pass move and join plain
+loads as in a module with one thread: the value is one that some store has written, and none
+that the thread had to forget. So the header of a vec leaves a loop that neither writes it nor
+has such a place, in a module with threads too.
+
+- A loop with such a place keeps its loads, since the other thread may have written in
+  between. `joined`, `in_turns`, `behind_call` and `told` in
+  [thread_loops.coda](../../tests/compiler/coda/graph/modules/thread_loops.coda) read another
+  word in each turn.
+- No pass adds a store, and none makes one wider. `appends` and the
+  [scan of bytes](reduction.md#a-byte-that-a-loop-looks-for) still leave a module with threads
+  alone, and so do `copies`, `given`, dead stores and the checks that an access covers.
+- A load may stand on a way that had none, if its address is a literal in the memory. Nobody
+  uses its value there. The interpreter can name a race at it that the module did not have in
+  this run, and a program does not notice.
+- [`nest`](embed.md#accessors) reads again in the call if the question in front
+  of it failed. That is the same as a call that came a little later, since nothing of the first
+  reads is used then.
 
 A pass can change how many transitions a thread takes. So a module whose answer depends on
 the order of its threads can give another one behind the passes, and both are right.

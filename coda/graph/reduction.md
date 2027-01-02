@@ -249,7 +249,8 @@ and not the call itself. Other values stay, since each would need a
 register that the call leaves alone. In
 [loop_headers](../../tests/compiler/coda/graph/modules/loop_headers.coda)
 `guarded` and `product` lose their reads, and `written`, `passed_on` and
-`stored` keep them. A memory barrier still allows pure computations. Only unthreaded, unmetered modules qualify.
+`stored` keep them. A memory barrier still allows pure computations. Only unmetered modules qualify. A module
+with threads does, since each place that [orders memory](threads.md#plain-accesses-between-two-orders) counts as a write here.
 In loops of up to 16 blocks the load can be anywhere. In loops of 17
 through 32 blocks first look for a fixed, in-bounds load in the header.
 Every trip visits it. This limits the risk of keeping values live over
@@ -292,7 +293,7 @@ disjoint from the loaded range and direct calls whose `!args` grants or
 callee writes leave it untouched. A store confined to an exit is harmless.
 A potentially aliasing store or opaque action on any latch rules out the move.
 
-Skip threaded or metered modules. Bound the search to 96 blocks and 384
+Skip metered modules. Bound the search to 96 blocks and 384
 values per function and 16 blocks per loop. Try one prefix per function
 only when ordinary loop motion found nothing. The [edge table](detours.lyr)
 reuses scratch space after loop analysis, so that rewrite runs alone.

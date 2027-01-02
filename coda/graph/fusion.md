@@ -17,7 +17,7 @@ and take the second exit with both sets of final values. Limit the
 original headers to 16 inputs in total.
 
 Both bodies can use total integer operations. Exclude charges, calls,
-checks, division, other effects and threaded modules. For an ascending
+checks, division and other effects, as those of threads. For an ascending
 loop, [project](tiles.lyr) each 32-bit memory access onto the integer
 domain `0 <= index < limit`. Require an affine word address with a
 positive stride and an aligned offset. Check its last word against

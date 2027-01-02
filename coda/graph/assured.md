@@ -256,8 +256,8 @@ index or comparison. A read arm cannot dominate the join.
 
 Try one row of three through eight words after the other rules.
 Require at most 512 values and 64 blocks, all reachable, and keep
-the block numbers of the whole region. Skip modules with threads
-or ownership records. Report the number of comparisons saved on a
+the block numbers of the whole region. Skip modules with
+ownership records. Report the number of comparisons saved on a
 full row. See the [tests](../../tests/compiler/coda/graph/README.md#adjacent-reads).
 
 ## Files

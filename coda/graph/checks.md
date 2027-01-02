@@ -52,7 +52,7 @@ also check a store that traps at the page boundary.
 
 ### Memory on a back edge
 
-In a single-threaded module, [loads](loads.lyr) can carry a memory
+[loads](loads.lyr) can carry a memory
 state across a loop. Collect the sources of backward edges in [block
 order](flow.lyr). For each target remember the last source. Disqualify
 the target if it fails to dominate even one such source.

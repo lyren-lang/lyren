@@ -98,8 +98,8 @@ in QEMU. No time was measured there.
 
 [partings.lyr](partings.lyr) takes loops without others inside, with up to 16 blocks and
 1,024 bytes, and [parted.lyr](parted.lyr) writes the copy with the help of
-[twice.lyr](twice.lyr). The pass stands in front of `hoist`. Modules with threads stay as
-they are.
+[twice.lyr](twice.lyr). The pass stands in front of `hoist`. A loop with a
+`spawn`, a `join` or an atomic form stays as it is, as one with a call does.
 
 [apart_loads.coda](../../tests/compiler/coda/graph/modules/apart_loads.coda) has a loop for
 each rule. Its runs let the written bytes cover the length, the address, both or the bytes

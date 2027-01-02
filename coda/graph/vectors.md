@@ -70,7 +70,7 @@ Frames allocate 8 bytes/value, storing upper vector halves past frame end—redu
 
 ### Straight-line packs
 
-When no loop takes a vector plan or [ordered fold](#ordered-word-folds), [slp.lyr](slp.lyr) packs 4-store `st32` runs in one block (single-threaded modules only; 1 reported change per pack or loop):
+When no loop takes a vector plan or [ordered fold](#ordered-word-folds), [slp.lyr](slp.lyr) packs 4-store `st32` runs in one block (1 reported change per pack or loop):
 - Each lane copies or applies the same `+`/`-`/`×`/`&`/`|`/`⊕` to a loaded word and either a second load or shared scalar (`splat.i32`), at literal addresses `+0, +4, +8, +12` (first address checked against last valid 16-byte start even at 65,536 pages; with addresses of 64 bits the upper half has to be 0, and all below 4 GiB is inside).
 - Emits `ld128`(s) + op + `st128` at the final store when: each load and computed result has exactly 1 [use](regroup.lyr) across the function; no other loads, traps, calls, or effects intervene; and each input `x` vs output `y` satisfies `y ≤ x` or `y - x ≥ 16` (rejecting any forward overlap).
 - [Suite 52](../../tests/compiler/coda/graph/forwarding.txt) checks [slp.coda](../../tests/compiler/coda/graph/modules/slp.coda) → [slp_less.coda](../../tests/compiler/coda/graph/modules/slp_less.coda), [slp_edges.coda](../../tests/compiler/coda/graph/modules/slp_edges.coda), and [vector_loops.txt](../../tests/compiler/coda/graph/vector_loops.txt): `abreast dead` cut `340 → 210` cells, `all lanes` cut Wasm `438 → 313` B. On 64-word `aarch64_macos` loops (490561 + 3653i, odd factors `524289..3`, Apple M4 Max, median of 32 runs): `4.57 → 3.64 ms` (mul), `4.35 → 3.65 ms` (add).
@@ -109,7 +109,7 @@ rest (i, t):   jump h (i, s + lane.i32 t[0] + … + lane.i32 t[3])
 
 ### Independent integer sums on AArch64
 
-[partial_sums.lyr](partial_sums.lyr) recognizes a single-threaded loop
+[partial_sums.lyr](partial_sums.lyr) recognizes a loop
 with two carried words, an index increasing by one up to an invariant
 unsigned exclusive bound and an `i32` sum of one unsigned `ld8`,
 `ld16` or `ld32`. The address advances by the access width, or by
@@ -180,7 +180,7 @@ consist of the six operations for `a * m + ld32[base + i * 4]` and
 `i + 1`, literals and the jump back. Require a literal multiplier
 and a base and limit that are literal or defined strictly above the
 header. The exact count excludes stray reads, charges and writes.
-Skip threaded modules. The lane pass already excludes full memory.
+The lane pass already excludes full memory.
 
 Redirect just the nonempty arm to three new blocks. The original
 test proves that `limit - i` is exact even for nonzero starts. Below

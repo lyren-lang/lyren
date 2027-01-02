@@ -351,7 +351,7 @@ block 2  { the far table, or the error with the tag 1 }
 
 [nest.lyr](nest.lyr) copies blocks 0 and 1, and a call stays for everything from block 2 on.
 Block 0 may hold computations and plain reads and no other action, for it runs again in the
-call. With threads it may not read, since another one could write in between. Its last
+call, which uses nothing of the first reads. So [threads](threads.md#plain-accesses-between-two-orders) change nothing. Its last
 comparison leads to block 1 if it holds and to block 2 if not, without arguments. Block 1
 makes no call and returns what it has computed. So both run in any case, and the copy takes as many steps as the
 callee does, less the call. Its price is the size of the code alone: a weight of 32 at most
@@ -408,7 +408,7 @@ unsigned comparison. It must switch on this result, with a zero edge
 to the last block and the default edge to block one. Neither edge passes
 arguments. A failure calls the original function. Repeating these reads
 is safe because no effect intervenes, the first fault still stops the
-program and the module has no threads.
+program and the call uses nothing of what the first ones gave.
 
 Require a call in the omitted blocks. The copied return can compute
 with words, read fields and update memory by a word store or a copy.
