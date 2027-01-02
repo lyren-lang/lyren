@@ -7,7 +7,7 @@ this page with the commit that moves a goal.
 
 | Goal | See where it stands | Plan |
 | --- | --- | --- |
-| [Native code is the fastest](#native-code-is-the-fastest) | [Twelve programs](../.x/bench/awfy/README.md#results-on-31-december-2026) | [Optimizations of Coda](../coda/optimizations.md) |
+| [Native code is the fastest](#native-code-is-the-fastest) | [Twelve programs](../.x/bench/awfy/README.md#results-on-2-january-2027) | [Optimizations of Coda](../coda/optimizations.md) |
 | [The compiler repeats less work](#the-compiler-repeats-less-work) | [Task lowering](../.x/bench/retries.md) and [dependent conversion](../.x/bench/conversion.md) | The steps below |
 | [No S0 is left](#no-s0-is-left) | `git grep -l 'env\.s0\.'` | [Retiring S0](../lyren/.x/spec/32-toolchain.md#retiring-s0) |
 | [Builds share verified results](#builds-share-verified-results) | [Benchmarks](../lyren/build/shared_cache.md) | [Distributed builds](../lyren/build/distributed.md) |
@@ -28,11 +28,17 @@ may assume what is not proved, and in doubt the slower code stays.
 On 31 December 2026 Lyren was ahead of both g++ and rustc in `json`, `cd`, `havlak`,
 `permute`, `queens`, `storage` and `towers`, and level with them in `mandelbrot`. It was
 behind the faster of the two in `nbody` (1.9 times its time), `bounce` (1.7), `sieve`
-(1.6) and `list` (1.5). Those four come next.
+(1.6) and `list` (1.5).
 
-On 2 January 2027 all three implementations passed the
-[twelve program checks](../.x/bench/awfy/README.md#checking-the-three-builds).
-Repeat the performance comparison on a quiet host.
+On 2 January 2027 the [M2 Max run](../.x/bench/awfy/README.md#results-on-2-january-2027)
+included startup for all three languages. Lyren took 1.32 times the Rust time
+in `nbody` and 1.22 times in `bounce`. Start there. The ratios for `sieve`
+and `list` were 0.67 and 0.88. Repeat the x86-64 run before drawing a
+conclusion about those two on that target.
+
+In [seven library workloads](../.x/bench/std/README.md#seven-library-workloads-on-2-january-2027)
+on the same host, stable sorting and binary search took 6.33 and 4.98 times
+the Rust time. Compare the generated key comparisons and the search loop.
 
 The [order of the steps](../coda/optimizations/order.md) lists the gaps. A float
 that is stored has its NaN put right, even if only floats read

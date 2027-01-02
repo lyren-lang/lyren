@@ -157,6 +157,36 @@ to the list and update the count in [library_entry](../core/programs.lyr).
 Check the [reader](../core/programs.lyr) from the root after boot with
 `"$(cat .work/boot-path)" exec .x/bench/core/check_programs.lyr`.
 
+## Seven library workloads on 2 January 2027
+
+On an Apple M2 Max with macOS 26.6.2, we built Lyren at `a6a017bb0c`,
+the Rust ports with rustc 1.98.1 `-O` and the C++ ports with Homebrew
+g++ 13.2.0 `-O3` and the macOS 13.3 SDK. All seven used local ports
+with the generators and operations in the table above. For C++ use
+`std::sort`, `std::stable_sort` by key, the vector operations in order
+for `sweep` and a min-heap with `std::priority_queue` for `timers`.
+The workloads match. Library implementations can use different algorithms.
+
+Time whole processes in milliseconds with the
+[rotation and load checks of awfy](../awfy/README.md#results-on-2-january-2027).
+Take the median of nine rounds after one warmup. Require exit zero and the
+same output, removing the final `value ()` line only for Lyren programs that
+return unit. Both `fresh` and `reuse` return an exit status.
+
+| Program | Lyren | Rust | C++ | Lyren / Rust |
+| --- | ---: | ---: | ---: | ---: |
+| `sort` | 50.06 | 24.91 | 96.07 | 2.01 |
+| `stable` | 91.33 | 14.42 | 56.46 | 6.33 |
+| `search` | 228.76 | 45.95 | 225.16 | 4.98 |
+| `sweep` | 37.16 | 31.21 | 45.06 | 1.19 |
+| `timers` | 206.95 | 142.06 | 171.26 | 1.46 |
+| `fresh` | 70.76 | 166.17 | 319.22 | 0.43 |
+| `reuse` | 26.76 | 27.37 | 37.24 | 0.98 |
+
+The largest gaps to Rust were stable sorting by key and binary search.
+Creating short vectors took less time in Lyren than in either port.
+Reusing the vector brought the Lyren and Rust times within 3%.
+
 ## The cost of growing a short vec
 
 [Fresh](fresh.lyr) and [reuse](reuse.lyr) share [one loop](batches.lyr)

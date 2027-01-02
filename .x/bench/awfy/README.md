@@ -233,6 +233,38 @@ to the program and to each harness, passing columns two through four as
 arguments to the harnesses. Check the Lyren output against column five
 followed by `value ()` and require each harness to report success.
 
+## Results on 2 January 2027
+
+These are wall times in milliseconds on an Apple M2 Max with macOS 26.6.2.
+Build Lyren at `a6a017bb0c` with `./x boot --jobs 1`. Use the Rust and C++
+builds and the input checks [above](#checking-the-three-builds).
+
+Time each child from launch through exit, including startup and reading the
+output for all three languages. Run Lyren, Rust and C++ once to warm up.
+Rotate the first language by one place each round and take the median of
+nine more rounds. Check the one-minute load before and after each process
+and every half second while it runs. Discard the row if it reaches 20.
+
+| Program | Lyren | Rust | C++ | Lyren / Rust |
+| --- | ---: | ---: | ---: | ---: |
+| `json` | 12.59 | 26.18 | 178.19 | 0.481 |
+| `cd` | 35.66 | 39.34 | 75.02 | 0.906 |
+| `havlak` | 38.14 | 60.94 | 198.64 | 0.626 |
+| `bounce` | 20.59 | 16.82 | 31.67 | 1.225 |
+| `list` | 28.32 | 32.01 | 47.36 | 0.885 |
+| `mandelbrot` | 53.72 | 54.07 | 70.03 | 0.994 |
+| `nbody` | 19.38 | 14.73 | 33.31 | 1.315 |
+| `permute` | 22.08 | 28.21 | 45.91 | 0.783 |
+| `queens` | 12.11 | 18.18 | 44.52 | 0.666 |
+| `sieve` | 31.03 | 46.10 | 50.80 | 0.673 |
+| `storage` | 88.31 | 317.87 | 467.29 | 0.278 |
+| `towers` | 22.05 | 22.21 | 33.58 | 0.992 |
+
+On this host `nbody` and `bounce` took longer than Rust. The medians for
+`mandelbrot` and `towers` were within 1% of Rust. Compare implementations
+within this table. The December run used another processor and timed
+the other languages inside their harnesses.
+
 ## Where they differ
 
 The structure of a program and the order of its arithmetic are those of the original. Lyren
