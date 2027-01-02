@@ -249,9 +249,10 @@ has it would get two such clauses and fail assembly before either path runs.
 [long_lanes](../graph/modules/long_lanes.coda) multiplies and compares lanes of 64 bits whose
 halves are at their ends, where a carry, a sign or an upper half that is left out shows.
 The table for AVX2 takes this module, too.
-In [pairs_over_call](../graph/modules/pairs_over_call.coda) two pairs live across a call of a
-function that touches no wide register. The caller clears the upper halves in front of the
-call itself, so the pairs cannot stay in `ymm` registers.
+In [pairs_over_call](../graph/modules/pairs_over_call.coda) the caller clears the upper
+halves before calling a function that touches no wide register. In `pairs` both pairs
+live across the call. In `upper` only the upper sum survives and the lower sum has no
+uses at all. Neither pair can stay in a `ymm` register across the call.
 In [pair_upper](../graph/modules/pair_upper.coda) only the upper input survives.
 The lower input still decides the spot for both halves and must see this restriction.
 
