@@ -8,6 +8,7 @@ this page with the commit that moves a goal.
 | Goal | See where it stands | Plan |
 | --- | --- | --- |
 | [Native code is the fastest](#native-code-is-the-fastest) | [Twelve programs](../.x/bench/awfy/README.md#results-on-31-december-2026) | [Optimizations of Coda](../coda/optimizations.md) |
+| [The compiler repeats less work](#the-compiler-repeats-less-work) | [Task lowering](../.x/bench/retries.md) and [dependent conversion](../.x/bench/conversion.md) | The steps below |
 | [No S0 is left](#no-s0-is-left) | `git grep -l 'env\.s0\.'` | [Retiring S0](../lyren/.x/spec/32-toolchain.md#retiring-s0) |
 | [Builds share verified results](#builds-share-verified-results) | [Benchmarks](../lyren/build/shared_cache.md) | [Distributed builds](../lyren/build/distributed.md) |
 | [Mathematics in the dependent dialect](#mathematics-in-the-dependent-dialect) | [Library](../lyren/std/proof/README.md) | [Chapter 48](../lyren/.x/spec/48-mathematical-foundations.md) |
@@ -33,6 +34,23 @@ programs run into: a float that is stored has its NaN put right, even if only fl
 it back, which needs to know [which loads can see a store](../coda/optimizations/memory.md)
 (M19). And a function that returns early saves registers for the path that it does not
 take, unless it [calls itself](../coda/machine/framing.lyr).
+
+## The compiler repeats less work
+
+The example from [#6847](https://github.com/lyren-lang/lyren/issues/6847) now fits
+the retry table. In the [recorded runs](../.x/bench/retries.md#baseline), 17 matches
+that return a `race` take 18 passes over the unit when a child captures four words.
+With three words they take one pass.
+
+1. Measure how much work the independent matches repeat. Try collecting widths
+   for several matches in one pass. Keep the three-word case at one pass and
+   compare the generated code with full replay.
+2. At [each pause](../.x/bench/retries.md#pauses), measure the code emitted and
+   the words saved across the pause. Check that cancellation still releases
+   each owner exactly once.
+3. For [dependent conversion](../.x/bench/conversion.md#measurements), count
+   repeated comparisons and peak live records separately. Check that changing
+   the last field of a nested pair still gives the same diagnostic.
 
 ## No S0 is left
 
