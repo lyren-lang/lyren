@@ -1,5 +1,5 @@
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes)
+let env.s0.mem.(alloc, bytes, get, size)
 
 // What the caller's reader or writer says about one call.
 let report := (
@@ -73,6 +73,35 @@ let hold : [bytes] -> buffered -> buffered :=
       | buffer_holds next -> hold rest next
       | buffer_full same  -> hold rest same
 
+// How a read of eight bytes stands when standard input is asked to finish it.
+let ended : [report] -> u32 :=
+  | reports -> read_exact (alloc 8) |> follow reports |> stdio_transfer |> standing
+
+// The code of a reader that failed, or 0.
+let failed_code : read_result -> u32 :=
+  | result -> match result with
+    | read_error reason -> match reason with
+      | reader_failed code -> code
+      | overreported _     -> 0
+    | read_up_to _ -> 0
+
+// The first byte that the flush of a writer of six bytes offers after holding texts.
+let first_held : [bytes] -> u32 :=
+  | texts -> match buffered_in (alloc 6) |> hold texts |> flush with
+    | transfer_pending rest -> (
+      let byte_range (region, first, _) := next_range rest;
+      get (region, first)
+    )
+    | _                     -> 0
+
+// What a writer offers next for texts held after an earlier text was flushed.
+let reused : bytes -> [bytes] -> u32 :=
+  | earlier texts -> (
+    let writer := buffered_in (alloc 6) |> hold [earlier];
+    let state  := flush writer |> follow [did (size earlier)];
+    flushed state writer |> hold texts |> flush |> next_offer
+  )
+
 env.test (
   let env.test.(expect, to_be);
 
@@ -97,7 +126,15 @@ env.test (
   | it "makes one call for a single read"
     | expect (single_read 4 3) to_be 3
     | expect (single_read 4 0) to_be 0
+    | expect (single_read 4 4) to_be 4
     | expect (single_read 4 5) to_be 105
+
+  | it "names the code of a reader that failed"
+    | expect (failed_code (read_failed 7)) to_be 7
+
+  | it "makes no call for a transfer that has ended"
+    | expect (read_exact "" |> stdio_transfer |> standing) to_be 0
+    | expect (ended [did 3, did 0]) to_be 203
 
   | it "holds bytes until a flush and offers again only what did not move"
     | expect (written ["ab", "cd"] []) to_be 4
@@ -105,4 +142,10 @@ env.test (
     | expect (written ["ab", "cd"] [did 1, failed 9]) to_be 13
     | expect (written ["ab", "cd"] [did 4]) to_be 0
     | expect (written ["abcd", "efg"] []) to_be 4
+    | expect (written ["abcd", "ef"]  []) to_be 6
+    | expect (written ["ab", "cd"] [did 1, did 0]) to_be 13
+    | expect (written ["ab", "cd"] [did 1, did 4]) to_be 13
+    | expect (first_held ["ab"]) to_be 97
+    | expect (buffered_in (alloc 6) |> flush |> standing) to_be 0
+    | expect (reused "ab" ["cd"]) to_be 2
 )
