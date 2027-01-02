@@ -100,7 +100,7 @@ joins before its own code.
 | [pkg](pkg/README.md) | Release versions, ranges and the choice of a package graph |
 | [probe](probe/journeys.md) | Browser journeys, request fixtures and [pixel comparison](probe/pixels.md) |
 | [proof](proof/README.md) | Laws checked by the dependent checker |
-| [ptr](ptr/README.md) | Addresses, origins, loans and device mappings |
+| [provenance](provenance/README.md) | Addresses, origins, loans and device mappings |
 | [random](random/README.md) | Three seeded generators, ranges, tasks and choices |
 | [reactive](reactive/README.md) | Signal dependencies and request lifetimes |
 | [regex](regex/README.md) | Regular expressions in linear time, and another engine for looks and references |

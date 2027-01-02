@@ -145,7 +145,7 @@ sides of equal length pair up before left ends. The zip program joins
 line per pull of the zip.
 
 [region.lyr](region.lyr) imports the
-[pointer library](../../../std/ptr/README.md) and
+[pointer library](../../../std/provenance/README.md) and
 [provenance/io.lyr](../provenance/io.lyr) instead. Two pools with
 identities 1 and 2 place a block at the same address. A release of the
 first block through the second pool is refused as `other_pool`, its own

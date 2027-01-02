@@ -111,7 +111,7 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 | --- | --- | --- | --- | --- | --- |
 | `mem` | `malloc`/`memcpy`, `stddef.h`, `stdalign.h`, Go `structs` | Prelude: [`box`, `arena`, `alloc`](../elaborate/fragment.md), [layout queries](../elaborate/layouts.md#layout-queries), [explicit layouts](../elaborate/layouts.md#explicit-layouts) | `storage`, `destructors`, `failure` | alloc, fail oom | large |
 | `mem.map` | `sys/mman.h` | None | `services`, `pointers`, `destructors` | fs, unsafe | medium |
-| `ptr` | Go `unsafe` | Library: [addresses/origins](ptr/README.md). Prelude: `ptr`, `ptr_mut`. Full dialect: [device](src/device.md) (sim), [code](src/code.md) | `pointers` | unsafe | medium |
+| `ptr` | Go `unsafe` | Library: [addresses/origins](provenance/README.md). Prelude: `ptr`, `ptr_mut`. Full dialect: [device](src/device.md) (sim), [code](src/code.md) | `pointers` | unsafe | medium |
 | `rc` | Go `weak` | Library: [counted words](mem/README.md#counted-sharing). Full dialect: [pins](src/pin.md) over prelude `rc` | `storage`, `destructors`, `tasks` (`arc`) | alloc | medium |
 | `simd` | Go `simd`, `simd/archsimd` | None | `lanes`, `storage` | none | large |
 

@@ -1,10 +1,10 @@
 # Addresses and origins
 
-This package is `//std/ptr`. It separates numeric addresses from access
+This package is `//std/provenance`. It separates numeric addresses from access
 authority as [23-provenance.md](../../.x/spec/23-provenance.md) requires. Each
-library uses those above it. Three suites check them: `//std/ptr:spec` has an
-example of each rule, `//std/ptr:pool_spec` covers the bytes and loans of a pool
-and origins that it did not give out, and `//std/ptr:device_spec` callbacks and
+library uses those above it. Three suites check them: `//std/provenance:spec` has an
+example of each rule, `//std/provenance:pool_spec` covers the bytes and loans of a pool
+and origins that it did not give out, and `//std/provenance:device_spec` callbacks and
 registers. No suite reaches the shapes that trap, such as a pool without slots.
 
 | Library | What it holds |
@@ -41,8 +41,8 @@ S0 has no generic callback entry here.
 ```lyren
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.std.ptr.origin.(address, with_address, derived, derive_refused)
-let env.std.ptr.pool
+let env.std.provenance.origin.(address, with_address, derived, derive_refused)
+let env.std.provenance.pool
 
 let main : u32 -> u32 :=
   | _ -> (

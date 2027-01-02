@@ -80,4 +80,4 @@ The program uses neither of the two answers, and the device sees both requests.
 is no answer yet that makes one transaction on a real bus, so a program reaches a simulated
 device only. A mapping and a port are records that every module can build, since the checker
 cannot seal a type. And nothing ends the ports of a mapping when the platform gives it back.
-The [S0 module](../ptr/README.md#device-registers) checks that in each access.
+The [S0 module](../provenance/README.md#device-registers) checks that in each access.

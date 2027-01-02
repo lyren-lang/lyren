@@ -50,7 +50,7 @@ package supplies a module only if it is absent here. S0 callers use their
 | [http.lyr](http.lyr) and [its modules](http/) | `env.std.http` ([server](http.md)), `env.std.http.cookie` ([request cookies](http.md#request-cookies)) |
 | [html.lyr](html.lyr) and [eleven below it](html/) | `env.std.html`, see [pages as programs](html.md) |
 | [pin.lyr](pin.lyr) | `env.std.pin`, see [values that stay in place](pin.md) |
-| [ptr/device.lyr](ptr/device.lyr), [ptr/code.lyr](ptr/code.lyr) | `env.std.ptr.device` ([device registers](device.md)), `env.std.ptr.code` ([machine code addresses](code.md)) |
+| [ptr/device.lyr](../ptr/device.lyr), [ptr/code.lyr](../ptr/code.lyr) | `env.std.ptr.device` ([device registers](device.md)), `env.std.ptr.code` ([machine code addresses](code.md)) |
 | [process/signal.lyr](process/signal.lyr) | `env.std.process.signal`, see [signals](signal.md) |
 | [terminal.lyr](terminal.lyr) | `env.std.terminal`, see [terminals](terminal.md) |
 | [channel.lyr](channel.lyr) | `env.std.channel`, see [texts between tasks](channel.md) |
