@@ -11,6 +11,7 @@ let main : u32 -> u32 :=
     let _   := in_child dir "tools"       built;
     let _   := in_child dir "gpu"         checked_gpu;
     let _   := in_child dir "wide"        ran_wide_module;
+    let _   := in_child dir "pointed"     ran_pointed_module;
     let _   := in_child dir "wide_memory" ran_wide_memory;
     let _   := show "a module with 1017 constants came out whole\n";
     let _   := told dir "host_programs" "host-" checked_host
@@ -105,6 +106,7 @@ let paired_table : bytes -> bytes -> bytes :=
 let task := (
   | built
   | ran_wide_module
+  | ran_pointed_module
   | ran_wide_memory
   | checked_gpu
   | checked_host
@@ -137,17 +139,18 @@ let task := (
 
 let answer_line : bytes -> bytes -> task -> u32 :=
   | dir line use -> match use with
-    | built           -> build_tools dir
-    | checked_gpu     -> check_gpu dir
-    | ran_wide_module -> run_wide_module dir
-    | ran_wide_memory -> run_wide_memory dir
-    | checked_host    -> run_host_program  dir line
-    | checked_c       -> run_with_c        dir line
-    | checked_reader  -> run_read_program  dir line
-    | checked_timed   -> run_timed_program dir line
-    | checked_net     -> run_net_program   dir line
-    | checked_find    -> run_find_program  dir line
-    | checked_command -> run_command_program dir line
+    | built              -> build_tools dir
+    | checked_gpu        -> check_gpu dir
+    | ran_wide_module    -> run_wide_module    dir
+    | ran_pointed_module -> run_pointed_module dir
+    | ran_wide_memory    -> run_wide_memory    dir
+    | checked_host       -> run_host_program  dir line
+    | checked_c          -> run_with_c        dir line
+    | checked_reader     -> run_read_program  dir line
+    | checked_timed      -> run_timed_program dir line
+    | checked_net        -> run_net_program   dir line
+    | checked_find       -> run_find_program  dir line
+    | checked_command    -> run_command_program dir line
     | checked_entry_refusals -> run_entry_refusals dir
     | checked_refusal mode   -> run_refusal dir line mode
     | checked_indexed        -> run_indexed_program dir line
@@ -278,6 +281,47 @@ let wide_functions : bytes -> u32 -> u32 -> u32 :=
       let k := copy_into buf h " + b;\n    y + x - 77\n  )\n\n" 0;
       wide_functions buf k (i + 1)
     )
+
+// One pointer, in a function that nobody calls, must not make each other function cost a
+// walk of the whole unit. With that, 1,000 functions took more than 75 billion steps.
+let run_pointed_module : bytes -> u32 :=
+  | dir -> (
+    let buf    := alloc 131072;
+    let stop   := chained_functions buf (copy_into buf 0 pointed_head 0) 0;
+    let src    := append_bytes dir "pointed.lyr";
+    let _      := save src (slice buf 0 stop);
+    let pair   := append_bytes dir "pointed-pair";
+    let marked := append_bytes dir "next-checked";
+    let _      := prepare_pair dir buf src (append_bytes dir "pointed.tree") marked "P"
+      pair true "pointed";
+    let module := append_bytes dir "pointed.cw";
+    let _      := run dir (append_bytes dir "coda-emit") pair module 0;
+    verified dir module
+  )
+
+let chained_count := 1000
+
+let pointed_head : bytes := append_bytes
+  (append_bytes
+    "let env.core.(mem.(mut), num.(u32), ptr.(ptr, unsafe))\n\n"
+    "let pointed : u32 -> u32 / unsafe :=\n  | n -> (\n    let x := mut n;\n")
+  "    let _ := ptr.from_mut x;\n    n\n  )\n\n"
+
+// Each function calls the next one, and the last one is the program.
+let chained_functions : bytes -> u32 -> u32 -> u32 :=
+  | buf at i -> (
+    let a := copy_into buf at "let f" 0;
+    let b := copy_into buf a (digits i) 0;
+    match i with
+      | _ when i = chained_count ->
+        copy_into buf b " : u32 -> u32 := | x -> x\n\nlet main := | () -> f0 7\n" 0
+      | _ -> (
+        let c := copy_into buf b " : u32 -> u32 :=\n  | 0 -> 0\n  | x -> f" 0;
+        let d := copy_into buf c (digits (i + 1)) 0;
+        let e := copy_into buf d " (x * 3)\n\n" 0;
+        chained_functions buf e (i + 1)
+      )
+  )
 
 // A native program with >4 GiB flat memory (8-byte pointers) verifies, optimizes, lowers
 // and executes; a non-native wide request is refused with unsupported memory.
