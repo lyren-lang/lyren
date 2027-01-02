@@ -9,8 +9,9 @@ where they can say it.
 
 ```text
 $ cat dates.lyr
-let env.core.effect.(log)
-let env.core.mem.(arena, mut)
+let env.core.effect.(fail, log)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, arena, mut)
 let env.core.option.(none, some)
 let env.core.text.(str, string)
 let env.std.(regex, regex.(hit, regex), text.builder)
@@ -36,7 +37,7 @@ let main :=
     log (builder.view page)
   )
 
-let told : str -> string -> hit -> string :=
+let told : str -> string -> hit -> string / alloc, fail oom :=
   | text line x -> "${line} ${regex.part x text}"
 $ lyr run dates.lyr
 days: 2026-12-24 2027-01-06
@@ -226,7 +227,7 @@ let main :=
     println "names:${names}"
   )
 
-let listed : str -> string -> hit -> string :=
+let listed : str -> string -> hit -> string / alloc, fail oom :=
   | line names x -> "${names} ${regex.part x line}"
 $ lyr run names.lyr
 names: total lettuce
