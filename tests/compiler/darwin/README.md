@@ -30,8 +30,10 @@ suite shows all its messages and the runner goes on with the others. Names behin
 the two directories select suites, such as `tables loaded`. The second directory
 must be new. The unit, the table and the object of each program stay there.
 `coda_next`, `coda_limits`, `coda_workers`, `coda_api`, `evidence`, `binders`,
-`theorems`, `proofs` and `judgments` run only if you name them or use `every`
-to run all suites.
+`theorems`, `proofs` and `judgments` run only if you name them. Four words stand for a
+group: `sources` for these, `cli` for the five parts of the commands, `others` for the rest
+and `every` for all. CI runs `cli`, `others` and the tools of Coda on a Mac each, and once a
+week `sources` on a fourth. All of them together need more memory than a runner has.
 
 To check the space taken by child streams, run `tables` in a directory with a
 128-byte absolute path. The paths of the programs and the buffers for both
@@ -54,7 +56,7 @@ mkdir "$base/$name"
 | `files` | [replay.lyr](../files/replay.lyr) | The [calls for files and folders](../files/), as suite 71 does on Linux |
 | `cold`, `warm` | [hosts.lyr](../../../lyren/build/tests/hosts.lyr) | The launcher, the [language server](../../../lyren/lsp/native/README.md#launch-and-test) and the [tool helper](../tools/). `warm` compares a server that has followed edits with fresh ones, which takes as long as the rest |
 | `boots` | [boots.lyr](../../../lyren/build/tests/boots.lyr) | What a boot takes over from the install before. It boots a clone of the checkout, so of its last commit |
-| `cli` | [cli_tests.lyr](../../../.x/cli_tests.lyr) | Diagnostics, editor responses and the [transcripts](../../../lyren/build/tests/README.md) |
+| `cli_builds`, `cli_examples`, `cli_refusals`, `cli_reports`, `cli_library` | [cli_tests.lyr](../../../.x/cli_tests.lyr) | Diagnostics, editor responses and the [transcripts](../../../lyren/build/tests/README.md), each part in a process of its own |
 | `manifest`, `native`, `linker` | [wasi_tests.lyr](../../../.x/wasi_tests.lyr) | Its offline modes: wrong configurations, failed native tests, artifacts that stay and literal arguments, and a linker of the workspace |
 | `coda_limits` | [limits.lyr](../coda/next/limits.lyr) | Suite 93 for host calls and limits |
 | `coda_workers` | [sampled.lyr](../coda/next/sampled.lyr) | Suite 95, whose modules a Mac only verifies |
