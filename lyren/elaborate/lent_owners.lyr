@@ -34,7 +34,7 @@ let lend_nodes : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := match node_kind b node with
         | 6 when node_detail b node = token_pipe -> lend_piped b unit node
         | 7 -> (
-          let _ := named_call b unit node (first_child b node);
+          let _ := grouped_owner_call b unit node (first_child b node);
           lend_owners b unit node + lend_ends b unit node
         )
         | _ -> lend_ends b unit node;
@@ -77,54 +77,85 @@ let last_input : bytes -> u32 -> u32 -> (u32, u32) :=
     | 0 -> (ty, link)
     | _ -> last_input b (result_type b ty) (load_word b link + 16)
 
-// Make the call of a pipeline here if an owner goes into it, as parse.lyr would later.
-// An owner without parentheses gets a group, as an argument has one.
+// A name or a construction is a possible transfer. Resolution still
+// checks the actual owner and the instantiated input type.
+let owner_operand : bytes -> u32 -> u32 :=
+  | b input -> (
+    let value := plain_head b input;
+    match node_kind b value with
+      | 1 -> value
+      | 7 when node_kind b (first_child b value) = tree_name -> value
+      | _                                                    -> 0
+  )
+
+// Only a bare application needs parentheses to stand as an argument.
+let bare_construction : bytes -> u32 -> bool :=
+  | b input -> match node_kind b input with
+    | 7 -> node_detail b input = 0
+    | _ -> false
+
+// Open generic calls before planning cleanup. Keep the original
+// construction in the range of plan_bindings so some (payload ...)
+// can take its argument. Only the new parentheses go past that range.
 let lend_piped : bytes -> u32 -> u32 -> u32 :=
   | b unit node -> (
     let input := first_child b node;
     let stage := next_sibling b input;
-    let head  := match node_kind b stage with
+    match owner_operand b input with
+      | 0     -> 0
+      | value -> match owner_callee b unit stage (node_kind b value = tree_apply) with
+        | 0 when node_kind b value = tree_name -> 0
+        | 0 -> lend_stage b unit node input stage
+        | name when opposite (bare_construction b input) ->
+          call_stage b node input (take_callee b stage name)
+        | _ when tight b 1 (node_start b node) -> 0
+        | name -> (
+          let start := node_start b input;
+          let group := new_node b tree_group 40 start (node_end b input);
+          let _     := store_word b (input + 16) 0;
+          let _     := hold b group input;
+          call_stage b node group (take_callee b stage name)
+        )
+  )
+
+// An ordinary stage may lend the construction. Its group can become
+// the sequence that binds the temporary, so leave that group in place.
+let lend_stage : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit node input stage -> (
+    let head := match node_kind b stage with
       | 7 -> first_child b stage
       | _ -> stage;
-    let makes := match node_kind b input with
-      | 7 -> node_kind b (first_child b input) = tree_name
-      | _ -> 0 < lent_construction b input;
     match true with
-      | _ when node_kind b (plain_head b input) = tree_name ->
-        match owner_callee b unit stage with
-          | 0    -> 0
-          | name -> call_stage b node input (take_callee b stage name)
-      | _ when opposite makes -> 0
       | _ when opposite (node_kind b head = tree_name)      -> 0
       | _ when written_type b (first_child b unit) head = 0 -> 0
       | _ when tight b 1 (node_start b node)                -> 0
       | _ -> (
-        let _ := match node_kind b input * 256 + node_detail b input with
-          | 1792 -> group_call b input
-          | _    -> 0;
+        let _ := match bare_construction b input with
+          | true  -> group_call b input
+          | false -> 0;
         let _ := call_stage b node input stage;
         lend_owners b unit node
       )
   )
 
 // A direct call already has its input. Only open a grouped callee for
-// one named argument, as in (enter) p or (enter {a := payload}) p.
-let named_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+// one named or freshly constructed argument.
+let grouped_owner_call : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b unit call head -> match node_kind b head with
     | 8 when node_detail b call = 0 -> match next_sibling b (last_braces b head) with
       | 0 -> 0
       | arg when 0 < next_sibling b arg -> 0
-      | arg when node_kind b (plain_head b arg) = tree_name ->
-        match owner_callee b unit head with
+      | arg -> match owner_operand b arg with
+        | 0     -> 0
+        | value -> match owner_callee b unit head (node_kind b value = tree_apply) with
           | 0    -> 0
           | name -> store_word b (call + 12) (take_callee b head name)
-      | _                                                   -> 0
     | _                             -> 0
 
 // Look through plain parentheses and explicit type arguments before
 // changing any links. A value argument in p |> (f x) must stay grouped.
-let owner_callee : bytes -> u32 -> u32 -> u32 :=
-  | b unit head -> (
+let owner_callee : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b unit head fresh -> (
     let inner := plain_head b head;
     match node_kind b inner with
       | 1 when generic_owner_head b unit inner -> inner
@@ -133,11 +164,21 @@ let owner_callee : bytes -> u32 -> u32 -> u32 :=
         match last_braces b first with
           | last when last = first            -> 0
           | last when 0 < next_sibling b last -> 0
-          | _ when node_fact b inner = 0      -> owner_callee b unit first
-          | _                                 -> 0
+          | _ when 0 < node_fact b inner      -> 0
+          | _ when borrows_fresh b fresh (next_sibling b first) -> 0
+          | _ -> owner_callee b unit first fresh
       )
       | _                              -> 0
   )
+
+// In (enter {a := ref payload}) the temporary stays with the caller.
+// Keep the group so the ordinary loan check can diagnose an escaping field.
+let borrows_fresh : bytes -> bool -> u32 -> bool :=
+  | b fresh group -> match group with
+    | 0 -> false
+    | _ when opposite fresh -> false
+    | _ when 0 < lent_type b (second_child b (first_child b group)) -> true
+    | _ -> borrows_fresh b fresh (next_sibling b group)
 
 // Move the inner type arguments ahead of the outer arguments. Empty
 // each old slot so check_owner_sites sees only the planned factory use.
