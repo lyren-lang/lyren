@@ -74,19 +74,51 @@ let named_input_domain : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 
 // The index denoted by an expression passed to a dependent nat input or paired
 // into a dependent product. An immutable local keeps its identity. A literal
-// or a declaration of one can give a closed index. Other computations, including
-// numerals from index_open on, get a fresh rigid index. Keep names for messages.
-let expression_index : bytes -> bytes -> u32 -> u32 :=
-  | b e written -> (
+// or a declaration of one can give a closed index. Where the input is exact, a copy
+// has the index of its source, and a sum or product that of its operands. A machine
+// integer can wrap there. Other computations, including numerals from index_open on,
+// get a fresh rigid index. Keep names for messages.
+let expression_index : bytes -> bytes -> bool -> u32 -> u32 :=
+  | b e exact written -> (
     let node := unwrapped b written;
     let at   := node_start b node;
     match node_kind b node with
       | 1 when 0 < local_index b e node -> index_at e (local_index b e node)
+      | 6 when exact -> computed_index b e node at
+      | 7 when copies_nat b e node ->
+        expression_index b e exact (second_child b node)
       | _ -> match index_literal b e node with
         | 0 when node_kind b node = tree_name ->
           record_index (new_rigid_index e node at)
         | 0 -> record_index (new_rigid_index e 0 at)
         | n -> word_value b n
+  )
+
+let computed_index : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node at -> (
+    let left  := first_child b node;
+    let right := next_sibling b left;
+    match node_detail b node with
+      | operator when operator - 42 < 2 -> match branch e at with
+        | false -> 0
+        | true  -> (
+          let one := expression_index b e true left;
+          let two := expression_index b e true right;
+          ascend e (match operator with
+            | 42 -> product_index e one two
+            | _  -> added_index e one two)
+        )
+      | _                               -> record_index (new_rigid_index e 0 at)
+  )
+
+// nat.copy n with this one argument.
+let copies_nat : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let head := unwrapped b (first_child b node);
+    match true with
+      | _ when opposite (selects b head)                -> false
+      | _ when 0 < next_sibling b (second_child b node) -> false
+      | _ -> copies_number b e (first_child b head)
   )
 
 // A projection may have different locals in scope than the initializer.
@@ -142,7 +174,10 @@ let applied_arrow : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let (form, value) := integer_endpoint b e argument;
         let index := match form with
           | _ when is_function_number e param -> function_index b e argument
-          | 0 -> expression_index b e argument
+          | 0 -> (
+            let domain := resolve e (type_first e arrow);
+            expression_index b e (integer_form e domain = integer_exact) argument
+          )
           | _ -> value;
         subst_index_type e body param index (node_start b head)
       )
