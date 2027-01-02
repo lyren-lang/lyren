@@ -89,6 +89,9 @@ needs no entry in a list. A file at any other place below this directory fails, 
 for a `README.md` and the pages of `sources/`. Run it as the other
 [native suites](../compiler/native/README.md), with `--only 70`.
 
+For an exhaustive check outside suite 70, [run all octet sums](sources/octet_sums.md)
+against a counter in both execution modes.
+
 ## Read a failure
 
 The suite goes through all programs and then names each one that is wrong:
