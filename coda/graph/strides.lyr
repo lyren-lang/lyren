@@ -1,0 +1,600 @@
+// Version a single-backedge loop stepping by a loop-invariant runtime stride
+// behind a `stride == 1` guard at loop entry. The fast copy substitutes literal
+// `1:i32` for `stride` (and hoists a leading loop-invariant load behind a cloned
+// entry-trip guard when the header and body are store-free), unlocking unit-stride
+// vectorization while keeping the complete ordinary strided loop on fallback.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+let env.package.graph.cells
+let env.package.graph.words
+let env.package.graph.homes
+let env.package.graph.code
+let env.package.graph.flow
+let env.package.graph.stand
+let env.package.graph.arms
+let env.package.graph.pen
+
+// Scratch layout inside places.notes (unused during strides.lyr).
+let val_map_at    := places.notes
+
+let meta_at       := val_map_at + 2 * places.value_room
+
+let meta_pre      := meta_at
+
+let meta_h        := meta_at + 2
+
+let meta_body     := meta_at + 4
+
+let meta_exit     := meta_at + 6
+
+let meta_stride   := meta_at + 8
+
+let meta_count    := meta_at + 10
+
+let meta_values   := meta_at + 12
+
+let meta_exit_1st := meta_at + 14
+
+let meta_clone_ex := meta_at + 16
+
+let meta_inv_load := meta_at + 18
+
+let meta_inv_val  := meta_at + 22
+
+let max_loop_ops  := 64
+
+// Search for one runtime-strided 2-block loop to version. Return 1 if found.
+let {pub} find : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match true with
+    | _ when count < 3       -> 0
+    | _ when reached < count -> 0
+    | _ when places.block_room < count + 8   -> 0
+    | _ when places.value_room < values + 96 -> 0
+    | _ -> (
+      let _ := arms.count_arrivals b reached count;
+      scan_loops b reached 0 count values
+    )
+
+// Emit the versioned function marked with `stand.mark_loops b 18`.
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
+    let _        := pen.start b;
+    let count    := cells.load b meta_count;
+    let values   := cells.load b meta_values;
+    let clone_ex := cells.load b meta_clone_ex = 1;
+    let has_inv  := 0 < cells.load4 b meta_inv_load;
+    let extra    := extra_blocks clone_ex has_inv;
+    let list     := code.blocks b at;
+    let start    := pen.copy b at list to |> pen.cell b (count + extra);
+    let mid      := copy_existing b 0 count has_inv start;
+    let _        := init_identity b 0 values;
+    match has_inv with
+      | false -> emit_fast_loop    b count values clone_ex mid
+      | true  -> emit_guarded_fast b count values clone_ex mid
+  )
+
+let extra_blocks : bool -> bool -> u32 :=
+  | clone_ex has_inv -> match has_inv with
+    | false -> match clone_ex with
+      | true  -> 3
+      | false -> 2
+    | true  -> match clone_ex with
+      | true  -> 6
+      | false -> 4
+
+let scan_loops : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k count values -> match k = reached with
+    | true  -> 0
+    | false -> (
+      let h := flow.nth b reached k;
+      match try_header b h count values with
+        | 1 -> (
+          let _ := stand.mark_loops b 18;
+          1
+        )
+        | _ -> scan_loops b reached (k + 1) count values
+    )
+
+let try_header : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h count values -> (
+    let list   := flow.start b h;
+    let params := cells.load b list;
+    let end_h  := flow.ending b h;
+    match true with
+      | _ when h = 0      -> 0
+      | _ when params = 0 -> 0
+      | _ when 0 < cells.load b (arms.arrivals h) - 2 -> 0
+      | _ when 0 < code.operation b end_h - 24        -> 0
+      | _ when 0 < cells.load b (end_h + 4) - 1       -> 0
+      | _ when max_loop_ops < count_ops b (code.after_list b list) end_h 0 -> 0
+      | _ -> try_header_arms b h end_h count values
+  )
+
+let try_header_arms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h end_h count values -> (
+    let e1 := end_h + 10;
+    let e2 := code.after_edge b e1;
+    let b1 := cells.load b e1;
+    let b2 := cells.load b e2;
+    match try_pair b h e1 b1 e2 b2 true count values with
+      | 1 -> 1
+      | _ -> try_pair b h e2 b2 e1 b1 false count values
+  )
+
+let try_pair :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b h exit_edge exit_blk body_edge body exit_is_first count values ->
+    match valid_body b h body_edge body exit_blk with
+      | false -> 0
+      | true  -> match find_stride b h body with
+        | 0 -> 0
+        | stride -> match find_preheader b h body 0 count with
+          | 0   -> 0
+          | pre -> finish_match b (pre - 1) h body exit_edge exit_blk
+            (stride - 1) exit_is_first count values
+
+let finish_match :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b pre h body exit_edge exit_blk stride exit_is_first count values -> (
+    let clone_ex := match cells.load b (exit_edge + 2) with
+      | 0 -> simple_return b h body exit_blk
+      | _ -> false;
+    let ok := match clone_ex with
+      | true  -> true
+      | false -> 0 < cells.load b (exit_edge + 2);
+    match ok with
+      | false -> 0
+      | true  -> (
+        let (inv_at, inv_v) := find_inv_load b h body;
+        let _ := cells.store b meta_pre    pre;
+        let _ := cells.store b meta_h      h;
+        let _ := cells.store b meta_body   body;
+        let _ := cells.store b meta_exit   exit_blk;
+        let _ := cells.store b meta_stride stride;
+        let _ := cells.store b meta_count  count;
+        let _ := cells.store b meta_values values;
+        let _ := cells.store b meta_exit_1st (bool_u32 exit_is_first);
+        let _ := cells.store b meta_clone_ex (bool_u32 clone_ex);
+        let _ := cells.store4 b meta_inv_load inv_at;
+        let _ := cells.store  b meta_inv_val  inv_v;
+        1
+      )
+  )
+
+// If the header and body have no stores, and the body begins with a
+// loop-invariant load (after any leading literals), return (load_at, load_val).
+let find_inv_load : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b h body -> (
+    let end_h := flow.ending b h;
+    let end_b := flow.ending b body;
+    let (first, first_v) := skip_lits b (flow.start b body + 2) end_b
+      (flow.first_value b body);
+    let op := match first = end_b with
+      | true  -> 0
+      | false -> code.operation b first;
+    match is_load_op op with
+      | false -> (0, 0)
+      | true  -> match has_store_op b (code.after_list b (flow.start b h)) end_h with
+        | true  -> (0, 0)
+        | false -> check_inv_load b h body first first_v end_b
+  )
+
+let check_inv_load : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b h body first first_v end_b -> match has_store_op b first end_b with
+    | true  -> (0, 0)
+    | false -> (
+      let (_, op_at, _) := code.operands_to b first (code.after b first);
+      let addr := cells.load b op_at;
+      let ablk := homes.block b addr;
+      match true with
+        | _ when ablk = h                -> (0, 0)
+        | _ when ablk = body             -> (0, 0)
+        | _ when flow.dominates b ablk h -> (first, first_v)
+        | _                              -> (0, 0)
+    )
+
+let skip_lits : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at stop v -> match at = stop with
+    | true  -> (at, v)
+    | false -> match code.operation b at with
+      | 0 -> skip_lits b (code.after b at) stop (v + code.defined b at)
+      | _ -> (at, v)
+
+let has_store_op : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at = stop with
+    | true  -> false
+    | false -> match is_store_op (code.operation b at) with
+      | true  -> true
+      | false -> has_store_op b (code.after b at) stop
+
+let is_load_op : u32 -> bool :=
+  | op -> match op - 27 < 2 with
+    | true  -> true
+    | false -> op - 40 < 2
+
+let is_store_op : u32 -> bool :=
+  | op -> match op - 33 < 2 with
+    | true  -> true
+    | false -> op - 42 < 2
+
+let simple_return : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h body exit_blk -> match true with
+    | _ when exit_blk = 0    -> false
+    | _ when exit_blk = h    -> false
+    | _ when exit_blk = body -> false
+    | _ when 0 < cells.load b (flow.start b exit_blk) -> false
+    | _ -> (
+      let end_e := flow.ending b exit_blk;
+      match end_e = flow.start b exit_blk + 2 with
+        | false -> false
+        | true  -> code.operation b end_e = 22
+    )
+
+// Body has 0 params, 1 arrival, <= max_loop_ops instructions, at least one
+// memory access, no calls/charges, and ends in `jump ^h(...)`.
+let valid_body : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h body_edge body exit_blk -> match true with
+    | _ when body = 0        -> false
+    | _ when body = h        -> false
+    | _ when body = exit_blk -> false
+    | _ when 0 < cells.load b (body_edge + 2)          -> false
+    | _ when 0 < cells.load b (arms.arrivals body) - 1 -> false
+    | _ when 0 < cells.load b (flow.start b body)      -> false
+    | _ -> (
+      let end_b := flow.ending b body;
+      match code.operation b end_b with
+        | 23 when cells.load b (end_b + 2) = h ->
+          scan_body_ops b (flow.start b body + 2) end_b 0 false
+        | _                                    -> false
+    )
+
+let scan_body_ops : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b at stop count has_mem -> match true with
+    | _ when at = stop            -> has_mem
+    | _ when max_loop_ops < count -> false
+    | _ -> (
+      let op := code.operation b at;
+      match is_allowed_op op with
+        | false -> false
+        | true  -> (
+          let mem := match has_mem with
+            | true  -> true
+            | false -> is_mem_op op;
+          scan_body_ops b (code.after b at) stop (count + 1) mem
+        )
+    )
+
+let is_mem_op : u32 -> bool :=
+  | op -> match is_load_op op with
+    | true  -> true
+    | false -> is_store_op op
+
+let is_allowed_op : u32 -> bool :=
+  | op -> match true with
+    | _ when op = 21 -> false
+    | _ when op = 36 -> false
+    | _ when op = 37 -> false
+    | _ when op = 63 -> false
+    | _              -> true
+
+let count_ops : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop n -> match at = stop with
+    | true  -> n
+    | false -> count_ops b (code.after b at) stop (n + 1)
+
+// Find an induction parameter p_i of `h` whose back-edge value is `p_i + stride`
+// with loop-invariant non-literal `i32` `stride`. Return `stride + 1` or 0.
+let find_stride : bytes -> u32 -> u32 -> u32 :=
+  | b h body -> (
+    let params := cells.load b (flow.start b h);
+    let first  := flow.first_value b h;
+    let end_b  := flow.ending b body;
+    find_stride_param b h body first (end_b + 6) 0 params
+  )
+
+let find_stride_param : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h body first args_at i params -> match i = params with
+    | true  -> 0
+    | false -> (
+      let p   := first + i;
+      let arg := cells.load b (args_at + 2 * i);
+      let s   := stride_of_add b h body p arg;
+      match s with
+        | 0 -> find_stride_param b h body first args_at (i + 1) params
+        | _ -> s
+    )
+
+let stride_of_add : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h body p arg -> (
+    let d := stand.definition b arg;
+    match true with
+      | _ when d = 0             -> 0
+      | _ when 0 < code.type b d -> 0
+      | _ when 0 < code.operation b d - 1 -> 0
+      | _ -> (
+        let x := cells.load b (d + 2);
+        let y := cells.load b (d + 4);
+        match true with
+          | _ when x = p -> check_invariant_stride b h body y
+          | _ when y = p -> check_invariant_stride b h body x
+          | _            -> 0
+      )
+  )
+
+let check_invariant_stride : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h body v -> (
+    let blk := homes.block b v;
+    match true with
+      | _ when stand.is_i32_literal b v -> 0
+      | _ when blk = h                -> 0
+      | _ when blk = body             -> 0
+      | _ when flow.dominates b blk h -> v + 1
+      | _                             -> 0
+  )
+
+// Find the unique preheader block `pre != body` ending in `jump ^h(...)`.
+// Return `pre + 1` or 0.
+let find_preheader : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h body u count -> match u = count with
+    | true  -> 0
+    | false -> match u = body with
+      | true  -> find_preheader b h body (u + 1) count
+      | false -> (
+        let end_u := flow.ending b u;
+        match code.operation b end_u with
+          | 23 when cells.load b (end_u + 2) = h -> u + 1
+          | _ -> find_preheader b h body (u + 1) count
+      )
+
+// Copy existing blocks 0 .. count - 1 verbatim, except replace `pre`'s
+// `jump ^h(args)` with `? stride { 1 -> ^fast_entry, _ -> ^h(args) }`.
+let copy_existing : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b u count has_inv to -> match u = count with
+    | true  -> to
+    | false -> (
+      let pre   := cells.load b meta_pre;
+      let start := flow.start  b u;
+      let end_u := flow.ending b u;
+      let stop  := code.after_ending b end_u;
+      let next  := match u = pre with
+        | false -> pen.copy b start stop to
+        | true  -> emit_pre_switch b start end_u count has_inv to;
+      copy_existing b (u + 1) count has_inv next
+    )
+
+let emit_pre_switch : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b start end_u count has_inv to -> (
+    let stride := cells.load b meta_stride;
+    let h      := cells.load b meta_h;
+    let args_n := cells.load b (end_u + 4);
+    let a_from := end_u + 6;
+    let a_stop := a_from + 2 * args_n;
+    let head   := pen.copy b start end_u to
+      |> pen.cell b 24
+      |> pen.cell b stride
+      |> pen.cell b 1
+      |> pen.word b 1
+      |> pen.cell b count;
+    let arm1 := match has_inv with
+      | true  -> pen.cell b 0 head
+      | false -> pen.cell b args_n head |> pen.copy b a_from a_stop;
+    pen.cell b h arm1 |> pen.cell b args_n |> pen.copy b a_from a_stop
+  )
+
+let init_identity : bytes -> u32 -> u32 -> u32 :=
+  | b i values -> match i = values with
+    | true  -> 0
+    | false -> (
+      let _ := cells.store b (val_map_at + 2 * i) i;
+      init_identity b (i + 1) values
+    )
+
+// Unhoisted path: ^fast_h (count), ^fast_body (count + 1), optional ^fast_exit.
+let emit_fast_loop : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b count values clone_ex to -> (
+    let h        := cells.load b meta_h;
+    let body     := cells.load b meta_body;
+    let exit_blk := cells.load b meta_exit;
+    let stride   := cells.load b meta_stride;
+    let exit_t   := match clone_ex with
+      | true  -> count + 2
+      | false -> exit_blk;
+    let (t1, v1) := emit_fast_head b h (count + 1) exit_t to values;
+    let (t2, _)  := emit_fast_body b body count stride 0 0 t1 v1;
+    match clone_ex with
+      | false -> t2
+      | true  -> emit_fast_exit b exit_blk t2
+  )
+
+// Guarded-hoist path:
+//   count + 0: ^fast_guard (clones ^h with preheader args; exit -> exit_0)
+//   count + 1: ^fast_pre   (runs hoisted inv_load; -> fast_h(e_0..))
+//   count + 2: ^fast_h
+//   count + 3: ^fast_body  (skips inv_load, uses hoisted value, stride -> 1)
+//   count + 4: ^fast_exit_0 (only if clone_ex)
+//   count + 5: ^fast_exit   (only if clone_ex)
+let emit_guarded_fast : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b count values clone_ex to -> (
+    let pre      := cells.load  b meta_pre;
+    let h        := cells.load  b meta_h;
+    let body     := cells.load  b meta_body;
+    let exit_blk := cells.load  b meta_exit;
+    let stride   := cells.load  b meta_stride;
+    let inv_at   := cells.load4 b meta_inv_load;
+    let inv_v    := cells.load  b meta_inv_val;
+    let end_pre  := flow.ending b pre;
+    let ex0_t    := match clone_ex with
+      | true  -> count + 4
+      | false -> exit_blk;
+    let ex1_t := match clone_ex with
+      | true  -> count + 5
+      | false -> exit_blk;
+    let (g_to, v_base) := emit_guard_block b h end_pre ex0_t (count + 1) to values;
+    let args_n := cells.load b (end_pre + 4);
+    let a_from := end_pre + 6;
+    let a_stop := a_from + 2 * args_n;
+    let p_to   := pen.cell b 0 g_to
+      |> pen.copy b inv_at (code.after b inv_at)
+      |> pen.cell b 23
+      |> pen.cell b (count + 2)
+      |> pen.cell b args_n
+      |> pen.copy b a_from a_stop;
+    let h_v_start := v_base + 1;
+    let (t1, v1)  := emit_fast_head b h (count + 3) ex1_t p_to h_v_start;
+    let (t2, _)   := emit_fast_body b body (count + 2) stride inv_v v_base t1 v1;
+    match clone_ex with
+      | false -> t2
+      | true  -> (
+        let t3 := emit_guard_exit_blk b h end_pre exit_blk h_v_start t2;
+        emit_fast_exit b exit_blk t3
+      )
+  )
+
+let emit_guard_block :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b h end_pre ex0_t pre_t to v -> (
+    let list   := flow.start b h;
+    let params := cells.load b list;
+    let first  := flow.first_value b h;
+    let end_h  := flow.ending b h;
+    let _      := map_pre_args b first (end_pre + 6) 0 params;
+    let p_to   := pen.cell b 0 to;
+    let (i_to, next_v) := emit_insns b (code.after_list b list) end_h
+      (first + params) p_to v;
+    let key_v := cells.load b (val_map_at + 2 * cells.load b (end_h + 2));
+    let k     := cells.load4 b (end_h + 6);
+    let e1    := end_h + 10;
+    let e2    := code.after_edge b e1;
+    let sw_to := pen.cell b 24 i_to |> pen.cell b key_v |> pen.cell b 1
+      |> pen.word b k;
+    let fin_to := match cells.load b meta_exit_1st = 1 with
+      | true  -> emit_edge_to b e1 ex0_t sw_to |> pen.cell b pre_t |> pen.cell b 0
+      | false -> pen.cell b pre_t sw_to |> pen.cell b 0 |> emit_edge_to b e2 ex0_t;
+    (fin_to, next_v)
+  )
+
+let emit_guard_exit_blk : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h end_pre exit_blk h_v_start to -> (
+    let first  := flow.first_value b h;
+    let params := cells.load b (flow.start b h);
+    let end_e  := flow.ending b exit_blk;
+    let _      := map_pre_args b first (end_pre + 6) 0 params;
+    let res    := pen.cell b 0 to
+      |> pen.copy b end_e (end_e + 4)
+      |> remap_range b (end_e + 4) (code.after_ending b end_e);
+    let _ := map_seq b first params h_v_start;
+    res
+  )
+
+let map_pre_args : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first args_at i params -> match i = params with
+    | true  -> 0
+    | false -> (
+      let _ := cells.store b (val_map_at + 2 * (first + i))
+        (cells.load b (args_at + 2 * i));
+      map_pre_args b first args_at (i + 1) params
+    )
+
+let emit_fast_head : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b h body_t exit_t to v -> (
+    let list   := flow.start b h;
+    let params := cells.load b list;
+    let first  := flow.first_value b h;
+    let end_h  := flow.ending b h;
+    let p_to   := pen.copy b list (code.after_list b list) to;
+    let _      := map_seq b first params v;
+    let (i_to, next_v) := emit_insns b (code.after_list b list) end_h
+      (first + params) p_to (v + params);
+    let key_v := cells.load b (val_map_at + 2 * cells.load b (end_h + 2));
+    let k     := cells.load4 b (end_h + 6);
+    let e1    := end_h + 10;
+    let e2    := code.after_edge b e1;
+    let sw_to := pen.cell b 24 i_to |> pen.cell b key_v |> pen.cell b 1
+      |> pen.word b k;
+    let fin_to := match cells.load b meta_exit_1st = 1 with
+      | true  -> emit_edge_to b e1 exit_t sw_to |> emit_edge_to b e2 body_t
+      | false -> emit_edge_to b e1 body_t sw_to |> emit_edge_to b e2 exit_t;
+    (fin_to, next_v)
+  )
+
+let emit_fast_body :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b body head_t stride inv_v v_base to v -> (
+    let first  := flow.first_value b body;
+    let start  := flow.start b body + 2;
+    let end_b  := flow.ending b body;
+    let p_to   := pen.cell b 0 to |> pen.number b 0 1;
+    let _      := cells.store b (val_map_at + 2 * stride) v;
+    let inv_at := match v_base with
+      | 0 -> 0
+      | _ -> (
+        let _ := cells.store b (val_map_at + 2 * inv_v) v_base;
+        cells.load4 b meta_inv_load
+      );
+    let (i_to, next_v) := emit_insns_skip b start end_b first inv_at p_to (v + 1);
+    let fin_to := pen.cell b 23 i_to |> emit_edge_to b (end_b + 2) head_t;
+    (fin_to, next_v)
+  )
+
+let emit_fast_exit : bytes -> u32 -> u32 -> u32 :=
+  | b exit_blk to -> (
+    let end_e := flow.ending b exit_blk;
+    pen.cell b 0 to
+      |> pen.copy b end_e (end_e + 4)
+      |> remap_range b (end_e + 4) (code.after_ending b end_e)
+  )
+
+let emit_edge_to : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b edge_at tgt to -> (
+    let count := cells.load b (edge_at + 2);
+    pen.cell b tgt to |> pen.cell b count
+      |> remap_range b (edge_at + 4) (edge_at + 4 + 2 * count)
+  )
+
+let emit_insns : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at stop orig_v to v -> emit_insns_skip b at stop orig_v 0 to v
+
+let emit_insns_skip :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at stop orig_v skip_at to v -> match at = stop with
+    | true  -> (to, v)
+    | false -> (
+      let next  := code.after   b at;
+      let count := code.defined b at;
+      match at = skip_at with
+        | true  -> emit_insns_skip b next stop (orig_v + count) skip_at to v
+        | false -> (
+          let _ := map_seq b orig_v count v;
+          let (single, first, end_op) := code.operands_to b at next;
+          let i_to := match single with
+            | 0 -> pen.copy b at first to
+              |> remap_range b first end_op
+              |> pen.copy b end_op next
+            | _ -> pen.copy b at single to
+              |> pen.cell b (cells.load b (val_map_at + 2 * cells.load b single))
+              |> pen.copy b (single + 2) first
+              |> remap_range b first end_op;
+          emit_insns_skip b next stop (orig_v + count) skip_at i_to (v + count)
+        )
+    )
+
+let remap_range : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop to -> match at = stop with
+    | true  -> to
+    | false -> pen.cell b (cells.load b (val_map_at + 2 * cells.load b at)) to
+      |> remap_range b (at + 2) stop
+
+let map_seq : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b orig count cur_v -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.store b (val_map_at + 2 * orig) cur_v;
+      map_seq b (orig + 1) (count - 1) (cur_v + 1)
+    )
+
+let bool_u32 : bool -> u32 :=
+  | x -> match x with
+    | true  -> 1
+    | false -> 0
