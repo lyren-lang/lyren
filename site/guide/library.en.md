@@ -22,7 +22,9 @@ When absence needs an explanation, [result.from_option](https://github.com/lyren
 
 ```lyren full
 let env.core.(
-  effect.(log),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc),
   result.(err, ok),
   text.(str),
 )
@@ -31,7 +33,7 @@ let env.std.(io.(println), parse, text)
 let main :=
   | () -> text.split "," told () "80, 8080, 80a, 65536,"
 
-let told : () -> str -> () / log :=
+let told : () -> str -> () / log, alloc, fail oom :=
   | _ part -> (
     let port := text.trim part;
     match parse.natural 65535 port with

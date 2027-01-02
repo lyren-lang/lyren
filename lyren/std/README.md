@@ -4,8 +4,9 @@ A program names the modules that it uses and gives values from one to the next:
 
 ```lyren full
 let env.core.(
-  effect.(log),
-  mem.(ref),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
   text.(string),
 )
 let env.std.(encoding.csv, fmt, io.(println), list, list.(cons, list))
@@ -19,7 +20,7 @@ let cups := """
   "oolong, cold",12
   """
 
-let shown : ref (list string) -> () / log :=
+let shown : ref (list string) -> () / log, alloc, fail oom :=
   | cons (tea, cons (count, _)) ->
     println "${fmt.left 14 "${tea}"}${fmt.right 4 "${count}"}"
   | _                           -> ()

@@ -37,7 +37,7 @@ let main : () -> string / alloc, fail oom :=
       | _                                               -> "invalid example"
   )
 
-let meeting : ref zone.rules -> time.local -> string :=
+let meeting : ref zone.rules -> time.local -> string / alloc, fail oom :=
   | rules wall -> match wall |> zone.resolve zone.compatible rules with
     | ok z  -> time.show z.instant
     | err _ -> "no meeting"

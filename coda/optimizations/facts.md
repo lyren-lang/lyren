@@ -330,7 +330,7 @@ let positive : u32 -> u32 / fail :=
 
 let main : () -> u32 :=
   | () ->
-    with attempt
+    let _ := with attempt
       positive 0
     7
 ```
