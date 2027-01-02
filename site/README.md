@@ -188,8 +188,9 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
   NUL in a diagnostic before writing any part of it.
 - [editor.lyr](core/editor.lyr) decodes reader phases and events, routes edits,
   queued runs and worker replies, and supplies the phase byte and command text
-  in Full. [reader_state.lyr](tools/reader_state.lyr) writes the S0 stream and
-  rejects invalid requests before sending any bytes. Check the wire format
+  in Full. Dirty queries distinguish clean, unsaved and invalid states. The
+  reader checks the end of the frame before sending any bytes for a query,
+  action or worker reply. Check the wire format
   with [reader_spec.lyr](tests/reader_spec.lyr).
 - Type notes use `// ^?` on its own line with spaces counting UTF-8 bytes (see
   [functions](guide/functions.en.md)). [Listing tokens](core/listing_tokens.lyr)
