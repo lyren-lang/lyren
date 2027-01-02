@@ -515,11 +515,13 @@ for both a `new` type and a record.
 
 For `p |> enter`, [named_stage](lent_owners.lyr) forms the same call
 before planning local cleanup. The call still records that the input
-runs first. In `p |> enter {a := payload}`, the call takes the stage's
-head and type arguments. Its old slot becomes an empty group because
-[check_owner_sites](destructors.lyr) scans the whole arena and would
-otherwise see a second call of the factory. A stage with a value
-argument stays on the ordinary pipeline path.
+runs first. In `p |> (enter) {a := payload}` the call takes the name
+from inside the parentheses and the type arguments from outside.
+The vacated stage and each pair of parentheses become empty groups.
+Otherwise [check_owner_sites](destructors.lyr), which scans the whole
+arena, would see an extra use of the factory. A local that could hide
+the declaration, a stage with a value argument and a grouped call
+such as `p |> (f x)` stay on the ordinary pipeline path.
 
 Cancelling at the first pause after `enter` runs the stream destructor
 before the payload in its buffer. Once the buffer moves to a later binding, that
