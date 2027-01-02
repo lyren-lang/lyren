@@ -49,7 +49,7 @@ bash .x/join.sh "$C"/{layout_wide,lexer,modules,image,signatures,expressions}.ly
 chmod 700 "$D/run/c0-wide"
 
 bash .x/join.sh "$N"/{process,host_process}.lyr "$H/host.lyr" \
-    tests/compiler/{core,memory,native/cases,folding/cases}.lyr \
+    tests/compiler/{core,memory,native/{texts,programs,cases},folding/cases}.lyr \
     "$T"/{cases,executions,sequences,profiles,observe,replay}.lyr > "$D/replay.lyr"
 "$D/bind" < "$D/replay.lyr" > "$D/replay.lrp"
 "$D/link" < "$D/replay.lrp" > "$D/replay"
