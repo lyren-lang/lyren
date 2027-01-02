@@ -3,6 +3,13 @@
 Build the [standalone target](../.config.lyr) with
 `lyr build //compiler:specialize --profile release`.
 
+The [native replay](../../../.x/standalone.lyr) builds the specializer,
+the rejection cases and the function entry with the single-file compiler.
+Its [ELF writer](../backends/native/linux_x64.lyr) reserves 64 bytes per
+instruction below the data segment. Keeping [load32](arena.lyr) as a call
+lets all three fit. The replay compares the specialized programs with their
+handwritten counterparts and checks all 65,536 byte pairs.
+
 [The standalone entry](specialize_main.lyr) reads a [dependent unit](README.md)
 on stdin and writes a complete S0 program on stdout. Its root must be named
 `main` and have type `u32 -> u32` after conversion and erasure of written
