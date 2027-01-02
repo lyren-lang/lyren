@@ -250,7 +250,7 @@ failed with "too large"`):
 | Depth | 120 minus `ceil(max_value_levels / 2)` (64 value levels max; direct `cons (n, box (build (n - 1)))` fits 19 boxes, `let rest := ...` fits 31) |
 | Resolutions | 1,024 rows shared by defaults, dictionaries, lifetime ends and field captures |
 
-Both filters use 15 MiB, including a 13,304,224-byte run arena and 2,052,608 bytes
+Both filters use 32 MiB, including a 13,304,224-byte run arena and 2,052,608 bytes
 through the last syntax node. The evaluator reserves another 262,080 bytes for its
 [literal index](floats.lyr). The observer keeps about 240,000 bytes for output text.
 Hash-bucket name
@@ -292,13 +292,13 @@ source byte, lending walk node, 8 value-walk pairs, half of `mem.replace`/`mem.s
 [layout query](../elaborate/layouts.md#layout-queries) step, and
 float/[wide](operators.md#wide-numbers) op.
 
-B0 fuel is 75 billion records (15 MiB): plain call step ~29,000 records;
+B0 fuel is 160 billion records (32 MiB): plain call step ~29,000 records;
 owning-vec/record step up to 36,300; unit read ~18,000/node (nodes past 32,760 charge as
 steps); trace write 230/byte up to 14 MB (past 1,880,000 steps, charges 1 step per 128
 trace bytes, then per 40 bytes past 8 MiB). Margins:
-[call_budget.lyr](../../tests/compiler/execution/cases/call_budget.lyr) 22% left
+[call_budget.lyr](../../tests/compiler/execution/cases/call_budget.lyr) about half left
 ([fuel.lyr](../../tests/compiler/execution/fuel.lyr) fails `< 3%`);
-[trace_budget.lyr](../../tests/compiler/execution/cases/trace_budget.lyr) (10 MB) ~17%
+[trace_budget.lyr](../../tests/compiler/execution/cases/trace_budget.lyr) (10 MB) ~60%
 left; full budget ~1 s on `darwin-01`. A 100,000-turn loop completes at `<= 20`
 steps/turn (30 steps/turn hits limit at 66,000 turns).
 
