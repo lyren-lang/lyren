@@ -55,6 +55,9 @@ that takes the owner into its own cleanup scope. A local function with the
 same name cannot stand in for either one. The checker keeps the ordinary
 usage errors for a second move and an unused payload.
 
+A product pattern gives each linear part to its own name. An owner with a
+destructor in such a part has no plan yet and stays unsupported.
+
 ## Return and branch
 
 [owned_locals.lyr](owned_locals.lyr) recognizes a unary function with a
