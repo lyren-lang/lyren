@@ -209,8 +209,9 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
   their Full dependencies before the S0 entry points run.
 - [chapter_catalog.lyr](core/chapter_catalog.lyr) maps 0–11 to
   [Worker chapters](guide/index.json) and the rest to [static pages](guide/static.json).
-  Both use the same
-  [Full labels](core/chapter_labels.lyr) for search and navigation. Bit 5 selects
+  The generator and navigation read slugs directly from this Full catalog.
+  Navigation and search share the [Full labels](core/chapter_labels.lyr).
+  Bit 5 selects
   Japanese for 0–30. Commands 64/65 use [Full chapter search](core/chapter_search.lyr).
   It matches the title and slug separated by one space, or the topic list
   with a trailing space. The response follows the eleven navigation sections
