@@ -253,11 +253,7 @@ establish target index width. [Construction](../ownership/text/construction.lyr)
 checks what happens when interpolation cannot obtain storage.
 
 Compare [body lengths](unicode/lines.lyr) and [scanner reads](unicode/line_scan.lyr)
-to the original bytes. Keep RUN.UTF.034, 036 and 063 pending until a single
-CR at EOF survives in `text.lines`, `place.line` and `scan.line` respectively.
-Update the [text](../../../../tests/full/text/blanks.lyr),
-[size](../../../../tests/full/text/sizes.lyr) and
-[place](../../../../tests/full/text/place/) transcripts at that transition.
+to the original bytes.
 The [callback controls](unicode/line_callbacks.lyr) also require direct
 `lyr exec --native` runs for [#7765](https://github.com/lyren-lang/lyren/issues/7765).
 The corpus and CLI have different native entry points.
