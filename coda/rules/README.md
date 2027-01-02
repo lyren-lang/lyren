@@ -118,6 +118,8 @@ immediate. Its carry condition is `negative_carry` in [shorter.lyr](shorter.lyr)
 - The [ranges](../graph/bounds.md) (S7, S12) of the operations other than `shr_s`.
 - The other operations of [wide.lyr](../graph/wide.lyr) and those of
   [helpers.lyr](../graph/helpers.lyr).
+- More rules on division. [Fourteen families of laws](https://arxiv.org/abs/2612.09449) for
+  all four roundings are a list to compare with.
 - The [four bytes per turn](../graph/reduction.md#four-bytes-per-turn), which need a
   memory.
 - Rules on control flow and checks (C, K). They need a meaning for a

@@ -272,7 +272,7 @@ merge uncalled given fold dead line uncalled line loads fold hoist dead line
 
 The words behind `merge uncalled` are [one more round](late_round.md) over what the others made known.
 
-For x86-64 and aarch64, `aside_x64` or `aside_a64` comes last, since `inputs` takes the new inputs away again.
+For x86-64 and aarch64, `aside_x64` or `aside_a64` comes behind all of these, since `inputs` takes the new inputs away again. `near_x64` or `near_a64` is the last one, since it [counts the values](lifetimes.md) that the others leave.
 
 Exit `1` errors: `D...`/`P...`/`G...`, `malformed request` (bad mode/prefix, `write`/`report` after [`memo`](memo.md); [`wide`](groups.md#a-wide-request) and `core` may precede any mode), `unknown pass`, `unsupported size`. `optimize` requests 15 MiB (more via `wide`), supports incremental [memo logs](memo.md) and parallel [crew](crew.md). Other builds of it list [where instructions come from](origins.md) and [why a pass left something as it is](decisions.md).
 

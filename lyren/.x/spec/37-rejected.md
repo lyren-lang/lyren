@@ -105,3 +105,86 @@ value. Neither example establishes an implicit change from `option t` to
 `t` for an existing name. A pattern such as `some x` binds the payload
 explicitly. A proposal to reuse the original name should explain when a
 write invalidates the fact and which value remains available if a guard fails.
+
+## ALT010 · Loans of some fields in a type
+
+**Covered.** [View types](https://arxiv.org/abs/2611.20576) let a reference name the
+fields that it may touch, so that a method takes the whole record and leaves the other
+fields free. Here a function takes the fields themselves, and its signature says so:
+
+```lyren full
+let env.core.(
+  effect.(state),
+  mem.(mut, ref),
+  num.(u32),
+)
+
+let counters := (
+  hits   : u32,
+  misses : u32,
+  name   : u32,
+)
+
+let note : mut u32 -> ref u32 -> () / state :=
+  | hits name -> (
+    hits := hits + name;
+    ()
+  )
+
+let main :=
+  | () -> (
+    let c    := mut (counters (hits := 1, misses := 2, name := 3));
+    let kept := ref c.misses;
+    note (mut c.hits) (ref c.name);
+    c.hits * 10 + kept
+  )
+```
+
+`main` is `42`, and `note (mut c.misses)` is rejected while `kept` is in use. A second
+kind of reference would say the same in the type of the record, and each new field
+would raise the question which views have it.
+
+## ALT011 · States of a resource as a feature of their own
+
+**Covered.** [Revocable capabilities](https://doi.org/10.1145/3808323) track whether a
+resource is open or closed. An owner with an index in its type does that already, since
+the step to the next state moves it:
+
+```lyren full
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, box),
+  num.(u32),
+  universe.(type),
+)
+
+let opened := (
+  | is_open
+)
+
+let closed := (
+  | is_closed
+)
+
+let file :=
+  | (s : type) -> (
+    | fd (box u32)
+  )
+
+let start : u32 -> file closed / alloc, fail oom :=
+  | n -> fd (box n)
+
+let open : file closed -> file opened / alloc, fail oom :=
+  | (fd (box n)) -> fd (box (n + 1))
+
+let close : file opened -> u32 :=
+  | (fd (box n)) -> n
+
+let main : () -> u32 / alloc, fail oom :=
+  | () -> close (open (start 3))
+```
+
+`close (start 3)` is rejected for the index, and a second `close` of one file as a use
+after a move. A `linear` payload would add that somebody has to close it. The checker
+still answers `unsupported generic` for one in a sum with a parameter.
