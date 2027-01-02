@@ -111,7 +111,7 @@ lyr check --dependent --export - tests/dependent/library/range.lyr
 
 ## Laws of numbers
 
-[numbers.lyr](numbers.lyr) proves inductive `nat` laws (the dependent checker [sums linear inequalities](../../compiler/dependent/numbers.md) automatically; import constructors explicitly, e.g., `let env.std.proof.numbers.(compare, compared, high, low)`; private helpers like `next_quotient` stay unexported). See [pages.lyr](../../../tests/dependent/library/pages.lyr) for `cut_twice`.
+[numbers.lyr](numbers.lyr) proves inductive `nat` laws (the dependent checker [sums linear inequalities](../../compiler/dependent/numbers.md) automatically; import constructors explicitly, e.g., `let env.std.proof.numbers.(compare, compared, greater, not_greater)`; private helpers like `next_quotient` stay unexported). See [pages.lyr](../../../tests/dependent/library/pages.lyr) for `cut_twice`. `not_greater` and `greater` had the names `low` and `high` before clauses had patterns. [compared.lyr](../../../tests/dependent/library/compared.lyr) takes inputs with these names, and [old_compared.lyr](../../../tests/dependent/library/old_compared.lyr) is what an old import reports.
 
 | Name | Result |
 | --- | --- |
