@@ -7,6 +7,62 @@ let env.std.io.print
 let env.std.text.ascii
 let env.std.text.scan
 
+let input_limit   := 81919
+
+let lookahead     := 4
+
+let end_of_input  := 4294967295
+
+let reject_status := 256
+
+let lf            := 10
+
+let cr            := 13
+
+let crlf_width    := 2
+
+let space         := 32
+
+let bang          := 33
+
+let quote         := 34
+
+let ampersand     := 38
+
+let prime         := 39
+
+let left_paren    := 40
+
+let right_paren   := 41
+
+let dash          := 45
+
+let slash         := 47
+
+let colon         := 58
+
+let less_than     := 60
+
+let equal_sign    := 61
+
+let greater_than  := 62
+
+let left_bracket  := 91
+
+let backslash     := 92
+
+let right_bracket := 93
+
+let underscore    := 95
+
+let left_brace    := 123
+
+let clause_bar    := 124
+
+let right_brace   := 125
+
+let ascii_max     := 127
+
 // Only consecutive, left-aligned doc lines attach to a top-level let.
 let documentation := (
   | absent
@@ -15,24 +71,30 @@ let documentation := (
 
 let main : u32 -> u32 :=
   | _ -> (
-    let b   := alloc 81923;
+    let b   := alloc (input_limit + lookahead);
     let end := collect b 0;
-    let _   := put (b, end, 0);
-    let _   := put (b, end + 1, 0);
-    let _   := put (b, end + 2, 0);
-    let _   := put (b, end + 3, 0);
+    let _   := pad b end lookahead;
     let _   := print.text "<!doctype html>\n<meta charset=utf-8>\n";
     let _   := print.text "<title>Lyren API</title>\n<main><h1>Lyren API</h1>\n";
     sections (b, 0, absent)
   )
 
+// A marker or a let keyword needs three bytes and its following byte.
+let pad : bytes -> u32 -> u32 -> u32 :=
+  | b i left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (b, i, 0);
+      pad b (i + 1) (left - 1)
+    )
+
 let collect : bytes -> u32 -> u32 :=
   | b i -> (
     let x := read 0;
     match x with
-      | 4294967295       -> i
-      | 0                -> reject "NUL in documentation input.\n"
-      | _ when i = 81919 -> reject "Documentation input exceeds 81919 bytes.\n"
+      | _ when x = end_of_input -> i
+      | 0 -> reject "NUL in documentation input.\n"
+      | _ when i = input_limit -> reject "Documentation input exceeds 81919 bytes.\n"
       | _ -> (
         let _ := put (b, i, x);
         collect b (i + 1)
@@ -42,10 +104,10 @@ let collect : bytes -> u32 -> u32 :=
 let reject : bytes -> u32 :=
   | reason -> (
     let _ := print.text reason;
-    write 256
+    write reject_status
   )
 
-let line_end := scan.until_any 0 10 13
+let line_end := scan.until_any 0 lf cr
 
 // What a line is to the documentation.
 let line := (
@@ -75,8 +137,10 @@ let sections : (bytes, u32, documentation) -> u32 :=
 let next_line : bytes -> u32 -> u32 :=
   | b end -> match get (b, end) with
     | 0 -> end
-    | 13 when get (b, end + 1) = 10 -> end + 2
-    | _                             -> end + 1
+    | x when x = cr -> match get (b, end + 1) = lf with
+      | true  -> end + crlf_width
+      | false -> end + 1
+    | _             -> end + 1
 
 let line_at : bytes -> u32 -> line :=
   | b i -> match i with
@@ -84,22 +148,39 @@ let line_at : bytes -> u32 -> line :=
     | _ when declaration b i -> top_level
     | _                      -> other
 
-// The input has four zero bytes of lookahead.
+let marker_width  := 3
+
+let keyword_width := 3
+
+// A fourth slash starts a divider.
 let marker : bytes -> u32 -> bool :=
-  | b i -> match get (b, i) with
-    | 47 when get (b, i + 1) = 47 -> match get (b, i + 2) with
-      | 47 -> match get (b, i + 3) with
-        | 47 -> false
-        | _  -> true
-      | _  -> false
-    | _                           -> false
+  | b i -> match starts_comment (get (b, i)) b i with
+    | false -> false
+    | true  -> match get (b, i + marker_width - 1) = slash with
+      | false -> false
+      | true  -> match get (b, i + marker_width) with
+        | x when x = slash -> false
+        | _                -> true
+
+let starts_comment : u32 -> bytes -> u32 -> bool :=
+  | x b i -> match x with
+    | _ when x = slash -> get (b, i + 1) = slash
+    | _                -> false
+
+let letter_l := 108
+
+let letter_e := 101
+
+let letter_t := 116
 
 let declaration : bytes -> u32 -> bool :=
-  | b i -> match get (b, i) with
-    | 108 when get (b, i + 1) = 101 -> match get (b, i + 2) with
-      | 116 -> ascii.blank (get (b, i + 3))
-      | _   -> false
-    | _                             -> false
+  | b i -> match get (b, i) = letter_l with
+    | false -> false
+    | true  -> match get (b, i + 1) = letter_e with
+      | false -> false
+      | true  -> match get (b, i + keyword_width - 1) = letter_t with
+        | true  -> ascii.blank (get (b, i + keyword_width))
+        | false -> false
 
 // Where a line stands in the signature that the section shows. A line break
 // goes in front of every line but the first.
@@ -110,18 +191,18 @@ let line_place := (
 
 let section : bytes -> u32 -> u32 -> u32 :=
   | b first at -> (
-    let head  := scan.past_blanks b (at + 3);
+    let head  := scan.past_blanks b (at + keyword_width);
     let start := match get (b, head) with
-      | 123 -> after_scope b (head + 1)
-      | _   -> head;
+      | x when x = left_brace -> after_scope b (head + 1)
+      | _                     -> head;
     let end := name_end b start;
     match end with
       | 0 -> 0
       | _ -> (
         let _ := print.text "<section><h2><code>";
         let _ := match get (b, start) with
-          | 40 -> signature_lines b start end first_line
-          | _  -> escaped b start end;
+          | x when x = left_paren -> signature_lines b start end first_line
+          | _                     -> escaped b start end;
         let _    := print.text "</code></h2><pre><code>";
         let mark := signature_end b end 0;
         let _    := signature_lines b at mark first_line;
@@ -135,20 +216,24 @@ let section : bytes -> u32 -> u32 -> u32 :=
 // Keep the scope in the signature but use the actual name for the title.
 let after_scope : bytes -> u32 -> u32 :=
   | b i -> match get (b, i) with
-    | 0   -> i
-    | 10  -> i
-    | 13  -> i
-    | 125 -> scan.past_blanks b (i + 1)
-    | _   -> after_scope b (i + 1)
+    | 0 -> i
+    | x when line_break x    -> i
+    | x when x = right_brace -> scan.past_blanks b (i + 1)
+    | _                      -> after_scope b (i + 1)
+
+let line_break : u32 -> bool :=
+  | x -> match x with
+    | _ when x = lf -> true
+    | _             -> x = cr
 
 // This is a source view. Keep the bytes of a non-ASCII name together and
 // leave the choice of allowed scalars to the checker.
 let name_end : bytes -> u32 -> u32 :=
   | b start -> match get (b, start) with
-    | 40 -> form_end b (start + 1) 1
-    | 95 -> word_end b (start + 1)
+    | x when x = left_paren -> form_end b (start + 1) 1
+    | x when x = underscore -> word_end b (start + 1)
     | x when ascii.letter x -> word_end b (start + 1)
-    | x when 127 < x        -> word_end b (start + 1)
+    | x when ascii_max < x  -> word_end b (start + 1)
     | _                     -> 0
 
 // A run of primes can close a name.
@@ -156,31 +241,31 @@ let word_end : bytes -> u32 -> u32 :=
   | b i -> (
     let end := scan.past_name b i;
     match get (b, end) with
-      | 39             -> prime_end b (end + 1)
-      | x when 127 < x -> word_end b (end + 1)
-      | _              -> end
+      | x when x = prime     -> prime_end b (end + 1)
+      | x when ascii_max < x -> word_end b (end + 1)
+      | _                    -> end
   )
 
 let prime_end : bytes -> u32 -> u32 :=
   | b i -> match get (b, i) with
-    | 39 -> prime_end b (i + 1)
-    | _  -> i
+    | x when x = prime -> prime_end b (i + 1)
+    | _                -> i
 
 // An operator can close on a line of its own. An unfinished name must
 // not take the next declaration or its documentation with it.
 let form_end : bytes -> u32 -> u32 -> u32 :=
   | b i depth -> match get (b, i) with
-    | 0                 -> 0
-    | 40                -> form_end b (i + 1) (depth + 1)
-    | 41 when depth = 1 -> i + 1
-    | 41                -> form_end b (i + 1) (depth - 1)
-    | 47 when get (b, i + 1) = 47 -> form_end b (line_end b i) depth
+    | 0 -> 0
+    | x when x = left_paren  -> form_end b (i + 1) (depth + 1)
+    | x when x = right_paren -> match depth with
+      | 1 -> i + 1
+      | _ -> form_end b (i + 1) (depth - 1)
+    | x when starts_comment x b i -> form_end b (line_end b i) depth
     | c when line_break c -> (
       let next := next_line b i;
-      match true with
-        | _ when marker b next      -> 0
-        | _ when declaration b next -> 0
-        | _                         -> form_end b next depth
+      match line_at b next with
+        | other -> form_end b next depth
+        | _     -> 0
     )
     | _                   -> form_end b (i + 1) depth
 
@@ -193,10 +278,11 @@ let escaped : bytes -> u32 -> u32 -> u32 :=
     )
 
 let escape_byte : u32 -> u32 :=
-  | 38 -> print.text "&amp;"
-  | 60 -> print.text "&lt;"
-  | 62 -> print.text "&gt;"
-  | x  -> write x
+  | x -> match x with
+    | _ when x = ampersand    -> print.text "&amp;"
+    | _ when x = less_than    -> print.text "&lt;"
+    | _ when x = greater_than -> print.text "&gt;"
+    | _                       -> write x
 
 // Return the offset of the definition mark outside brackets. Without one,
 // return the end of the last line that continues the declaration. Each line is a
@@ -204,38 +290,32 @@ let escape_byte : u32 -> u32 :=
 let signature_end : bytes -> u32 -> u32 -> u32 :=
   | b i depth -> match get (b, i) with
     | 0 -> i
-    | 47 when get (b, i + 1) = 47    -> signature_end b (line_end b i) depth
-    | _ when line_break (get (b, i)) -> match next_line b i with
-      | _ when continues b (next_line b i) -> signature_end b (next_line b i) depth
-      | _                                  -> i
-    | _ when top_assigns b i depth   -> i
-    | _ when top_equals b i depth    -> definition_after b (i + 1) 0 i
-    | 34 -> signature_end b (string_end b (i + 1)) depth
-    | _  -> signature_end b (i + 1) (nested (get (b, i), depth))
-
-let line_break : u32 -> bool :=
-  | 10 -> true
-  | 13 -> true
-  | _  -> false
+    | x when starts_comment x b i -> signature_end b (line_end b i) depth
+    | x when line_break x -> match next_line b i with
+      | next when continues b next -> signature_end b next depth
+      | _                          -> i
+    | _ when top_assigns b i depth -> i
+    | _ when top_equals b i depth  -> definition_after b (i + 1) 0 i
+    | x when x = quote             -> signature_end b (string_end b (i + 1)) depth
+    | x -> signature_end b (i + 1) (nested (x, depth))
 
 // An indented line continues the signature unless it is blank or starts a
 // clause. A line in column one always starts something else.
 let continues : bytes -> u32 -> bool :=
   | b i -> match get (b, i) with
-    | _ when ascii.blank (get (b, i)) -> match get (b, scan.past_blanks b i) with
-      | 0   -> false
-      | 10  -> false
-      | 13  -> false
-      | 124 -> false
-      | _   -> true
-    | _                               -> false
+    | x when ascii.blank x -> match get (b, scan.past_blanks b i) with
+      | 0 -> false
+      | c when line_break c   -> false
+      | c when c = clause_bar -> false
+      | _                     -> true
+    | _                    -> false
 
 // Marks inside brackets belong to the declared type.
 let top_assigns : bytes -> u32 -> u32 -> bool :=
   | b i depth -> match depth with
     | 0 -> match get (b, i) with
-      | 58 -> get (b, i + 1) = 61
-      | _  -> false
+      | x when x = colon -> get (b, i + 1) = equal_sign
+      | _                -> false
     | _ -> false
 
 let top_equals : bytes -> u32 -> u32 -> bool :=
@@ -244,54 +324,53 @@ let top_equals : bytes -> u32 -> u32 -> bool :=
     | _ -> false
 
 let lone_equals : bytes -> u32 -> bool :=
-  | b i -> match get (b, i) with
-    | 61 when comparison (get (b, i - 1)) -> false
-    | 61 -> match get (b, i + 1) with
-      | 61 -> false
-      | 62 -> false
-      | _  -> true
-    | _  -> false
+  | b i -> match get (b, i) = equal_sign with
+    | false -> false
+    | true  -> match get (b, i + 1) with
+      | x when x = equal_sign              -> false
+      | x when x = greater_than            -> false
+      | _ when comparison (get (b, i - 1)) -> false
+      | _                                  -> true
 
 // Comparisons such as ==, <= and != belong to the declared type.
 let comparison : u32 -> bool :=
-  | 33 -> true
-  | 60 -> true
-  | 61 -> true
-  | 62 -> true
-  | _  -> false
+  | x -> match x with
+    | _ when x = bang       -> true
+    | _ when x = less_than  -> true
+    | _ when x = equal_sign -> true
+    | _                     -> x = greater_than
 
 // The next dialect supplies the value with := and forms a path type with =.
 // The earlier draft defines with a lone =. Without a := later on the same
 // line, the lone = starts the definition.
 let definition_after : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i depth equals -> match get (b, i) with
-    | 0  -> equals
-    | 10 -> equals
-    | 13 -> equals
-    | 47 when get (b, i + 1) = 47  -> equals
+    | 0 -> equals
+    | x when line_break x          -> equals
+    | x when starts_comment x b i  -> equals
     | _ when top_assigns b i depth -> i
-    | 34 -> definition_after b (string_end b (i + 1)) depth equals
-    | _  -> definition_after b (i + 1) (nested (get (b, i), depth)) equals
+    | x when x = quote -> definition_after b (string_end b (i + 1)) depth equals
+    | x                -> definition_after b (i + 1) (nested (x, depth)) equals
 
 // An unmatched closing bracket leaves the depth at zero.
 let nested : (u32, u32) -> u32 :=
-  | (x, depth) -> match true with
+  | (x, depth) -> match depth with
     | _ when opening x -> depth + 1
-    | _ when depth = 0 -> 0
+    | 0                -> 0
     | _ when closing x -> depth - 1
     | _                -> depth
 
 let opening : u32 -> bool :=
-  | 40  -> true
-  | 91  -> true
-  | 123 -> true
-  | _   -> false
+  | x -> match x with
+    | _ when x = left_paren   -> true
+    | _ when x = left_bracket -> true
+    | _                       -> x = left_brace
 
 let closing : u32 -> bool :=
-  | 41  -> true
-  | 93  -> true
-  | 125 -> true
-  | _   -> false
+  | x -> match x with
+    | _ when x = right_paren   -> true
+    | _ when x = right_bracket -> true
+    | _                        -> x = right_brace
 
 // Print the signature line by line with its indentation and LF endings.
 // Lines holding only a comment are left out.
@@ -303,7 +382,7 @@ let signature_lines : bytes -> u32 -> u32 -> line_place -> u32 :=
       | _ -> (
         let _ := match place with
           | first_line -> 0
-          | later_line -> write 10;
+          | later_line -> write lf;
         let _ := escaped b i code;
         later_line
       );
@@ -318,23 +397,27 @@ let code_end : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i end last -> match get (b, i) with
     | _ when i = end -> last
     | 0              -> last
-    | 10             -> last
-    | 13             -> last
-    | 47 when get (b, i + 1) = 47 -> last
-    | 34 -> (
+    | x when line_break x         -> last
+    | x when starts_comment x b i -> last
+    | x when x = quote     -> (
       let after := string_end b (i + 1);
       code_end b after end after
     )
-    | _ when ascii.blank (get (b, i)) -> code_end b (i + 1) end last
-    | _                               -> code_end b (i + 1) end (i + 1)
+    | x when ascii.blank x -> code_end b (i + 1) end last
+    | _                    -> code_end b (i + 1) end (i + 1)
+
+let assignment_width := 2
 
 // A definition by clauses with no declared type shows its typed clause
 // heads, which state its inputs and result. Nothing comes between its
 // name and :=.
 let clauses_after : bytes -> u32 -> u32 -> u32 :=
-  | b name_stop mark -> match get (b, mark) with
-    | 58 when scan.past_blanks b name_stop = mark -> clauses b (mark + 2)
-    | _                                           -> 0
+  | b name_stop mark -> match get (b, mark) = colon with
+    | false -> 0
+    | true  -> match mark with
+      | _ when scan.past_blanks b name_stop = mark ->
+        clauses b (mark + assignment_width)
+      | _                                          -> 0
 
 // A clause head goes on below until its arrow closes it.
 let head_state := (
@@ -351,10 +434,10 @@ let clauses : bytes -> u32 -> u32 :=
     let first  := scan.past_blanks b below;
     let inline := scan.past_blanks b rest;
     match get (b, inline) with
-      | 124 -> inline_heads b inline below
+      | x when x = clause_bar -> inline_heads b inline below
       | _ when code_end b rest close rest = rest -> match get (b, first) with
-        | 124 -> clause_heads b below (first - below) 0 closed
-        | _   -> 0
+        | x when x = clause_bar -> clause_heads b below (first - below) 0 closed
+        | _                     -> 0
       | _                                        -> 0
   )
 
@@ -363,6 +446,8 @@ let notation := (
   | annotated
   | bare
 )
+
+let clause_indent := 2
 
 // lyr fmt moves a clause that starts on the line of := to a line of its
 // own, two spaces in, and lays out the later clauses there too. Show its
@@ -375,9 +460,9 @@ let inline_heads : bytes -> u32 -> u32 -> u32 :=
       | annotated -> (
         let _ := print.text "\n  ";
         let _ := escaped b bar (code_end b bar stop bar);
-        clause_heads b below 2 depth state
+        clause_heads b below clause_indent depth state
       )
-      | bare -> clause_heads b below 2 depth closed
+      | bare -> clause_heads b below clause_indent depth closed
   )
 
 // Where a clause head stops on the line from i: at an arrow outside
@@ -388,26 +473,28 @@ let inline_heads : bytes -> u32 -> u32 -> u32 :=
 let head_end : bytes -> u32 -> u32 -> notation -> (u32, u32, head_state, notation) :=
   | b i depth types -> match get (b, i) with
       | 0 -> (i, depth, open, types)
-      | _ when line_break (get (b, i)) -> (i, depth, open, types)
-      | 45 when depth = 0 -> match get (b, i + 1) with
-        | 62 -> (i, depth, closed, types)
-        | _  -> head_end b (i + 1) depth types
-      | 34 -> head_end b (string_end b (i + 1)) depth types
-      | 47 when get (b, i + 1) = 47 -> (line_end b i, depth, open, types)
-      | 58 -> head_end b (i + 1) depth annotated
-      | _  -> head_end b (i + 1) (nested (get (b, i), depth)) types
+      | x when line_break x -> (i, depth, open, types)
+      | x when x = dash     -> match depth with
+        | 0 when get (b, i + 1) = greater_than -> (i, depth, closed, types)
+        | _                                    -> head_end b (i + 1) depth types
+      | x when x = quote    -> head_end b (string_end b (i + 1)) depth types
+      | x when starts_comment x b i -> (line_end b i, depth, open, types)
+      | x when x = colon            -> head_end b (i + 1) depth annotated
+      | x -> head_end b (i + 1) (nested (x, depth)) types
+
+let escape_width := 2
 
 // The index after the quote that closes the string, or where its line ends.
 let string_end : bytes -> u32 -> u32 :=
   | b i -> match get (b, i) with
-    | 0  -> i
-    | 10 -> i
-    | 13 -> i
-    | 34 -> i + 1
-    | 92 when get (b, i + 1) = 0          -> i + 1
-    | 92 when line_break (get (b, i + 1)) -> i + 1
-    | 92 -> string_end b (i + 2)
-    | _  -> string_end b (i + 1)
+    | 0 -> i
+    | x when line_break x  -> i
+    | x when x = quote     -> i + 1
+    | x when x = backslash -> match get (b, i + 1) with
+      | 0 -> i + 1
+      | c when line_break c -> i + 1
+      | _                   -> string_end b (i + escape_width)
+    | _                    -> string_end b (i + 1)
 
 // Print each typed clause head with its indentation, from its bar to its
 // arrow, on as many lines as it takes. Lines of the bodies are skipped, and a
@@ -438,21 +525,22 @@ let shows_head : head_state -> notation -> u32 -> u32 -> u32 -> bool :=
       | closed -> match types with
         | bare -> false
         | annotated -> match bar with
-          | 124 -> left = indent
-          | _   -> false
+          | _ when bar = clause_bar -> left = indent
+          | _                       -> false
 
 let comments : bytes -> u32 -> u32 -> u32 :=
   | b i stop -> (
-    let start := match get (b, i + 3) with
-      | 32 -> i + 4
-      | _  -> i + 3;
+    let body  := i + marker_width;
+    let start := match get (b, body) with
+      | x when x = space -> body + 1
+      | _                -> body;
     let end  := line_end b start;
     let _    := escaped b start end;
     let next := next_line b end;
     match stop - next with
       | 0 -> 0
       | _ -> (
-        let _ := write 10;
+        let _ := write lf;
         comments b next stop
       )
   )
