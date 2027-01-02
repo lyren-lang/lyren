@@ -572,12 +572,11 @@ let path_for_bool : bytes -> bytes -> u32 -> u32 -> bool :=
       )
 
 // decide_bool p runs the decision of the proposition p and gives its tag.
-// The decision is a total pure computation, and a type consumes nothing
-// that it names, so an operand with an effect or one that moves a place is
-// unsupported. It is a computation of its own, like a clause value, so a
-// write to a cell of the code around it counts as an effect. An order of integers or of
-// texts names a proposition too, by chapters 10 and 14. Only decide_bool takes one,
-// since the arms of decide would give a proof of it.
+// A decision is pure. Effects, including a write to an outer cell, are
+// unsupported. It may borrow an outer place exclusively, unlike a guard.
+// A proposition cannot consume an owner, so a move is an ownership error.
+// An order of integers or texts also names a proposition by chapters 10
+// and 14. Only decide_bool takes one since decide would need a proof.
 let synth_decision : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
   | b e argument orders at -> (
     let single := match argument with
@@ -621,12 +620,12 @@ let decide_purely : bytes -> bytes -> u32 -> bool -> u32 :=
       | other_order -> decided_order e texts  at
       | boolean     -> unsupported e missing_expression at
       | faulty      -> 0;
-    let _ := match true with
+    let _ := match body_effects e with
       | _ when elaborate_failed e -> 0
-      | _ when 0 < body_effects e -> unsupported e missing_effect_set at
-      | _ when moved_since e states from from (binding_count e) ->
-        unsupported e missing_expression at
-      | _ -> close_snapshot e states;
+      | 0 -> match moved_since e states from from (binding_count e) with
+        | 0 -> close_snapshot e states
+        | n -> leaves_place e (binding_type e (n - 1)) at
+      | _ -> unsupported e missing_effect_set at;
     let _ := end_effects e saved;
     ty
   )
@@ -650,14 +649,12 @@ let orders_texts : bytes -> bytes -> u32 -> bool :=
       | tests_truth -> false
   )
 
-// Whether a binding of [i, end) has moved since its state was saved.
-let moved_since : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | e row from i end -> match i = end with
-    | true  -> false
-    | false -> (
-      let before := get (e, row + (i - from));
-      match true with
-        | _ when mask_has before state_moved -> moved_since e row from (i + 1) end
-        | _ when mask_has (name_state e i) state_moved -> true
-        | _ -> moved_since e row from (i + 1) end
-    )
+// The first outer binding moved by this decision, counted from one, or zero.
+// A move before the snapshot belongs to the surrounding computation.
+let moved_since : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e row from i end -> match end - i with
+    | 0 -> 0
+    | _ when mask_has (get (e, row + (i - from))) state_moved ->
+      moved_since e row from (i + 1) end
+    | _ when mask_has (name_state e i) state_moved -> i + 1
+    | _                                            -> moved_since e row from (i + 1) end

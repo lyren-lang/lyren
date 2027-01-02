@@ -109,7 +109,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [decided_wide](cases/decided_wide.lyr) | decided | An equality at `u128` runs to `true`. |
 | [decided_mark](cases/decided_mark.lyr) | decided | -1 and 18446744073709551615 at `i128` share their low 64 bits: the run gives `false`. |
 | [decided_numerals](cases/decided_numerals.lyr) | decided | `3 = 3` is true at every type that its operands may have. They take the default. |
-| [decided_moves](cases/decided_moves.lyr) | decided | An operand that consumes `h` is unsupported: a proposition that names an owner does not consume it. |
+| [decided_moves](cases/decided_moves.lyr) | decided | Moving `h` into `close` is an ownership error. A proposition may borrow an owner but cannot consume it. |
 | [decided_effect](cases/decided_effect.lyr) | decided | An operand that logs is unsupported outside a guard. In a guard it is an effect error, see PRF.REL.030. |
 | [decided_cell](cases/decided_cell.lyr) | decided | So is one that writes a cell from outside, since the decision is a computation of its own. |
 | [decided_order](cases/decided_order.lyr) | decided | An order of two integers is a decidable proposition too, and runs to `true`. |
