@@ -18,11 +18,16 @@ let env.std.host.(argument, command, exit, failure, finished, io_error, success)
 let env.std.host.(print, print_error, program, reason)
 let env.std.host.(with_argument, with_environment)
 let env.std.process
-let env.std.text.(cut, ends, lines)
+let env.std.text.(cut, ends, lines, starts)
+
+let task_index : u32 := 2
+
+let first_argument : u32 := task_index + 1
 
 let main : () -> exit / async, io, process, diverge, alloc, fail oom :=
   | () -> match (argument 0, argument 1) with
-    | (some mode, some lyr) -> dispatch (decide_bool (mode = "live")) lyr (word 2)
+    | (some mode, some lyr) ->
+      dispatch (decide_bool (mode = "live")) lyr (word task_index)
     | _                     -> refused "arguments" "it needs a mode and a driver"
 
 // An argument that is not there counts as an empty one.
@@ -34,8 +39,9 @@ let word : u32 -> string / io :=
 let dispatch :
   bool -> ref string -> string -> exit / async, io, process, diverge, alloc, fail oom :=
   | _ lyr first when asks_help (string.view first) -> help lyr
-  | live lyr "build" -> build live lyr (word 3)
+  | live lyr "build" -> build live lyr (word first_argument)
   | live lyr "check" -> check live lyr
+  | _ lyr "precheck" -> precheck lyr
   | _ lyr _          -> run_task lyr
 
 let asks_help : str -> bool :=
@@ -55,7 +61,7 @@ let help : ref string -> exit / async, io, process, alloc, fail oom :=
 let run_task : ref string -> exit / async, io, process, diverge, alloc, fail oom :=
   | lyr ->
     driver lyr "run"
-      |> with_arguments 2
+      |> with_arguments task_index
       |> process.run
       |> left
 
@@ -64,11 +70,11 @@ let build :
   | _ lyr "--dry-run" -> planned lyr named_build
   | _ lyr "--explain" -> planned lyr told_build
   | live lyr _ -> (
-    let _ := match (live, argument 3) with
+    let _ := match (live, argument first_argument) with
       | (true, none) -> tell_total lyr
       | _            -> ();
     driver lyr "build"
-      |> with_arguments 3
+      |> with_arguments first_argument
       |> process.run
       |> left
   )
@@ -126,6 +132,32 @@ let named_build : str -> string / alloc, fail oom :=
 
 let told_build : str -> string / alloc, fail oom :=
   | label -> "  build ${label} using profile dev\n"
+
+// Keep the normal task options for a plan or an explicit worker count.
+// With names, run the shared checks first and stop at the first failed task.
+let precheck :
+  ref string -> exit / async, io, process, diverge, alloc, fail oom :=
+  | lyr -> match argument first_argument with
+    | some flag when starts "-" (string.view flag) -> run_task lyr
+    | _ -> selected lyr "precheck" first_argument
+
+let selected :
+  ref string -> ref string -> u32 ->
+    exit / async, io, process, diverge, alloc, fail oom :=
+  | lyr name next -> match string.view name with
+    | "" -> refused "precheck" "expected a task name"
+    | task when starts "-" task -> refused "precheck" "expected a task name"
+    | _ -> (
+      let step := driver lyr "task"
+        |> with_argument name
+        |> with_argument "--jobs"
+        |> with_argument "1";
+      match process.run step with
+        | ok 0  -> match argument next with
+          | none       -> success
+          | some other -> selected lyr other (next + 1)
+        | ended -> left ended
+    )
 
 // The driver runs the steps of a check side by side and reports them in order.
 let check : bool -> ref string -> exit / async, io, process, diverge, alloc, fail oom :=

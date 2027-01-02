@@ -94,6 +94,18 @@ Check every commit on the branch. A compliant PR title alone is insufficient.
 
    `gh api users/LOGIN --jq .id` prints the ID.
 
+### Before pushing
+
+After [boot](../.x/setup.md), run `./x precheck` from the root of a trusted
+checkout. Add the names of the workspace tasks affected by the change.
+For example, use `./x precheck launcher` for the task runner. It runs the
+built-in lint, width, file length, file order, style and formatting checks,
+then the named tasks, one job at a time. Fix the first failure and rerun.
+Repeat after resolving conflicts. Reboot if packed tools changed.
+
+Use the [CI guide](../.x/ci/README.md#choose-checks-before-pushing) to
+choose tasks and run the affected native suites separately.
+
 ### What CI runs
 
 The [checks](workflows/check.yml) run once for each push to a pull request. They

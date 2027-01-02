@@ -32,6 +32,28 @@ only shows a part of a program with ` ```lyren part `.
 [tables](../../tests/compiler/coda/grad/README.md). No boot has these filters, so they go
 beside a copy of `lyr` that ends with the step.
 
+## Choose checks before pushing
+
+In Bash at the root after `./x boot` on Linux x86-64 or Apple silicon,
+list tasks with `./x`. Preview the shared checks with `./x precheck --dry-run`.
+The [launcher](../tasks.lyr) runs the [precheck group](../../.config.lyr)
+and each additional task with `--jobs 1`. It exits with the first failing
+status. A bare `./x precheck` runs only the shared checks. Pick the affected
+tasks explicitly, including those that read a changed format.
+
+| Change | Example |
+| --- | --- |
+| Task runner | `./x precheck launcher` |
+| Standard library package | `./x precheck std#time` for the time package |
+| Command line and library transcripts | `./x precheck cli_tests library_tests` on Linux |
+
+Numbered compiler suites have their own runner. On Linux, follow
+[the native build](../../tests/compiler/native/README.md#build) and use
+[`--only`](../../tests/compiler/native/README.md#run-chosen-suites) with one
+lane. On a Mac, select the corresponding
+[Darwin suite](../../tests/compiler/darwin/README.md#run-it) by name.
+Record any coverage left to Actions, including Linux-only suites.
+
 ## Keep a run short
 
 The times below are mostly of machines with 32 processors. Since 31 December 2026 the
