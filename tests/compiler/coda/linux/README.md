@@ -80,6 +80,13 @@ handler through four earlier conditional branches and a jump in the padding.
 `even` has exactly enough for Y. `last` spends one unit before the call, so
 the output must end at X.
 
+[updated](../graph/modules/updated.coda) reads words, changes them and writes them
+back, which x86-64 [can do in one instruction](../../../../coda/arch/x64/README.md#updates-in-place).
+Others need two: the result goes to another place or only half of it is written, somebody
+reads the word or the result again, or the word is what a difference takes away. In
+`behind` the value after the sum gets the register of the other operand. An update just
+outside the memory has to trap before the output.
+
 A module `limit EDIT` comes from
 [limits.lyr](../graph/limits.lyr). It is large in one way, and a lowerer has to come to its end
 within its own budget. The largest one, `tests_many`, takes several runs and shows whether

@@ -170,6 +170,27 @@ address so a literal cannot overwrite the address in the scratch register.
 The access keeps its width and bounds check. The result takes the usual
 path through [floats.lyr](floats.lyr) for NaN repair and spills.
 
+### Updates in place
+
+[updates.lyr](updates.lyr) turns a `ld32` or `ld64`, an `add`, `sub`, `and`, `or` or `xor` of
+the word, and the store of the result to the same place into one instruction such as
+`add dword [rsi + 8], 1`. All of this has to hold:
+
+- The sum is the only reader of the word, and the store is the only one of the sum. No
+  register gets either of them.
+- Both accesses have the same width, the same [distance](#distances) and the same address, as one
+  value or as equal literals.
+- Before and after the sum there are at most three instructions each, which only compute
+  words from others. These are emitted first. A load, a store or anything that can trap
+  between the two accesses ends the search.
+- The other operand is a short literal or has a register. No value between the sum and the
+  store may get that register, since the sum can be the last reader of the operand.
+- A `sub` has the word on the left, which is where the processor writes the result.
+
+The store touches the bytes that the load has read, so it cannot trap on its own, and the
+one bounds check or fault is that of the load. The sequence was never atomic, and it has no
+`lock` now either.
+
 ### Large literals
 
 PC-relative loads read float and non-immediate 64-bit word literals from a deduplicated pool [behind the function](behind.lyr) (up to 64 entries; excess fall back to `r11`; zero uses register zeroing). This works at any address including linked binaries and previously saved 2 instructions / 15 bytes per float literal. `feq` literals load into a register first because `cmpsd`/`cmpss` appends an immediate byte after the displacement.
@@ -511,7 +532,7 @@ Variant lists: [x64_linux.files](../../targets/x64_linux.files), [x64_windows.fi
 | [encoder.lyr](encoder.lyr), [locked.lyr](locked.lyr), [branches.lyr](branches.lyr), [lower.lyr](lower.lyr) | Instruction/branch encoding, function/block/edge lowering |
 | [handover.lyr](handover.lyr), [shorts.lyr](shorts.lyr), [loops.lyr](loops.lyr), [dispatch.lyr](dispatch.lyr), [selects.lyr](selects.lyr), [switches.lyr](switches.lyr) | Arguments and results, [short forward branches](#short-branches), [places of loops](#loops), conditional moves, switch dispatch |
 | [forms.lyr](forms.lyr), [compute.lyr](compute.lyr), [conditions.lyr](conditions.lyr), [quotients.lyr](quotients.lyr), [products.lyr](products.lyr), [zeros.lyr](zeros.lyr) | Power-of-two rewrites, ALU/cmp, magic division, `rax`/`rcx`/`rdx` + `mul` fusion, `extend_u` elision |
-| [distances.lyr](distances.lyr), [scales.lyr](scales.lyr), [segments.lyr](segments.lyr), [chains.lyr](chains.lyr), [covers.lyr](covers.lyr), [fused.lyr](fused.lyr), [wide_folds.lyr](wide_folds.lyr) | [Addressing distances](#distances), [scaled sums](#scaled-sums)/rotations, [sums with a carry](#sums-of-long-numbers), [access-covered checks](#checks-that-an-access-makes), load fusion |
+| [distances.lyr](distances.lyr), [scales.lyr](scales.lyr), [segments.lyr](segments.lyr), [chains.lyr](chains.lyr), [covers.lyr](covers.lyr), [fused.lyr](fused.lyr), [updates.lyr](updates.lyr), [wide_folds.lyr](wide_folds.lyr) | [Addressing distances](#distances), [scaled sums](#scaled-sums)/rotations, [sums with a carry](#sums-of-long-numbers), [access-covered checks](#checks-that-an-access-makes), load fusion, [updates in place](#updates-in-place) |
 | [behind.lyr](behind.lyr), [literals.lyr](literals.lyr), [early.lyr](early.lyr) | [Large literals](#large-literals)/NaN repairs/jump tables behind functions; vector literals; loop float literal hoisting (`flt`/`fle`) |
 | [cpu.lyr](cpu.lyr), [joins.lyr](joins.lyr), [vex.lyr](vex.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr), [hashing.lyr](hashing.lyr) | [AVX2](#avx2) detection, `ymm` pairing, VEX, SSE2/float/vector/shuffle lowering |
 | [references.lyr](references.lyr), [atomics.lyr](atomics.lyr), [actions.lyr](actions.lyr), [deferred.lyr](deferred.lyr), [ranges.lyr](ranges.lyr) | Indirect calls, [atomics](#atomic-forms), memory/I/O/check/charge actions, `copy`/`fill` |

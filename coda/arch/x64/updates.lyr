@@ -1,0 +1,205 @@
+// A word that is read, changed and written back to its place, as one instruction.
+//
+//   %3 = load32 %1                add dword [rsi + memory], 1
+//   %4 = add %3, 1:i32
+//   store32 %1, %4
+//
+// The instruction reads and writes the same bytes as the two accesses. The store cannot trap
+// where the load has not, so one check or one fault stands for both, and nothing else
+// happens between them. An access to shared memory that is not atomic is no more than that
+// either. Nobody else may read the word or the result, since no register gets them.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.marks
+
+let env.package.graph.code
+
+let env.package.machine.constants
+
+let env.package.machine.lasts
+
+let env.package.machine.widths.(eight, four, width)
+
+let env.package.arch.encoder
+
+let env.package.arch.values
+
+let env.package.arch.distances
+
+let env.package.arch.compute
+
+let env.package.arch.actions
+
+// The next instruction, the number of values and the end of the code. A count of zero
+// leaves the load to fused.lyr. The store has no value, so the group has one step more.
+let {pub} group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at stop v i to -> match code.operation b at |> words.action_of with
+    | words.load32 -> changed b at stop (v, i) (0, four)  to
+    | words.load64 -> changed b at stop (v, i) (1, eight) to
+    | _            -> (at, 0, to)
+
+let changed :
+  bytes -> u32 -> u32 -> (u32, u32) -> (u32, width) -> u32 -> (u32, u32, u32) :=
+  | b at stop (v, i) (type, many) to -> (
+    let (use, w) := past_words b (code.after b at) stop (v + 1, v) most_between;
+    match changes b use stop type with
+      | false -> (at, 0, to)
+      | true  -> (
+        let (put, next) := past_words b (code.after b use) stop (w + 1, w) most_between;
+        let other := operand b use v;
+        match true with
+          | _ when other = v -> (at, 0, to)
+          | _ when opposite (fits b other type)              -> (at, 0, to)
+          | _ when replaces b other (w + 1) next             -> (at, 0, to)
+          | _ when opposite (writes b at put stop type w)    -> (at, 0, to)
+          // The ordinals of lasts.lyr count from 1.
+          | _ when 0 < lasts.of b v - (i + 1 + w - v)        -> (at, 0, to)
+          | _ when 0 < lasts.of b w - (i + 2 + next - 1 - v) -> (at, 0, to)
+          | _ when is_float b v -> (at, 0, to)
+          | _ when is_float b w -> (at, 0, to)
+          | _ -> (
+            let ready := words_of b (code.after b at) use (v + 1) to
+              |> words_of b (code.after b use) put (w + 1);
+            let (place, from) := actions.reach_at b at many ready;
+            let op := code.operation b use |> words.arithmetic_of;
+            (code.after b put, next - v, change b op type place other from)
+          )
+      )
+  )
+
+let opposite : bool -> bool :=
+  | true  -> false
+  | false -> true
+
+let is_float : bytes -> u32 -> bool :=
+  | b v -> match marks.class_of b v with
+    | marks.general -> false
+    | _             -> true
+
+// The next instruction from a place on that reads x, and the number of its value. What is in
+// front only computes words: it cannot trap and leaves the memory alone, so the accesses may
+// go behind it. Both registers of the address stay until the store.
+let most_between := 3
+
+let past_words : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> (u32, u32) :=
+  | b at stop (v, x) left -> match left with
+    | 0                -> (at, v)
+    | _ when at = stop -> (at, v)
+    | _ -> match passes b at x with
+      | false -> (at, v)
+      | true  -> past_words b (code.after b at) stop (v + 1, x) (left - 1)
+
+let passes : bytes -> u32 -> u32 -> bool :=
+  | b at x -> match code.form b at with
+    | words.literal -> code.type b at < 2
+    | words.single  -> opposite (cells.load b (at + 2) = x)
+    | words.pair    -> match reads b at x with
+      | true  -> false
+      | false -> match code.operation b at |> words.arithmetic_of with
+        | words.add   -> true
+        | words.sub   -> true
+        | words.and   -> true
+        | words.or    -> true
+        | words.xor   -> true
+        | words.shl   -> true
+        | words.shr_u -> true
+        | words.shr_s -> true
+        | _           -> false
+    | _             -> false
+
+let reads : bytes -> u32 -> u32 -> bool :=
+  | b at x -> match cells.load b (at + 2) = x with
+    | true  -> true
+    | false -> cells.load b (at + 4) = x
+
+let words_of : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v to -> match at with
+    | _ when at = stop -> to
+    | _ ->
+      compute.instruction b at v to |> words_of b (code.after b at) stop (v + 1)
+
+// Whether the instruction at a place is one that the processor has for memory too.
+let changes : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop type -> match at with
+    | _ when at = stop                 -> false
+    | _ when 0 < code.type b at - type -> false
+    | _ -> match code.operation b at |> words.arithmetic_of with
+      | words.add -> is_pair b at
+      | words.sub -> is_pair b at
+      | words.and -> is_pair b at
+      | words.or  -> is_pair b at
+      | words.xor -> is_pair b at
+      | _         -> false
+
+let is_pair : bytes -> u32 -> bool :=
+  | b at -> match code.form b at with
+    | words.pair -> true
+    | _          -> false
+
+// The other operand, or v if the instruction does not have v where the memory goes.
+let operand : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    match x = v with
+      | true  -> y
+      | false -> match code.operation b at |> words.arithmetic_of with
+        | words.sub -> v
+        | _         -> x
+  )
+
+// The address can need the register of the lowerer, so the operand has one of its own or
+// stands in the instruction.
+let fits : bytes -> u32 -> u32 -> bool :=
+  | b v type -> match constants.is_known b v with
+    | true  -> values.is_short b type v
+    | false -> values.register b v < 16
+
+// Whether a value from v up to `next` gets the register of the operand. The operand can have
+// its last use in the change, and the values between that and the store are computed first.
+let replaces : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b other v next -> match constants.is_known b other with
+    | true  -> false
+    | false -> match v < next with
+      | false -> false
+      | true  -> match values.register b v = values.register b other with
+        | true  -> true
+        | false -> replaces b other (v + 1) next
+
+// Whether the instruction at `put` writes w to where the one at `at` has read.
+let writes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at put stop type w -> match put with
+    | _ when put = stop -> false
+    | _ when 0 < cells.load b (put + 4) - w -> false
+    | _ -> (
+      let same := match code.operation b put |> words.action_of with
+        | words.store32 -> type = 0
+        | words.store64 -> type = 1
+        | _             -> false;
+      match same with
+        | false -> false
+        | true  -> match distances.of b at = distances.of b put with
+          | false -> false
+          | true  -> same_value b (cells.load b (at + 2)) (cells.load b (put + 2))
+    )
+
+let same_value : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match true with
+    | _ when x = y -> true
+    | _ when opposite (constants.is_known b x)     -> false
+    | _ when opposite (constants.is_known b y)     -> false
+    | _ when constants.low b x = constants.low b y ->
+      constants.high b x = constants.high b y
+    | _                                            -> false
+
+let change :
+  bytes -> words.arithmetic -> u32 -> encoder.place -> u32 -> u32 -> u32 :=
+  | b op type place other to -> match constants.is_known b other with
+    | true  -> encoder.change_number b op type place (constants.low b other) to
+    | false ->
+      encoder.operation_to b op type place (values.register b other) to
