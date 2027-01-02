@@ -102,7 +102,10 @@ on the joined S0 text, matching the workspace [call](../.x/called.awk) and
 after rewriting, with at most 16,384 declarations and 32,768 indexed names.
 The reachability pass rejects multiline strings. Other units stream directly.
 Full modules also pass through parse,
-group, check, settle, and lower tools; any error discards partial output.
+group, check, settle, and lower tools. The group and settle verdicts reuse
+the source buffer while the parse tree and marks stay in separate storage.
+This keeps the [large filtered unit](tests/resolution.lyr) within the join
+arena as modules are added. A failed check discards partial output.
 
 Example: the formatter takes three explicit files and their imports; an absent import
 stops the build (check the first reported path and nearest package declaration). Limits:
