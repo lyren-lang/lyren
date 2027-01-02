@@ -416,10 +416,11 @@ same CPU, CI runs can differ in load and software. Verify a suspected change wit
 [paired measurements](../bench/performance.md) of the same workload.
 
 The packaged HTML also embeds the [Are We Fast Yet?](../bench/awfy/README.md)
-table from 27 December 2026. Select a language for the geometric mean of
-12 Lyren-to-peer median ratios. Only Lyren includes startup in this WSL2
-archive. Three workloads still used software floating point. These historical
-values never enter the CI chart or the list of increases.
+reference table. Select a language for the geometric mean of 12 Lyren-to-peer
+median ratios. The date, timing conditions and table come from the same
+`## Results on …` section. When updating it, keep the conditions in the first
+paragraph as plain text. These historical values never enter the CI chart or
+the list of increases.
 
 ### The look
 

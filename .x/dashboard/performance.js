@@ -287,20 +287,30 @@ function peerPanel(p) {
 // The archive has its own timing boundary and cannot enter the CI time series.
 const awfyLanguages = ['C++','Rust','Go','Zig','MoonBit','Node']
 let awfyTarget = 'Rust'
-function awfyRows() {
+function readAwfy() {
   const archive = document.getElementById('awfy-archive')?.textContent || ''
-  const rows = archive.split('\n').filter(line => line.startsWith('| `'))
+  const [heading, conditions, ...blocks] = archive.trim().split(/\n\s*\n/)
+  const date = heading.match(/^## Results on (.+)$/)?.[1].trim()
+  const header = `| Benchmark | Lyren | ${awfyLanguages.join(' | ')} |`
+  const table = blocks.find(block => block.startsWith(header + '\n'))
+  if (!date || !conditions || !table) return
+  const [,divider,...lines] = table.split('\n')
+  if (!/^\|(?: *:?-{3,}:? *\|){8}$/.test(divider)) return
+  if (!lines.every(line => /^\| `[^`|]+` \|.*\|$/.test(line))) return
+  const rows = lines
     .map(line => line.split('|').slice(1,-1).map(x => x.trim()))
     .map(([name,...times]) => ({name:name.slice(1,-1), times:times.map(Number)}))
   if (rows.length !== 12 || new Set(rows.map(x => x.name)).size !== rows.length ||
       rows.some(x => x.times.length !== 1 + awfyLanguages.length ||
-        x.times.some(t => !Number.isFinite(t) || t <= 0))) return []
-  return rows
+        x.times.some(t => !Number.isFinite(t) || t <= 0))) return
+  return {date, conditions, rows}
 }
+
+const awfy = readAwfy()
 
 function awfyResults() {
   const column = awfyLanguages.indexOf(awfyTarget) + 1
-  const rows = awfyRows()
+  const {rows} = awfy
   const ratios = rows.map(({times}) => times[0] / times[column])
   const mean = Math.exp(ratios.reduce((sum,r) => sum + Math.log(r),0) / ratios.length)
   return `<p>Geometric mean across ${rows.length} workloads
@@ -310,12 +320,12 @@ function awfyResults() {
 }
 
 function awfyPanel() {
-  if (!awfyRows().length) return ''
+  if (!awfy) return ''
   const options = awfyLanguages.map(lang =>
     `<option ${lang === awfyTarget ? 'selected' : ''}>${lang}</option>`)
-  return `<details class="awfy"><summary>Are We Fast Yet? · 12 workloads · Archive · 27 Dec 2026</summary>
-    <p class="hint">WSL2 · Median of five runs. Only Lyren includes process startup.
-    These results predate hardware floating point for cd, mandelbrot and nbody.
+  return `<details class="awfy">
+    <summary>Are We Fast Yet? · ${awfy.rows.length} workloads · Archive · ${esc(awfy.date)}</summary>
+    <p class="hint">${esc(awfy.conditions)}
     Above 1× means Lyren took longer.
     <a class="external" ${away} href="${repo}/blob/main/.x/bench/awfy/README.md">Method</a></p>
     <label>Compare Lyren with <select>${options.join('')}</select></label>
