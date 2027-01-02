@@ -51,6 +51,11 @@ register that is left alone, such as a sum of floats around a helper that only c
 - On the other processors [clobbers.lyr](clobbers.lyr) looks at the graph. A function is free of
   wide registers if it and all that it calls have no float, no vector, no routine and no unknown
   callee. A call of such a function leaves all wide registers alone, and none for words.
+  After [reading](../graph/work.lyr), the last 8,192 bytes of the call slots
+  hold one byte per function. The
+  [simulator](../../tests/compiler/coda/machine/simulate.lyr) checks that
+  even the longest [signature lists](calls_out.lyr) fit before those bytes
+  and that the table fits in the reader's region.
 
 What follows is about the first one:
 
