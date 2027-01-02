@@ -185,6 +185,9 @@ machine integer can wrap there, so its sum gets a fresh index, and so does any o
 call or expression in value position. See
 [TYP.INDEX.132–157](../.x/tests/types/indices/constants.lyr).
 
+The clause that an overload set chooses puts its argument into the result in the same way.
+See [PRF.REL.093–096](../.x/tests/evidence/relations/calls.lyr).
+
 A clause under a type with `(n : nat)` or `(f : nat -> nat)` gets a copy of that type
 with numbers of its own. When it ends, its type gets those of the other one back, and
 then the two are compared. So the number of a run is never the one that a type binds:
