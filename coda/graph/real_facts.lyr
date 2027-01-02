@@ -18,7 +18,24 @@ let env.package.graph.wide_bounds
 
 let env.package.graph.float_keys
 
-// Return 1 if a literal stands for the result from now on.
+let env.package.graph.value_facts
+
+let env.package.graph.regroup
+
+let env.package.graph.exact_cmp
+
+let max_f32_exact := 16777216
+
+let min_f32_exact := 4278190080
+
+let max_f64_high  := 2097152
+
+let min_f64_high  := 4292870144
+
+let sign_bit      := 2147483648
+
+// Return 1 if a literal stands for the result from now on, or if the
+// instruction is marked for integer comparison lowering.
 let {pub} operation : bytes -> u32 -> u32 -> u32 :=
   | b at v -> match code.operation b at with
     | 51 -> compared b at v (equal b at)
@@ -29,14 +46,192 @@ let {pub} operation : bytes -> u32 -> u32 -> u32 :=
 
 // 2 if nobody knows the answer.
 let compared : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b _ v answer -> match answer with
-    | 2 -> notes.define b v 0 1 * 0
+  | b at v answer -> match answer with
+    | 2 -> match exact b at v with
+      | 0 -> notes.define b v 0 1 * 0
+      | _ -> 1
     | _ -> (
       let _ := notes.define b v answer answer;
       match stand.is_original b v with
         | true  -> stand.set_literal b v answer 0
         | false -> 0
     )
+
+let exact : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> match stand.is_original b v with
+    | false -> 0
+    | true  -> match stand.mark_of b at with
+      | 0 -> exact_open b at v
+      | _ -> 0
+
+let exact_open : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let op    := code.operation  b at;
+    let ftype := code.input_type b at;
+    let left  := cells.load b (at + 2);
+    let right := cells.load b (at + 4);
+    let (lk, lx, lw, lf) := exact_cmp.source b ftype left;
+    let (rk, rx, rw, rf) := exact_cmp.source b ftype right;
+    let l_ok := is_exact b lk lx lw lf;
+    let r_ok := is_exact b rk rx rw rf;
+    match true with
+      | _ when l_ok -> match true with
+        | _ when r_ok -> match lw = rw with
+          | false -> 0
+          | true  -> exact_pair b at v lk lx rk rx lw
+        | _ when stand.is_constant b right ->
+          exact_const b at v op false ftype lk lw right
+        | _                                -> 0
+      | _ when r_ok -> match stand.is_constant b left with
+        | true  -> exact_const b at v op true ftype rk rw left
+        | false -> 0
+      | _           -> 0
+  )
+
+let exact_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at v lk lx rk rx w -> (
+    let mark := match lk = rk with
+      | true  -> match lk with
+        | 2 -> regroup.with_exact_s
+        | _ -> regroup.with_exact_u
+      | false -> match lk with
+        | 1 -> mixed_mark b lx rx w
+        | _ -> mixed_mark b rx lx w;
+    match mark with
+      | 0 -> 0
+      | _ -> (
+        let _ := notes.define b v 0 1;
+        let _ := regroup.move_to b at mark;
+        stand.shape b
+      )
+  )
+
+// Unify `from_u u` with `from_s s` when either is provably non-negative.
+let mixed_mark : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b u s w -> match true with
+    | _ when is_nonneg b s w -> regroup.with_exact_u
+    | _ when is_nonneg b u w -> regroup.with_exact_s
+    | _                      -> 0
+
+let is_nonneg : bytes -> u32 -> u32 -> bool :=
+  | b x w -> match w with
+    | 0 -> (
+      let (_, high) := value_facts.interval b x;
+      high < sign_bit
+    )
+    | _ -> (
+      let ((_, _), (_, yh)) := notes.wide b x |> first_of;
+      yh < sign_bit
+    )
+
+let exact_const :
+  bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at v op const_left ftype kind w c -> (
+    let k      := stand.resolve b c;
+    let signed := kind = 2;
+    let lo     := stand.low  b k;
+    let hi     := stand.high b k;
+    match exact_cmp.const_plan op const_left ftype w signed lo hi with
+      | exact_cmp.always answer -> (
+        let _ := notes.define b v answer answer;
+        stand.set_literal b v answer 0
+      )
+      | exact_cmp.compare _     -> (
+        let mark := match signed with
+          | true  -> regroup.with_exact_s
+          | false -> regroup.with_exact_u;
+        let _ := notes.define b v 0 1;
+        let _ := regroup.move_to b at mark;
+        stand.shape b
+      )
+  )
+
+// Whether converting `x` of integer width `w` with `kind` (1=from_u, 2=from_s)
+// into `conv_ftype` (2=f32, 3=f64) is lossless for every runtime value of `x`.
+let is_exact : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b kind x w conv_ftype -> match kind with
+    | 0 -> false
+    | _ -> match w with
+      | 0 -> is_exact_i32 b kind x conv_ftype
+      | _ -> is_exact_i64 b kind x conv_ftype
+
+let is_exact_i32 : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b kind x conv_ftype -> match conv_ftype with
+    | 3 -> true
+    | _ -> (
+      let (low, high) := value_facts.interval b x;
+      match kind with
+        | 1 -> high < max_f32_exact + 1
+        | _ -> is_exact_s32_f32 b x low high
+    )
+
+let is_exact_s32_f32 : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x low high -> match true with
+    | _ when high < max_f32_exact + 1 -> true
+    | _ when min_f32_exact < low + 1  -> true
+    | _                               -> is_small_signed b x
+
+let is_exact_i64 : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b kind x conv_ftype -> (
+    let ((xl, xh), (yl, yh)) := notes.wide b x |> first_of;
+    match conv_ftype with
+      | 3 -> match kind with
+        | 1 -> below_f64_limit yl yh
+        | _ -> is_exact_s64_f64 b x xl xh yl yh
+      | _ -> is_exact_i64_f32 kind xl xh yl yh
+  )
+
+let is_exact_s64_f64 : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x xl xh yl yh -> match true with
+    | _ when below_f64_limit yl yh     -> true
+    | _ when above_f64_neg_limit xl xh -> true
+    | _                                -> is_extended_i32 b x
+
+let is_exact_i64_f32 : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | kind xl xh yl yh -> match kind with
+    | 1 -> match yh with
+      | 0 -> yl < max_f32_exact + 1
+      | _ -> false
+    | _ -> match yh with
+      | 0 when yl < max_f32_exact + 1 -> true
+      | _ when xh = bounds.most       -> min_f32_exact < xl + 1
+      | _                             -> false
+
+let first_of :
+  (((u32, u32), (u32, u32)), ((u32, u32), (u32, u32))) -> ((u32, u32), (u32, u32)) :=
+  | pair -> (
+    let (span, _) := pair;
+    span
+  )
+
+let below_f64_limit : u32 -> u32 -> bool :=
+  | lo hi -> match hi < max_f64_high with
+    | true  -> true
+    | false -> match hi = max_f64_high with
+      | true  -> lo = 0
+      | false -> false
+
+let above_f64_neg_limit : u32 -> u32 -> bool :=
+  | _ hi -> min_f64_high < hi + 1
+
+// Signed right shift of an i32 by >= 8 yields a value in [-2^23, 2^23 - 1],
+// which is always exact in binary32 (covers i8/i16 sign-extension).
+let is_small_signed : bytes -> u32 -> bool :=
+  | b x -> match stand.definition b x with
+    | 0  -> false
+    | at -> match cells.load b at with
+      | 13 -> (
+        let shift := cells.load b (at + 4) |> stand.resolve b;
+        match stand.meaning_of shift with
+          | stand.known       -> 7 < stand.low b shift % 32
+          | stand.other_value -> false
+      )
+      | _  -> false
+
+let is_extended_i32 : bytes -> u32 -> bool :=
+  | b x -> match stand.definition b x with
+    | 0  -> false
+    | at -> code.operation b at - 19 < 2
 
 let spans :
   bytes -> u32 -> (((u32, u32), (u32, u32)), ((u32, u32), (u32, u32)), bool) :=
