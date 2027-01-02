@@ -256,7 +256,9 @@ In [pair_upper](../graph/modules/pair_upper.coda) only the upper input survives.
 The lower input still decides the spot for both halves and must see this restriction.
 
 [loose_bytes](../graph/modules/loose_bytes.coda) has orders that need single bytes, pairs and
-runs of eight.
+runs of eight. In [bytes_in_turns](../graph/modules/bytes_in_turns.coda) `bytes` and `pairs` take
+the halves of two vectors in turns, and `seconds` every second byte, in both orders of the
+vectors and with one vector twice. Each shuffle of `others` misses such an order by little.
 
 Every target runs [features.txt](../graph/runs.md), whose functions
 [need AVX2](../../../../coda/graph/features.md) behind a test. `asks` says whether the

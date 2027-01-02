@@ -186,6 +186,8 @@ helpers as long as a caller only knew which functions have no wide value. Now th
 | 4-byte `shuffle` | 1–3 of `shufps`/`pshufd`/`unpcklps` ([shuffles.lyr](shuffles.lyr)) |
 | Contiguous 16-byte `shuffle` | `vpalignr` (AVX), else two byte shifts + `por` |
 | `shuffle` of 2-byte lanes of one vector, also with both bytes of each lane exchanged, if each half takes lanes of one half | `psllw` + `psrlw` + `orps` for the bytes, then up to one each of `pshufd`, `pshuflw` and `pshufhw`. So a byte reversal in lanes of 16 bits takes 3 instructions and a copy, in lanes of 32 or 64 bits 5, and of the whole vector 6 |
+| Lower or upper halves of two vectors in turns, by bytes or 2-byte lanes | `punpcklbw`, `punpckhbw`, `punpcklwd` or `punpckhwd` |
+| Every second byte of two vectors | `packuswb` behind `psrlw` of each by 8, for the first ones behind `psllw`, too |
 | Other `shuffle` | Both inputs to the memory, then eight bytes each by `movq` and `movhps` or two each by `pinsrw` into the result (no SSSE3 `pshufb`). Two bytes that are apart meet in r11 first. The result never goes back through the memory |
 
 A load of a word or a vector that parts of it have just been stored to waits until all of these
