@@ -14,7 +14,8 @@ rest.
 
 - **Linear values and destructors.** [duties.lyr](../elaborate/duties.lyr) enforces
   single use of `linear` values (same representation as their payload); a [`linear x`
-  pattern](openings.lyr) binds the operand without reading tags or fields. [Local
+  pattern](openings.lyr) binds the operand without reading tags or fields, and
+  [as a part](linear_parts.lyr) of a product it reads as `x`. [Local
   destructors](../elaborate/declarations.md#destructors) already appear as cleanup-scope
   `drop` calls; before transfers, [matches.lyr](matches.lyr) lowers guarding matches
   (only the success arm runs when error is `never`).
@@ -106,8 +107,8 @@ See [the room check](../coda/README.md#room-for-next_coda).
   [sums.lyr](sums.lyr) ([sums.md](sums.md)), [reach.lyr](reach.lyr),
   [collect.lyr](collect.lyr), [signed_sets.lyr](signed_sets.lyr),
   [asked.lyr](asked.lyr), [lock_types.lyr](lock_types.lyr).
-- **Load only:** [load.lyr](load.lyr), [load_main.lyr](load_main.lyr). Its list has some
-  of the generator modules as well.
+- **Load only:** [linear_parts.lyr](linear_parts.lyr), [load.lyr](load.lyr),
+  [load_main.lyr](load_main.lyr). Its list has some of the generator modules as well.
 - **Finish only:** [finish.lyr](finish.lyr).
 - **Generator modules:**
   - *Core & control:* [emit.lyr](emit.lyr), [known.lyr](known.lyr),

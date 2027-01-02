@@ -224,6 +224,7 @@ attack now, and without them the checker accepts it:
 | `meet_stores`, with the call before the store | `function_stored_by_given_writer` |
 | `check_written` in [updates.lyr](../../lyren/elaborate/updates.lyr) | `loan_written_behind_mut`, `option_keeps_box_of_arena` |
 | `synth_linear` in [duties.lyr](../../lyren/elaborate/duties.lyr), for a box | `ticket_of_box` |
+| `bind_payload` in [guards.lyr](../../lyren/elaborate/guards.lyr), for a wildcard | `linear_part_by_wildcard` |
 | `check_raised` in [raises.lyr](../../lyren/elaborate/raises.lyr) | `unnamed_failure_leaves_arena` |
 | `scope_within` in [effects.lyr](../../lyren/elaborate/effects.lyr), for a task | `task_left_by_attempt` |
 | `names_any` in [submissions.lyr](../../lyren/elaborate/submissions.lyr), for a loan | `submitted_loan`, `submitted_letter_loan`, `submitted_letter_task` |
