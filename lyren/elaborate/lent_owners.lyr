@@ -33,7 +33,10 @@ let lend_nodes : bytes -> u32 -> u32 -> u32 -> u32 :=
     | true  -> (
       let _ := match node_kind b node with
         | 6 when node_detail b node = token_pipe -> lend_piped b unit node
-        | 7 -> lend_owners b unit node + lend_ends b unit node
+        | 7 -> (
+          let _ := named_call b unit node (first_child b node);
+          lend_owners b unit node + lend_ends b unit node
+        )
         | _ -> lend_ends b unit node;
       lend_nodes b unit (node + 20) last
     )
@@ -88,7 +91,9 @@ let lend_piped : bytes -> u32 -> u32 -> u32 :=
       | _ -> 0 < lent_construction b input;
     match true with
       | _ when node_kind b (plain_head b input) = tree_name ->
-        named_stage b unit node input stage head
+        match owner_callee b unit stage with
+          | 0    -> 0
+          | name -> call_stage b node input (take_callee b stage name)
       | _ when opposite makes -> 0
       | _ when opposite (node_kind b head = tree_name)      -> 0
       | _ when written_type b (first_child b unit) head = 0 -> 0
@@ -102,37 +107,51 @@ let lend_piped : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// Expose both the named argument and the result to the cleanup plan.
-// Only type arguments may precede the input, as in p |> enter {a := payload}.
-let named_stage : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit node input stage head -> match plain_head b head with
-    | _ when 0 < next_sibling b (last_braces b head)      -> 0
-    | name when opposite (generic_owner_head b unit name) -> 0
-    | name -> (
-      let _ := call_stage b node input stage;
-      let _ := ungroup_stage b node head name;
-      // The call now owns the head and its type arguments. Leave an
-      // empty group in the old slot, since the checker scans every node.
-      match node_kind b stage with
-        | 7 -> (
-          let _ := put (b, stage, tree_group);
-          let _ := put (b, stage + 1, 40);
-          hold b stage 0
-        )
-        | _ -> 0
-    )
+// A direct call already has its input. Only open a grouped callee for
+// one named argument, as in (enter) p or (enter {a := payload}) p.
+let named_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b unit call head -> match node_kind b head with
+    | 8 when node_detail b call = 0 -> match next_sibling b (last_braces b head) with
+      | 0 -> 0
+      | arg when 0 < next_sibling b arg -> 0
+      | arg when node_kind b (plain_head b arg) = tree_name ->
+        match owner_callee b unit head with
+          | 0    -> 0
+          | name -> store_word b (call + 12) (take_callee b head name)
+      | _                                                   -> 0
+    | _                             -> 0
 
-// Only strip parentheses around a known name, never the call in p |> (f x).
-// Each group must release the callee so it is seen only at the planned call.
-let ungroup_stage : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b call head name -> match head = name with
-    | true  -> store_word b (call + 12) name
+// Look through plain parentheses and explicit type arguments before
+// changing any links. A value argument in p |> (f x) must stay grouped.
+let owner_callee : bytes -> u32 -> u32 -> u32 :=
+  | b unit head -> (
+    let inner := plain_head b head;
+    match node_kind b inner with
+      | 1 when generic_owner_head b unit inner -> inner
+      | 7 when node_detail b inner = 0 -> (
+        let first := first_child b inner;
+        match last_braces b first with
+          | last when last = first            -> 0
+          | last when 0 < next_sibling b last -> 0
+          | _ when node_fact b inner = 0      -> owner_callee b unit first
+          | _                                 -> 0
+      )
+      | _                              -> 0
+  )
+
+// Move the inner type arguments ahead of the outer arguments. Empty
+// each old slot so check_owner_sites sees only the planned factory use.
+let take_callee : bytes -> u32 -> u32 -> u32 :=
+  | b head name -> match head = name with
+    | true  -> name
     | false -> (
       let inner := first_child b head;
-      let _     := store_word b (inner + 16) (next_sibling b head);
+      let _     := store_word b (last_sibling b inner + 16) (next_sibling b head);
       let _     := store_word b (head + 16) 0;
+      let _     := put (b, head, tree_group);
+      let _     := put (b, head + 1, 40);
       let _     := hold b head 0;
-      ungroup_stage b call inner name
+      take_callee b inner name
     )
 
 // Put a group around a call in its place, and give the call.
