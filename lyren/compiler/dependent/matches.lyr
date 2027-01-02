@@ -7,7 +7,7 @@
 // of the function with the inputs of its clause comes along for that.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 let env.package.dependent.arena
 let env.package.dependent.arena.(
   at_pos, braces, first, load32, node, reject_at, second, store32, tag_of, third
@@ -23,7 +23,7 @@ let env.package.dependent.signatures
 let env.package.dependent.splits
 let env.package.dependent.shapes.(is_among)
 let env.package.dependent.splits.(local)
-let env.package.dependent.substitution.(apply, instance, opened, project)
+let env.package.dependent.substitution.(apply, instance, opened)
 let env.package.dependent.terms
 let env.package.dependent.terms.(fresh)
 let env.package.dependent.uses
@@ -45,19 +45,63 @@ let {super} declared : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let inner := node b 18 0 id entry env;
     let _     := enter_binding b env id entry inner;
     let outer := load32 b (arena.matching b);
-    let _     := store32 b (arena.matching b) (node b 14 0 tail key key);
+    let here  := node b 14 (node b 14 0 0 key 0) tail key key;
+    let _     := store32 b (arena.matching b) here;
     let value := signatures.term_under b inner term ty;
     let _     := store32 b (arena.matching b) outer;
     let _     := switch_scope b inner env;
-    match arena.failed b with
-      | true  -> 0
-      | false -> match descents.names b key value with
-        | true  -> (
-          let calls := descents.calls_in b key value 0;
-          arena.explain b 75 (at_pos b tail) 7 (first b calls)
-        )
-        | false -> value
+    let calls := descents.calls_in b key value 0;
+    match true with
+      | _ when arena.failed b -> 0
+      | _ when 0 < calls      -> refused b tail (first b calls)
+      // A call in front of the clauses, where no hypothesis can answer it.
+      | _ when 0 < first b (at_pos b here) -> refused b tail (at_pos b here |> first b)
+      | _                                  -> value
   )
+
+let refused : bytes -> u32 -> u32 -> u32 :=
+  | b tail call -> arena.explain b 75 (at_pos b tail) 7 call
+
+// The source names a value. If that is the function, a call starts here.
+let {super} named : bytes -> u32 -> u32 :=
+  | b value -> match calls b with
+    | 0 -> 0
+    | list when second b list = value -> again b (node b 14 0 value value list)
+    | _                               -> 0
+
+// The calls of the declared function as the source writes them, the last one first (14).
+// Its value can lose one, as in discard (f n), so each is kept from the start. The second
+// field has the variable of the function, also at the end of the list, which has no call.
+let {super} calls : bytes -> u32 :=
+  | b -> match load32 b (arena.matching b) with
+    | 0      -> 0
+    | record -> at_pos b record
+
+// Go back to the calls of before.
+let {super} again : bytes -> u32 -> u32 :=
+  | b before -> match before with
+    | 0 -> 0
+    | _ -> store32 b (load32 b (arena.matching b) + 4) before
+
+// A value with fewer arguments becomes one with more. That can be the function, a call
+// of it or a function that implicits.lyr has put around one.
+let {super} applied : bytes -> u32 -> u32 -> u32 :=
+  | b call more -> match calls b with
+    | 0    -> 0
+    | list -> match left_out b call list with
+      | 0 when second b list = head_of b call ->
+        node b 14 0 more (second b list) list |> again b
+      | 0    -> 0
+      | rest -> node b 14 0 more (second b list) rest |> again b
+
+// The list without the last one of these calls, or zero if it has none.
+let left_out : bytes -> u32 -> u32 -> u32 :=
+  | b call list -> match first b list with
+    | 0               -> 0
+    | x when x = call -> third b list
+    | x -> match left_out b call (third b list) with
+      | 0    -> 0
+      | rest -> node b 14 0 x (second b list) rest
 
 // At the tail of a clause the call of the function has the inputs of that clause.
 let {super} at_tail : bytes -> u32 -> u32 -> u32 :=
@@ -86,8 +130,9 @@ let {super} clauses : bytes -> u32 -> u32 -> u32 -> u32 :=
       | head -> with_inputs b head inputs;
     let single := is_total b env rows;
     let known  := read_rows b env single (order, goal, call) rows;
+    let only   := total_row b single known;
     let value  := joined b env term known (only_types b inputs, goal, order, call);
-    over_inputs b env (term, single, known) (order, order) value
+    over_inputs b env (term, only) (order, order) value
   )
 
 let call_at : bytes -> u32 -> u32 :=
@@ -179,10 +224,9 @@ let only_types : bytes -> u32 -> u32 :=
 
 // Whether the only row takes every value. Then its body runs once.
 let is_total : bytes -> u32 -> u32 -> bool :=
-  | b env rows -> match rows with
-    | 0 -> false
-    | _ when 0 < third b rows -> false
-    | _                       -> all_open b env (first b rows)
+  | b env rows -> match third b rows with
+    | 0 -> all_open b env (first b rows)
+    | _ -> false
 
 let all_open : bytes -> u32 -> u32 -> bool :=
   | b env patterns -> match patterns with
@@ -231,8 +275,26 @@ let joined : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
       | true  -> 0
       | false -> splits.started b site known whole x;
     let _ := all_used b known;
+    let _ := match third b site with
+      | 0 -> handed_on b value
+      | _ -> 0;
     value
   )
+
+// The calls in a term that stands for a part of a body. The rest of the body can lose
+// it, and they need an answer from the clause around it.
+let {super} handed_on : bytes -> u32 -> u32 :=
+  | b term -> match calls b with
+    | 0    -> 0
+    | list -> descents.calls_in b (second b list) term 0 |> joined_to b list |> again b
+
+let joined_to : bytes -> u32 -> u32 -> u32 :=
+  | b list more -> match more with
+    | 0 -> list
+    | _ -> (
+      let rest := joined_to b list (third b more);
+      node b 14 0 (first b more) (second b list) rest
+    )
 
 // The function that a declaration gives in such a tail, and zero for a list inside of it.
 let outermost : bytes -> u32 -> u32 :=
@@ -262,14 +324,22 @@ let as_values : bytes -> u32 -> u32 -> u32 :=
       as_values b (third b keys) more
     )
 
-// Each body behind the call of the function that its row stands for.
+// Each body behind the call of the function that its row stands for, and in the same way
+// the calls that it has lost.
 let with_calls : bytes -> u32 -> u32 :=
   | b known -> match known with
     | 0 -> 0
     | _ -> (
-      let call := first b (third b (at_pos b known));
-      node b 14 call 0 (second b known) (with_calls b (third b known))
+      let record := third b (at_pos b known);
+      let rest   := with_calls b (third b known) |> with_lost b record (third b record);
+      node b 14 (first b record) 0 (second b known) rest
     )
+
+let with_lost : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b record lost rest -> match lost with
+    | 0 -> rest
+    | _ -> node b 14 (first b record) 0 (first b lost) rest
+      |> with_lost b record (third b lost)
 
 let called_in : bytes -> u32 -> u32 -> bool :=
   | b function bodies -> match bodies with
@@ -298,11 +368,11 @@ let all_used : bytes -> u32 -> u32 :=
 
 // The value under its inputs, each with what the whole of it demands.
 let over_inputs :
-  bytes -> u32 -> (u32, bool, u32) -> (u32, u32) -> u32 -> u32 :=
-  | b env (term, single, known) (inputs, values) value -> match inputs with
+  bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
+  | b env (term, only) (inputs, values) value -> match inputs with
     | _ when arena.failed b -> 0
     | 0 -> (
-      let _ := spent b env (single, known, values) value;
+      let _ := spent b env only values value;
       value
     )
     | _ -> (
@@ -312,7 +382,7 @@ let over_inputs :
       let inner := node b 18 0 id entry env;
       let _     := enter_binding b env id entry inner;
       let rest  := (third b inputs, values);
-      let body  := over_inputs b inner (term, single, known) rest value;
+      let body  := over_inputs b inner (term, only) rest value;
       let _     := switch_scope b inner env;
       let _     := match true with
         | _ when load32 b (arena.outline b) = 1             -> 0
@@ -326,35 +396,59 @@ let over_inputs :
     )
 
 // An induction can run its methods many times. Only the body of a total row runs once,
-// and then each part of a value counts as often as its name.
-let spent : bytes -> u32 -> (bool, u32, u32) -> u32 -> u32 :=
-  | b env (single, known, values) value -> match single with
-    | false -> uses.spend b env value
-    | true  -> (
-      let counts := second b (third b (at_pos b known));
-      spent_row b env counts (first b known) values
-    )
+// and then a value counts as often as its pattern.
+let spent : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env only values value -> match only with
+    | 0 -> uses.spend b env value
+    | _ -> spent_row b env (first b only) (second b only) values
 
+// What the only row uses, and its patterns. Zero if there are other rows.
+let total_row : bytes -> bool -> u32 -> u32 :=
+  | b single known -> match single with
+    | false -> 0
+    | true  -> match arena.failed b with
+      | true  -> 0
+      | false -> (
+        let counts := second b (third b (at_pos b known));
+        node b 14 0 counts (first b known) 0
+      )
+
+// A value of zero counts elsewhere.
 let spent_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env counts patterns values -> match patterns with
     | 0 -> 0
     | _ -> (
-      let _ := spent_part b env counts (first b patterns) (first b values);
+      let _ := match demand_of b counts (first b patterns) with
+        | 0 -> 0
+        | q -> match first b values with
+          | 0     -> 0
+          | value -> uses.spend_at b (at_demand b q) env value;
       spent_row b env counts (third b patterns) (third b values)
     )
 
-let spent_part : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env counts pattern value -> match tag_of b pattern with
-    | 1  -> match times_of b counts pattern with
-      | 0 -> 0
-      | 1 -> uses.spend b env value
-      | 2 -> uses.spend_freely b env value
-      | q -> uses.spend_at b (uses.scaled b q) env value
+// How often a body uses what a pattern takes. The parts of a pair are different values,
+// so a use of each is one use of the pair.
+let demand_of : bytes -> u32 -> u32 -> u32 :=
+  | b counts pattern -> match tag_of b pattern with
+    | 1  -> times_of b counts pattern
     | 47 -> (
-      let _ := spent_part b env counts (first b pattern) (project b value 0);
-      spent_part b env counts (second b pattern) (project b value 1)
+      let left  := demand_of b counts (first  b pattern);
+      let right := demand_of b counts (second b pattern);
+      match left with
+        | 0                -> right
+        | _ when right = 0 -> left
+        | _ when left = right -> left
+        | _                   -> 2
     )
     | _  -> 0
+
+// The multiplier for a demand: none, one, 2 for any number, or the key of a usage.
+let at_demand : bytes -> u32 -> u32 :=
+  | b q -> match q with
+    | 0 -> 0
+    | 1 -> load32 b 56
+    | 2 -> uses.scaled b 0
+    | _ -> uses.scaled b q
 
 let times_of : bytes -> u32 -> u32 -> u32 :=
   | b counts key -> match counts with
@@ -365,21 +459,85 @@ let times_of : bytes -> u32 -> u32 -> u32 :=
 // The value of match e with at the type that the place asks for (E36 without one). The
 // indices in the type of e and the locals that depend on them or on e are inputs of each
 // row as well, so that a row knows what its pattern says about them.
+//
+// A single row that takes every value uses e as often as what its pattern names. That is
+// only known behind the row. So e is read twice then, and the first time counts nothing.
+// Where nothing counts anyway, as in the statement of a theorem, once is enough.
 let matched : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b env term expected -> match expected with
     | 0 -> reject_at b 36 term
     | _ -> (
-      let entry := check.infer_at b env (first b term) (uses.scaled b 0);
+      let rows  := second b term;
+      let _     := cases.joined_heads b env rows;
+      let twice := match load32 b (arena.outline b) with
+        | 1 -> false
+        | _ -> is_total b env rows;
+      let entry := match twice with
+        | true  -> first_reading b env (first b term)
+        | false -> check.infer_at b env (first b term) (uses.scaled b 0);
       match arena.failed b with
         | true  -> 0
-        | false -> about b env term expected (first b entry, second b entry)
+        | false -> about b env term expected twice (first b entry, second b entry)
     )
 
-let about : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
-  | b env term expected (value, ty) -> (
+// A name of the source can be looked up once, unless nothing is noted there, as in a
+// statement. The locals around the term get their counts back.
+let first_reading : bytes -> u32 -> u32 -> u32 :=
+  | b env term -> match variable_at b env term with
+    | 0     -> (
+      let at    := arena.outline b;
+      let kept  := without_counts b env 0;
+      let _     := store32 b at 1;
+      let entry := check.infer_at b env term 1;
+      let _     := store32 b at 0;
+      let _     := with_counts b kept;
+      entry
+    )
+    | entry -> entry
+
+// The entry of a local variable without implicit inputs.
+let variable_at : bytes -> u32 -> u32 -> u32 :=
+  | b env term -> match tag_of b term with
+    | 1 -> (
+      let entry := terms.lookup b env 0 term;
+      match true with
+        | _ when entry = 0 -> 0
+        | _ when terms.implicit_input b (second b entry) -> 0
+        | _ when tag_of b (first b entry) = 1            -> entry
+        | _                                              -> 0
+    )
+    | _ -> 0
+
+// Byte two of a local says how to count it, and the third field has the count. With
+// zero there nobody does.
+let without_counts : bytes -> u32 -> u32 -> u32 :=
+  | b env kept -> match tag_of b env with
+    | 18 -> (
+      let entry := second b env;
+      let next  := match get (b, entry + 2) with
+        | 0    -> kept
+        | mark -> (
+          let _ := put (b, entry + 2, 0);
+          node b 14 mark entry (third b entry) kept
+        );
+      without_counts b (third b env) next
+    )
+    | _  -> kept
+
+let with_counts : bytes -> u32 -> u32 :=
+  | b kept -> match kept with
+    | 0 -> 0
+    | _ -> (
+      let entry := first b kept;
+      let _     := put (b, entry + 2, at_pos b kept);
+      let _     := store32 b (entry + 16) (second b kept);
+      with_counts b (third b kept)
+    )
+
+let about : bytes -> u32 -> u32 -> u32 -> bool -> (u32, u32) -> u32 :=
+  | b env term expected twice (value, ty) -> (
     let outer := locals_of b env;
     let rows  := second b term;
-    let _     := cases.joined_heads b env rows;
     let (x, locals, goal) := match is_among b outer value with
       | true  -> (value, outer, expected)
       | false -> (
@@ -392,14 +550,38 @@ let about : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
     let call   := call_at b term;
     let single := is_total b env rows;
     let known  := read_rows b env single (order, goal, call) rows;
-    let result := joined b env term known (locals, goal, order, call)
-      |> opened b (node b 25 0 x value 0);
-    let values := actual b order x value;
-    let _      := match arena.failed b with
+    let only   := total_row b single known;
+    let open   := joined b env term known (locals, goal, order, call);
+    let whole  := match twice with
+      | true  -> second_reading b env (first b term) only (order, x)
+      | false -> value;
+    match arena.failed b with
       | true  -> 0
-      | false -> spent b env (single, known, values) result;
-    terms.typed b result expected
+      | false -> (
+        let result := opened b (node b 25 0 x whole 0) open;
+        let _      := spent b env only (without_key b order x) result;
+        terms.typed b result expected
+      )
   )
+
+// The value from the second reading, which counts and which the editor sees. The first
+// one has noted the calls.
+let second_reading : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | b env term only (order, x) -> match arena.failed b with
+    | true  -> 0
+    | false -> (
+      let demand := pattern_at b (second b only) order x |> demand_of b (first b only);
+      let before := calls b;
+      let entry  := check.infer_at b env term (at_demand b demand);
+      let _      := again b before;
+      first b entry
+    )
+
+let pattern_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b patterns order x -> match order with
+    | 0 -> 0
+    | _ when first b order = x -> first b patterns
+    | _                        -> pattern_at b (third b patterns) (third b order) x
 
 let locals_of : bytes -> u32 -> u32 :=
   | b env -> match tag_of b env with
@@ -433,13 +615,13 @@ let implicit_input : bytes -> u32 -> u32 -> u32 :=
     more
   )
 
-let actual : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b order x value -> match order with
+let without_key : bytes -> u32 -> u32 -> u32 :=
+  | b order x -> match order with
     | 0 -> 0
     | _ -> (
-      let rest := actual b (third b order) x value;
+      let rest := without_key b (third b order) x;
       let own  := match first b order = x with
-        | true  -> value
+        | true  -> 0
         | false -> first b order;
       node b 14 0 own 0 rest
     )

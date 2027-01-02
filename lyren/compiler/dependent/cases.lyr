@@ -8,7 +8,8 @@
 // While its patterns are read, a row (14) holds its variables, the last one first, and
 // what the types of its patterns tell about them (25). Each variable (14) has its name in
 // the position word, and braces if the source does not write it. The third field has the
-// call of the function with the values of the row and how often the body uses a variable.
+// call of the function with the values of the row, how often the body uses a variable and
+// the calls that its value has lost.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -259,15 +260,19 @@ let pattern : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let misfit : bytes -> u32 -> u32 -> u32 :=
   | b term ty -> arena.explain b 76 (arena.start_of b term) 8 ty
 
-// The entry of a name that is a constructor, else zero. One that takes a list of its own
-// sum is a function in the scope, but its name is still that of a constructor.
+// The entry of a name that is a constructor, else zero. A definition with the value of a
+// constructor has a name of its own and is none. One that takes a list of its own sum is
+// a function in the scope, but its name is still that of a constructor.
 let {super} constructor : bytes -> u32 -> u32 -> u32 :=
   | b env id -> (
     let entry := terms.lookup b env 0 id |> terms.denoted b id;
-    match tag_of b (first b entry) with
-      | 50 when tag_of b entry = 19             -> entry
-      | 12 when is_written b id (first b entry) -> entry
-      | _                                       -> 0
+    let value := first b entry;
+    match tag_of b value with
+      | 50 when tag_of b entry = 19   -> match same_name b id (at_pos b value) with
+        | true  -> entry
+        | false -> 0
+      | 12 when is_written b id value -> entry
+      | _                             -> 0
   )
 
 let is_written : bytes -> u32 -> u32 -> bool :=
@@ -482,14 +487,15 @@ let below : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when arena.failed b -> 0
     | 0 -> (
       let outer := arena.load32 b (arena.matching b);
-      let here  := match first b (third b state) with
-        | 0    -> 0
-        | call -> node b 14 0 term call 0;
+      let here  := inside b outer term (first b (third b state));
       let _     := store32 b (arena.matching b) here;
       let _     := require_visit b term true;
       let value := check.checked b env term claim 38 |> refined b state;
       let _     := require_visit b term false;
       let _     := store32 b (arena.matching b) outer;
+      let _     := match here with
+        | 0 -> 0
+        | _ -> store32 b (third b state + 16) (dropped b state (at_pos b here) value);
       value
     )
     | _ -> (
@@ -504,11 +510,43 @@ let below : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let value := below b inner state (left_out b item todo) term claim;
       let _     := uses.end_input b local outer;
       let _     := switch_scope b inner env;
-      let _     := match uses.met b inner (second b key) local value with
-        | true  -> 0
-        | false -> reject_at b 49 id;
+      let _     := match true with
+        | _ when arena.load32 b (arena.outline b) = 1        -> 0
+        | _ when uses.met b inner (second b key) local value -> 0
+        | _                                                  -> reject_at b 49 id;
       let _ := counted b (third b state) key (third b local);
       value
+    )
+
+// What matches.lyr keeps while a body is checked: the calls that it writes, and the call
+// of the function for the clauses that the body can end in.
+let inside : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b outer term call -> match outer with
+    | 0 -> 0
+    | _ -> (
+      let calls := node b 14 0 0 (second b (at_pos b outer)) 0;
+      match call with
+        | 0 -> node b 14 calls 0    0    0
+        | _ -> node b 14 calls term call 0
+    )
+
+// The calls that the body writes and that its value has lost, the last one first.
+let dropped : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b state calls value -> match first b calls with
+    | 0 -> 0
+    | _ when arena.failed b -> 0
+    | _ -> descents.calls_in b (second b calls) value 0 |> lost b state calls
+
+let lost : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b state calls left -> match first b calls with
+    | 0 -> 0
+    | _ when arena.failed b -> 0
+    | raw -> (
+      let rest := lost b state (third b calls) left;
+      let call := refined b state raw;
+      match descents.has b left call with
+        | true  -> rest
+        | false -> node b 14 0 call 0 rest
     )
 
 // Keep how often the body uses a variable, next to the call of the function.
