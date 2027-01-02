@@ -55,8 +55,9 @@ calls of `run` have a state each, and nothing outside of them has one.
 - **What may wait.** Another task may `put` a state while a computation waits between its
   `get` and its `put`, and that state would be lost. `update` rules this out, since its
   row has [`¬async`](../../.x/spec/28-computation.md#rows): wait before it, and update
-  with what came. Its function may log and fail. An operation such as `reader.ask` is
-  unsupported there, as its clause may wait, so ask before `update`, too.
+  with what came. Its function may log and fail. It may call an operation such as
+  `reader.ask` if the clause that answers does not wait. A clause that may wait is an
+  effect error at its handler.
 - **What a failure does.** It leaves the handlers, and their states and lists end with
   them. With the state outside of `attempt` the last state stays.
 - **Storage.** Only `collect` allocates, two slots for each item. `tell` promises an
