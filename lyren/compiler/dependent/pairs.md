@@ -173,6 +173,13 @@ previews if the difference is visible or it cannot establish that the
 preceding fields agree. The [tests](../../../tests/compiler/evidence/rows.lyr)
 cover both an argument (E37) and a declared result (E38).
 
+A long first component can hide the last one in both previews. After an
+actual ellipsis the printer follows equally labelled pairs to their last
+component. If it finds a difference through calls or projections there,
+it shows that component again on both sides. The enclosing keys count
+towards the same 32-node limit and keep their scope. This comparison
+uses the saved types and does not retry conversion.
+
 When a label hides a free name, the preview marks that use with
 `outer`. In `(w : nat, (outer w = w))` the left endpoint comes from
 the caller and the right one names the first field. This is display
