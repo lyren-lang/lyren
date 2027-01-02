@@ -53,6 +53,15 @@ let {pub} second := 15
 
 let spare        := encoder.register bank.spare
 
+// After the witness, products.lyr uses the first word registers of the board.
+// Four bytes per wide register hold the two value numbers assembled here.
+let assembled := tables.board + 4 * bank.first_wide
+
+let {pub} forget_upper : bytes -> u32 :=
+  | b -> match pairs.are_there b with
+    | false -> 0
+    | true  -> cells.clear b assembled (assembled + 4 * bank.wides)
+
 // The wide spots form one interval, with the keeper at its end.
 // Subtraction wraps for a spot below the interval.
 let register_of : u32 -> u32 :=
@@ -315,11 +324,42 @@ let three : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let in_order : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b map op x y d to -> (
-    let (s, then)  := in_register b x first to;
-    let (it, next) := operand b y second then;
+    let (s, then) := match own_half b x with
+      | 16 -> in_register b x first to
+      | r  -> (r, together b x r to);
+    let (it, next) := match own_half b y with
+      | 16 -> operand b y second then
+      | r  -> (encoder.register r, together b y r then);
     match map with
       | 1 -> encoder.three    b op  0  d s it next
       | _ -> encoder.three_of b map op d s it next
+  )
+
+// A vector alone owns its low half. The other half is free until the
+// register is written again. A delayed NaN repair can change either input.
+let own_half : bytes -> u32 -> u32 :=
+  | b v -> match encoder.is_double b with
+    | false -> 16
+    | true  -> match pairs.part_of b v with
+      | pairs.alone -> match above b v with
+        | _ when marks.has_late b -> 16
+        | r when r < bank.wides   -> r
+        | _                       -> 16
+      | _           -> 16
+
+// Within one block, seeing v again means it stayed live in r. A different
+// value in the same register or a different upper half needs a new insert.
+let together : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v r to -> (
+    let w   := other b v;
+    let at  := assembled + 4 * r;
+    let key := (v + 1) * 65536 + w;
+    match cells.load4 b at = key with
+      | true  -> to
+      | false -> (
+        let _ := cells.store4 b at key;
+        put_on b r r w to
+      )
   )
 
 // The same for an instruction with one operand or a number behind it.
