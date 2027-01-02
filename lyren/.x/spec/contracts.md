@@ -55,6 +55,12 @@ require [generation](../../generate/) or [separate compilation](../../cli/separa
 The evaluator requires a joined unit. These are implementation boundaries
 under [one checked program](33-build.md#one-checked-program).
 
+Native and WASI commands [expand splices](../../cli/spliced.lyr) and
+check the resulting tree again. If the checker or Coda refuses the
+expanded tree, lowering retries the original checked program.
+The [staged command](../../../tests/full/commands/spliced.lyr) must give
+the same result in the evaluator and all four builds.
+
 Every `comptime` expression must have a value before `main` starts,
 even when no call from `main` reaches it. The evaluator checks this as
 part of a run. [Lowering](../../cli/stages.lyr) checks it while writing

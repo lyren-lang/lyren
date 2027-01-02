@@ -87,6 +87,13 @@ each of these profiles, and a world that exports `wasi:http/handler` makes [a co
 
 ### The full dialect
 
+Native and WASI commands use the same [splice expansion](../cli/spliced.lyr).
+The driver checks the expanded tree before lowering it. If expansion or direct
+lowering of that tree fails, the driver retries the original checked program.
+The [staged command](../../tests/full/commands/spliced.lyr) uses a local
+`comptime` value twice. The [test](../../.x/command_tests.lyr) expects
+`42` from all three WASI profiles, the host and the reference evaluator.
+
 A target whose source is in the [full dialect](next.md) builds with a `wasip1`, a `wasip2`
 and a `wasip3` profile. No task, no adapter and no other tool is needed for any, and
 `optimize` changes nothing, for there is only one way. [`next_coda`](../coda/README.md) lowers the
