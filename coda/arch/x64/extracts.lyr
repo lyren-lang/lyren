@@ -1,27 +1,42 @@
-// A byte or halfword of a little-endian word. Only literals without
-// code may come between the load, an unsigned shift and a low mask.
+// A byte, two bytes or four of a word in memory, where nobody reads the rest of the word.
+//
+//   %3 = load32 %1                movzx r9d, byte [rcx + memory + 3]
+//   %4 = shr_u %3, 24:i32
+//
+// A word that is only partly inside of the memory has to trap, and bytes that an access
+// does not read cannot do that. So one of these has to hold:
+//
+// - The address is a literal, which the lowerer compares with the end of the memory itself.
+// - The part has the last byte of the word. If any byte is outside then that one is, and the
+//   processor gets the same address for it. In 32 bits the address could begin again at 0
+//   before the last byte, so an unproven sum from segments.lyr takes the whole word.
+//
+// within.lyr does not help. What it says of an access on this processor is that the pages
+// behind the memory catch it, or that its sum does not begin again at 0.
+//
+// An i32 or a part has zeros above it in its register, as every result of these has.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
 
+let env.package.graph.words
+
 let env.package.graph.code
 
 let env.package.graph.marks
 
-let env.package.graph.words
+let env.package.graph.number
 
 let env.package.machine.constants
 
 let env.package.machine.lasts
 
-let env.package.machine.widths.(beyond, is_inside, is_wide, one, two, wide_shift, width)
+let env.package.machine.remat
 
-let env.package.machine.within
+let env.package.machine.widths.(eight, four, one, two, width)
 
 let env.package.arch.actions
-
-let env.package.arch.bank
 
 let env.package.arch.copies
 
@@ -31,165 +46,206 @@ let env.package.arch.encoder
 
 let env.package.arch.layout
 
+let env.package.arch.scales
+
 let env.package.arch.values
 
+// The next instruction, the number of values and the end of the code. A count of zero
+// leaves the load to others.
 let {pub} group :
   bytes -> u32 -> u32 -> u32 -> u32 -> width -> u32 -> (u32, u32, u32) :=
   | b at stop v i many to -> (
-    let (use, w) := reader b at stop v i;
+    let whole := match many with
+      | eight -> 64
+      | _     -> 32;
+    let all := (v, code.after b at, 0, whole);
+    let (found, behind, low, high) :=
+      longest b (at, whole) stop (i + 1 - v) all all most_steps;
     match true with
-      | _ when use = stop           -> (at, 0, to)
+      | _ when found = v            -> (at, 0, to)
       | _ when copies.has_threads b -> (at, 0, to)
       | _ -> (
-        let bits := 8 * (beyond many + 1);
-        let (last, result, shift, size) := field b use stop (v, w, i) bits;
-        match true with
-          | _ when size = 0            -> (at, 0, to)
-          | _ when bits < shift + size -> (at, 0, to)
-          | _ when values.is_unread b result -> (at, 0, to)
-          | _ when 0 < marks.kind b result   -> (at, 0, to)
-          | _ when fits b at many -> (
-            let part := match size with
-              | 8 -> one
-              | _ -> two;
-            let end := extract b at many part (shift / 8) result to;
-            (code.after b last, result - v + 1, end)
-          )
-          | _                     -> (at, 0, to)
+        let d := values.target b found;
+        let (word, next) := actions.reach_at b at many to;
+        let from := beyond word (low / 8);
+        let end  := actions.fetch b d (width_of (high - low)) from next
+          |> values.keep b found d;
+        (behind, found + 1 - v, end)
       )
   )
 
-// The next instruction must be the last use. The operand test in
-// field or mask checks that the other input is a literal.
-let reader : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b at stop v i -> match marks.class_of b v with
-    | marks.general -> past b (code.after b at) stop (v + 1) (i + 2) (lasts.of b v)
-    | _             -> (stop, v)
+// A shift, a wrap, a mask and an extension, with the literals in front of them.
+let most_steps := 6
 
-let past : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b at stop w i last -> match true with
-    | _ when at = stop -> (stop, w)
-    | _ when i = last  -> (at,   w)
-    | _ -> match code.form b at with
-      | words.literal -> match values.is_unread b w with
-        | true  -> past b (code.after b at) stop (w + 1) (i + 1) last
-        | false -> (stop, w)
-      | _             -> (stop, w)
-
-// Return the last instruction, its result, and the offset and size in
-// bits. A size of zero leaves the ordinary load in place.
-let field :
-  bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 -> (u32, u32, u32, u32) :=
-  | b use stop (v, w, i) bits -> match code.operation b use |> words.arithmetic_of with
-    | words.shr_u -> (
-      let count := cells.load b (use + 4);
-      match true with
-        | _ when 0 < cells.load b (use + 2) - v        -> (stop, w, 0, 0)
-        | _ when 0 < 32 * (1 + code.type b use) - bits -> (stop, w, 0, 0)
-        | _ when constants.is_known b count -> (
-          let shift := constants.count b use count;
-          match shift % 8 with
-            | 0 -> shifted b use stop (w, i + w - v) shift (bits - shift)
-            | _ -> (stop, w, 0, 0)
+// A part is a value, the instruction behind its definition, and which bits of the word it
+// has: from the first number up to the second one. Follow the only reader of each, and
+// return the last part that one access can read. An instruction that defines v has the
+// ordinal v + `first` in lasts.lyr.
+let longest :
+  bytes ->
+  (u32, u32) ->
+  u32 ->
+  u32 ->
+  (u32, u32, u32, u32) ->
+  (u32, u32, u32, u32) ->
+  u32 ->
+  (u32, u32, u32, u32) :=
+  | b (at, whole) stop first best (v, behind, low, high) left -> match left with
+    | 0 -> best
+    | _ -> (
+      let (w, after, from, up) := taken b stop first (v, behind, low, high);
+      match w = v with
+        | true  -> best
+        | false -> (
+          let better := match fits b at whole w (from, up) with
+            | true  -> (w, after, from, up)
+            | false -> best;
+          longest b (at, whole) stop first better (w, after, from, up) (left - 1)
         )
-        | _                                 -> (stop, w, 0, 0)
     )
-    | _           -> (use, w, 0, mask b use v)
 
-// A shift that leaves just eight or sixteen bits supplies its own mask.
-let shifted :
-  bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> (u32, u32, u32, u32) :=
-  | b use stop (w, i) shift left -> (
-    let (at, result) := reader b use stop w i;
-    let size := match at with
-      | _ when at = stop -> 0
-      | _                -> mask b at w;
-    match size with
-      | 0 -> match left with
-        | 8  -> (use,  w, shift, 8)
-        | 16 -> (use,  w, shift, 16)
-        | _  -> (stop, w, 0,     0)
-      | _ -> (at, result, shift, size)
+// What the only reader of a part leaves of it, or the same part if that is something else.
+let taken : bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) :=
+  | b stop first (x, behind, low, high) -> (
+    let (at, v) := behind_literals b behind stop (x + 1);
+    let (from, up) := match true with
+      | _ when at = stop -> (0, 0)
+      | _ when 0 < lasts.of b x - (v + first) -> (0, 0)
+      | _ -> match code.form b at with
+        | words.single -> match code.operation b at |> words.conversion_of with
+          | words.wrap     -> (low, min high (low + 32))
+          | words.extend_u -> (low, high)
+          | words.extend_s -> (0, 0)
+        | words.pair   -> paired b at x (low, high)
+        | _            -> (0, 0);
+    match up with
+      | 0 -> (x, behind, low, high)
+      | _ -> (v, code.after b at, from, up)
   )
 
-let mask : bytes -> u32 -> u32 -> u32 :=
-  | b at v -> match code.operation b at |> words.arithmetic_of with
-    | words.and -> (
-      let x := cells.load b (at + 2);
-      let y := cells.load b (at + 4);
-      match true with
-        | _ when x = v -> low_bits b y
-        | _ when y = v -> low_bits b x
-        | _            -> 0
-    )
-    | _         -> 0
+// The bits that a shift or a mask leaves, or none.
+let paired : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+  | b at x bits -> match code.type b at with
+    | type when 1 < type -> (0, 0)
+    | _ -> match code.operation b at |> words.arithmetic_of with
+      | words.shr_u -> shifted b at bits
+      | words.and   -> masked b at x bits
+      | _           -> (0, 0)
 
-let low_bits : bytes -> u32 -> u32 :=
-  | b v -> match constants.is_known b v with
-    | false -> 0
-    | true  -> match constants.low b v with
-      | _ when 0 < constants.high b v -> 0
-      | 255   -> 8
-      | 65535 -> 16
-      | _     -> 0
+let behind_literals : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at stop v -> match at with
+    | _ when at = stop -> (at, v)
+    | _ -> match code.form b at with
+      | words.literal -> match values.is_unread b v with
+        | true  -> behind_literals b (code.after b at) stop (v + 1)
+        | false -> (at, v)
+      | _             -> (at, v)
 
-// Leave room for the last byte in a signed displacement.
-let fits : bytes -> u32 -> width -> bool :=
-  | b at many -> (
-    let base  := cells.load b (at + 2);
-    let limit := 2147483647 - layout.memory - beyond many;
-    match true with
-      | _ when constants.is_known b base -> constants.low b base < limit + 1
-      | _                                -> distances.of b at < limit + 1
+let min : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> x
+    | false -> y
+
+let shifted : bytes -> u32 -> (u32, u32) -> (u32, u32) :=
+  | b at (low, high) -> (
+    let y := cells.load b (at + 4);
+    match constants.is_known b y with
+      | false -> (0, 0)
+      | true  -> match low + constants.count b at y with
+        | from when from < high -> (from, high)
+        | _                     -> (0, 0)
   )
 
-// reach_at checks the entire word for literals and for explicit wide
-// end checks. A wide guard proof or a power-of-two check can still
-// rely on a fault in the guard pages for the last bytes of a word.
-let checked_in_full : bytes -> u32 -> bool :=
-  | b at -> match true with
-    | _ when constants.is_known b (cells.load b (at + 2)) -> true
-    | _ when within.is_known b at -> false
-    | _ when is_wide b            -> wide_shift b = 0
-    | _                           -> false
-
-// Keep the last byte in the faulting range, even for a low field.
-let extract : bytes -> u32 -> width -> width -> u32 -> u32 -> u32 -> u32 :=
-  | b at many part skip result to -> (
-    let (place, start) := actions.reach_at b at many to;
-    let (word, ready) := address b place skip start;
-    let last    := beyond many;
-    let checked := match true with
-      | _ when skip + beyond part = last -> ready
-      | _ when checked_in_full b at      -> ready
-      | _ -> encoder.test_byte b (offset word last) 0 ready;
-    let d := values.target b result;
-    actions.fetch b d part (offset word skip) checked |> values.keep b result d
+let masked : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+  | b at x (low, high) -> (
+    let first := cells.load b (at + 2);
+    let y     := match first = x with
+      | true  -> cells.load b (at + 4)
+      | false -> first;
+    match constants.is_known b y with
+      | false -> (0, 0)
+      | true  -> match ones b y (high - low) with
+        | 0    -> (0, 0)
+        | bits -> (low, min high (low + bits))
   )
 
-// GS adds a displacement before wrapping the sum to 32 bits. Form the
-// sum first so the field cannot wrap an invalid address back to zero.
-// For a low field in less than 4 GiB the access at the start catches
-// every such wrap itself, even if the last-byte test wrapped.
-let address : bytes -> encoder.place -> u32 -> u32 -> (encoder.place, u32) :=
-  | b place skip to -> match place with
-    | encoder.wrapped parts -> (match true with
-      | _ when skip = 0 -> (match is_inside b 4294967295 one with
-        | false -> (place, to)
-        | true  -> sum b parts to)
-      | _               -> sum b parts to)
-    | _                     -> (place, to)
+// How many of the lowest bits a mask lets through, if those are all of a part or as many as
+// an access has, and else 0.
+let ones : bytes -> u32 -> u32 -> u32 :=
+  | b y width -> match constants.low b y with
+    | 4294967295 when width < 33 -> width
+    | 4294967295                 -> with_zeros_above b y 32
+    | n when is_short n width    -> width
+    | 65535 -> with_zeros_above b y 16
+    | 255   -> with_zeros_above b y 8
+    | _     -> 0
 
-let sum : bytes -> (u32, u32, u32, u32) -> u32 -> (encoder.place, u32) :=
-  | b parts to -> (
-    let ready := encoder.sum_at b 0 bank.spare (encoder.indexed parts) to;
-    (encoder.at (bank.spare, layout.memory), ready)
+let is_short : u32 -> u32 -> bool :=
+  | n bits -> match bits < 32 with
+    | false -> false
+    | true  -> n % number.power bits = number.power bits - 1
+
+let with_zeros_above : bytes -> u32 -> u32 -> u32 :=
+  | b y bits -> match constants.high b y with
+    | 0 -> bits
+    | _ -> 0
+
+// Whether an access can read a part, and traps where that to the word at `at` does.
+let fits : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> bool :=
+  | b at whole v (low, high) -> match true with
+    | _ when high - low = whole   -> false
+    | _ when 0 < low % 8          -> false
+    | _ when is_odd (high - low)  -> false
+    | _ when values.is_unread b v -> false
+    | _ when remat.is_remat b v   -> false
+    | _ -> match marks.class_of b v with
+      | marks.general -> is_safe b at (high = whole)
+      | _             -> false
+
+let is_odd : u32 -> bool :=
+  | bits -> match bits with
+    | 8  -> false
+    | 16 -> false
+    | 32 -> false
+    | _  -> true
+
+// An instruction holds an address of 32 bits with a sign, and the part adds up to 7.
+let furthest := 2147483640 - layout.memory
+
+let is_safe : bytes -> u32 -> bool -> bool :=
+  | b at has_last -> (
+    let v := cells.load b (at + 2);
+    match constants.is_known b v with
+      | true  -> match constants.high b v with
+        | 0 -> constants.low b v < furthest
+        | _ -> false
+      | false -> match has_last with
+        | false -> false
+        | true  -> match distances.of b at < furthest with
+          | true  -> opposite (begins_again b v)
+          | false -> false
   )
 
-let offset : encoder.place -> u32 -> encoder.place :=
-  | place n -> match place with
-    | encoder.fixed d              -> encoder.fixed (d + n)
-    | encoder.at (x, d)            -> encoder.at (x, d + n)
-    | encoder.indexed (x, y, k, d) -> encoder.indexed (x, y, k, d + n)
-    | encoder.wrapped (x, y, k, d) -> encoder.wrapped (x, y, k, d + n)
-    | _                            -> place
+let opposite : bool -> bool :=
+  | true  -> false
+  | false -> true
+
+// See segments.place.
+let begins_again : bytes -> u32 -> bool :=
+  | b v -> match scales.is_left b v with
+    | true  -> cells.load b (scales.address v) = 11
+    | false -> false
+
+let beyond : encoder.place -> u32 -> encoder.place :=
+  | word k -> match word with
+    | encoder.at (x, n)            -> encoder.at (x, n + k)
+    | encoder.indexed (x, y, s, n) -> encoder.indexed (x, y, s, n + k)
+    | encoder.wrapped (x, y, s, n) -> encoder.wrapped (x, y, s, n + k)
+    | encoder.fixed n              -> encoder.fixed (n + k)
+    | _                            -> word
+
+let width_of : u32 -> width :=
+  | bits -> match bits with
+    | 8  -> one
+    | 16 -> two
+    | _  -> four

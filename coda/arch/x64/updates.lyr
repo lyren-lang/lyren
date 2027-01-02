@@ -23,6 +23,10 @@ let env.package.machine.constants
 
 let env.package.machine.lasts
 
+let env.package.machine.remat
+
+let env.package.machine.witness
+
 let env.package.machine.widths.(eight, four, width)
 
 let env.package.arch.encoder
@@ -32,6 +36,10 @@ let env.package.arch.values
 let env.package.arch.distances
 
 let env.package.arch.compute
+
+let env.package.arch.folds
+
+let env.package.arch.forms
 
 let env.package.arch.actions
 
@@ -54,23 +62,92 @@ let changed :
         let other := operand b use v;
         match true with
           | _ when other = v -> (at, 0, to)
-          | _ when opposite (fits b other type)              -> (at, 0, to)
-          | _ when replaces b other (w + 1) next             -> (at, 0, to)
-          | _ when opposite (writes b at put stop type w)    -> (at, 0, to)
+          | _ when opposite (fits b other type)           -> (at, 0, to)
+          | _ when replaces b other (w + 1) next          -> (at, 0, to)
+          | _ when opposite (writes b at put stop type w) -> (at, 0, to)
           // The ordinals of lasts.lyr count from 1.
-          | _ when 0 < lasts.of b v - (i + 1 + w - v)        -> (at, 0, to)
-          | _ when 0 < lasts.of b w - (i + 2 + next - 1 - v) -> (at, 0, to)
+          | _ when 0 < lasts.of b v - (i + 1 + w - v)     -> (at, 0, to)
+          | _ when is_read b (w, i + 1 + next - v) (put, stop, next) type -> (at, 0, to)
           | _ when is_float b v -> (at, 0, to)
           | _ when is_float b w -> (at, 0, to)
           | _ -> (
             let ready := words_of b (code.after b at) use (v + 1) to
               |> words_of b (code.after b use) put (w + 1);
             let (place, from) := actions.reach_at b at many ready;
-            let op := code.operation b use |> words.arithmetic_of;
-            (code.after b put, next - v, change b op type place other from)
+            let op  := code.operation b use |> words.arithmetic_of;
+            let end := change b op type place other from
+              |> forms.note_zero b type (values.register b w);
+            (code.after b put, next - v, end)
           )
       )
   )
+
+// Whether anybody needs the result w behind the store with this ordinal.
+let is_read : bytes -> (u32, u32) -> (u32, u32, u32) -> u32 -> bool :=
+  | b (w, ordinal) (put, stop, next) type -> match lasts.of b w = ordinal with
+    | true  -> false
+    | false -> opposite (asks_zero b (code.after b put) stop (w, next) type)
+
+// Whether the rest of the block only asks if w is zero. The change has just said that, and
+// nothing between the two changes the flags, so the answer needs no register of w.
+let asks_zero : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> bool :=
+  | b from stop (w, next) type -> match true with
+    | _ when opposite (lasts.of b w < lasts.beyond) -> false
+    | _ when opposite (values.register b w < 16)    -> false
+    | _ when remat.is_remat b w -> false
+    | _ -> match code.finish b stop with
+      | words.switch -> (
+        let at := folds.behind_literals b from stop next;
+        match is_question b at stop w type with
+          | false -> false
+          | true  -> (
+            let (way, left) := code.first_edge b stop;
+            folds.is_on_no_edge b way left w
+          )
+      )
+      | _            -> false
+
+// Either the switch has one case for zero, or a comparison with zero is right in front.
+let is_question : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at stop w type -> match at with
+    | _ when at = stop -> match cells.load b (stop + 2) = w with
+      | false -> false
+      | true  -> (
+        let (way, left) := code.first_edge b stop;
+        match type + cells.load4 b (way - 4) with
+          | 0 -> left = 2
+          | _ -> false
+      )
+    | _ when code.after b at = stop -> match witness.subject_of b stop with
+      | forms.value -> false
+      | forms.flags -> match code.type b at = type with
+        | false -> false
+        | true  -> is_equality b at w
+    | _                             -> false
+
+let is_equality : bytes -> u32 -> u32 -> bool :=
+  | b at w -> match code.operation b at |> words.arithmetic_of with
+    | words.eq -> has_zero b at w
+    | words.ne -> has_zero b at w
+    | _        -> false
+
+let has_zero : bytes -> u32 -> u32 -> bool :=
+  | b at w -> (
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    match x = w with
+      | true  -> is_zero b y
+      | false -> match y = w with
+        | true  -> is_zero b x
+        | false -> false
+  )
+
+let is_zero : bytes -> u32 -> bool :=
+  | b v -> match constants.is_known b v with
+    | false -> false
+    | true  -> match constants.low b v with
+      | 0 -> constants.high b v = 0
+      | _ -> false
 
 let opposite : bool -> bool :=
   | true  -> false

@@ -170,34 +170,15 @@ address so a literal cannot overwrite the address in the scratch register.
 The access keeps its width and bounds check. The result takes the usual
 path through [floats.lyr](floats.lyr) for NaN repair and spills.
 
-### Bytes and halfwords of a word
-
-[extracts.lyr](extracts.lyr) reads a field of an ordinary `ld32` or `ld64` with
-`movzx` in a module without threads. A low mask of 255 or 65535 selects the
-width. An unsigned shift by a constant multiple of eight selects the byte
-offset. The shift alone suffices if it leaves just 8 or 16 bits. For example,
-`(ld32 [p] ≫u 8) & 65535` reads two bytes at `p + 1` on this little-endian
-machine. Each value that disappears must have exactly one use. Only literals
-that emit no code may come between the instructions.
-
-[actions.lyr](actions.lyr) still computes the address and checks it for the
-original width. Where a fault supplies part of that check, a field that ends
-early also needs a `testb` at the last byte of the word. This includes wide
-addresses that can reach a guard page. For a [scaled sum](#scaled-sums) in
-GS, a nonzero field offset must come **after** the 32-bit sum wraps. A
-32-bit `lea` forms that sum before the load adds its offset in 64 bits.
-See [extracted.coda](../../../tests/compiler/coda/graph/modules/extracted.coda)
-for both kinds of wrap and the [Linux tests](../../../tests/compiler/coda/linux/README.md)
-for the faults.
-
 ### Updates in place
 
 [updates.lyr](updates.lyr) turns a `ld32` or `ld64`, an `add`, `sub`, `and`, `or` or `xor` of
 the word, and the store of the result to the same place into one instruction such as
 `add dword [rsi + 8], 1`. All of this has to hold:
 
-- The sum is the only reader of the word, and the store is the only one of the sum. No
-  register gets either of them.
+- The sum is the only reader of the word, and the store is the only one of the sum. Only
+  a switch right behind the store may also ask whether the sum is zero, which the flags
+  of the instruction say. No register gets either of them.
 - Both accesses have the same width, the same [distance](#distances) and the same address, as one
   value or as equal literals.
 - Before and after the sum there are at most three instructions each, which only compute
@@ -210,6 +191,26 @@ the word, and the store of the result to the same place into one instruction suc
 The store touches the bytes that the load has read, so it cannot trap on its own, and the
 one bounds check or fault is that of the load. The sequence was never atomic, and it has no
 `lock` now either.
+
+### Parts of words
+
+[extracts.lyr](extracts.lyr) reads one, two or four bytes instead of a word of 32 or 64 bits if
+only these have a reader. It follows the only reader of each value through `shr_u` by a
+literal, `wrap`, `extend_u` and an `and` with a mask of ones, and takes the last result that
+is a whole number of such bytes: `shr_u (ld32 p) 24` becomes `movzx r, byte [p + 3]`.
+
+A word that is partly outside of the memory has to trap, so the address is a literal or the
+part has the last byte of the word. No proof from [distances](#distances) or
+[wide guards](../../machine/within.lyr) replaces that. They say that a sum does not begin again at 0,
+or that the pages behind the memory catch the access, and neither means that the whole word
+is inside. A sum with [`gs`](segments.lyr) begins again at 0 behind 2^32, where the last byte
+of a word could be at an address that exists, so it always reads the whole word. This is the
+form of most elements of a `vec` in a module with a memory of up to 4 GiB.
+
+A `testb` of the last byte could keep the trap for any other part, and a `lea` in 32 bits the
+place of a sum with `gs`. Neither saves an instruction over a load with a `movzx` or a shift
+behind it, and the first one reads the memory twice, so such a word stays whole. A module
+with threads keeps all of its words whole.
 
 ### Large literals
 
@@ -552,7 +553,7 @@ Variant lists: [x64_linux.files](../../targets/x64_linux.files), [x64_windows.fi
 | [encoder.lyr](encoder.lyr), [locked.lyr](locked.lyr), [branches.lyr](branches.lyr), [lower.lyr](lower.lyr) | Instruction/branch encoding, function/block/edge lowering |
 | [handover.lyr](handover.lyr), [shorts.lyr](shorts.lyr), [loops.lyr](loops.lyr), [dispatch.lyr](dispatch.lyr), [selects.lyr](selects.lyr), [switches.lyr](switches.lyr) | Arguments and results, [short forward branches](#short-branches), [places of loops](#loops), conditional moves, switch dispatch |
 | [forms.lyr](forms.lyr), [compute.lyr](compute.lyr), [conditions.lyr](conditions.lyr), [quotients.lyr](quotients.lyr), [products.lyr](products.lyr), [zeros.lyr](zeros.lyr) | Power-of-two rewrites, ALU/cmp, magic division, `rax`/`rcx`/`rdx` + `mul` fusion, `extend_u` elision |
-| [distances.lyr](distances.lyr), [scales.lyr](scales.lyr), [segments.lyr](segments.lyr), [chains.lyr](chains.lyr), [covers.lyr](covers.lyr), [fused.lyr](fused.lyr), [updates.lyr](updates.lyr), [wide_folds.lyr](wide_folds.lyr) | [Addressing distances](#distances), [scaled sums](#scaled-sums)/rotations, [sums with a carry](#sums-of-long-numbers), [access-covered checks](#checks-that-an-access-makes), load fusion, [updates in place](#updates-in-place) |
+| [distances.lyr](distances.lyr), [scales.lyr](scales.lyr), [segments.lyr](segments.lyr), [chains.lyr](chains.lyr), [covers.lyr](covers.lyr), [fused.lyr](fused.lyr), [updates.lyr](updates.lyr), [extracts.lyr](extracts.lyr), [wide_folds.lyr](wide_folds.lyr) | [Addressing distances](#distances), [scaled sums](#scaled-sums)/rotations, [sums with a carry](#sums-of-long-numbers), [access-covered checks](#checks-that-an-access-makes), load fusion, [updates in place](#updates-in-place), [parts of words](#parts-of-words) |
 | [behind.lyr](behind.lyr), [literals.lyr](literals.lyr), [early.lyr](early.lyr) | [Large literals](#large-literals)/NaN repairs/jump tables behind functions; vector literals; loop float literal hoisting (`flt`/`fle`) |
 | [cpu.lyr](cpu.lyr), [joins.lyr](joins.lyr), [vex.lyr](vex.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr), [hashing.lyr](hashing.lyr) | [AVX2](#avx2) detection, `ymm` pairing, VEX, SSE2/float/vector/shuffle lowering |
 | [references.lyr](references.lyr), [atomics.lyr](atomics.lyr), [actions.lyr](actions.lyr), [deferred.lyr](deferred.lyr), [ranges.lyr](ranges.lyr) | Indirect calls, [atomics](#atomic-forms), memory/I/O/check/charge actions, `copy`/`fill` |
