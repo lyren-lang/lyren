@@ -216,6 +216,41 @@ takes 281.7 instead of 329.9 million instructions, as QEMU counts them, and `bou
 264.9 as before. An aarch64 access has no such address, so `sieve`, `bounce` and `json` take
 as many instructions there as before, within 0.4 %. Nothing was timed on x86-64.
 
+### Instruction counts on 2 January 2027
+
+On an M2 Max with macOS 26.6.2, the table gives millions of instructions retired
+per process, including startup and each language's harness. The host was busy.
+These counts cannot rank elapsed time. In particular, compare `sieve` with
+[the earlier times](#results-on-31-december-2026) on a different machine.
+
+Use the checkouts above. We built Lyren with `./x boot --jobs 2` at
+`0ee7771fb3` with the [edge walk change](../README.md#surveying-edges)
+and built each program with `lyr build`. Rust used rustc 1.98.1 with
+`-C opt-level=3`. C++ used Homebrew g++ 13.2.0 with `-O3` and the macOS
+13.3 SDK. The linker warned of different deployment versions (16 and 26).
+
+Run each row of [programs.tsv](programs.tsv) under `/usr/bin/time -l`.
+Feed [request.json](request.json) to the program and to each harness,
+passing columns two through four as arguments to the harnesses. Check the
+Lyren output against column five followed by `value ()` and require each
+harness to report success. After one warmup, take the median of nine runs,
+rotating the first language each time in the order below.
+
+| Program | Lyren | Rust | C++ |
+| --- | ---: | ---: | ---: |
+| `json` | 125.50 | 283.08 | 1551.43 |
+| `cd` | 311.45 | 333.76 | 585.04 |
+| `havlak` | 525.72 | 661.99 | 1408.30 |
+| `bounce` | 219.47 | 154.07 | 232.28 |
+| `list` | 351.08 | 336.39 | 364.02 |
+| `mandelbrot` | 116.39 | 136.73 | 249.53 |
+| `nbody` | 214.14 | 105.33 | 248.18 |
+| `permute` | 287.83 | 327.74 | 381.32 |
+| `queens` | 95.36 | 198.60 | 398.08 |
+| `sieve` | 291.83 | 459.32 | 423.07 |
+| `storage` | 1018.44 | 2797.57 | 2722.50 |
+| `towers` | 327.08 | 279.69 | 329.20 |
+
 ## Where they differ
 
 The structure of a program and the order of its arithmetic are those of the original. Lyren

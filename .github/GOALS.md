@@ -21,13 +21,18 @@ Ownership, dependent types and effects come before all of these, see the
 ## Native code is the fastest
 
 Each program of [awfy](../.x/bench/awfy/README.md) and [std](../.x/bench/std/README.md)
-shall beat C++, Rust and Blood. No pass may assume what is not proved, and in doubt the
-slower code stays.
+shall beat C++, Rust and Blood. The target is one hundred times as fast as
+`rustc -O` on the same algorithm, without slowing down compilation. No pass
+may assume what is not proved, and in doubt the slower code stays.
 
 On 31 December 2026 Lyren was ahead of both g++ and rustc in `json`, `cd`, `havlak`,
 `permute`, `queens`, `storage` and `towers`, and level with them in `mandelbrot`. It was
 behind the faster of the two in `nbody` (1.9 times its time), `bounce` (1.7), `sieve`
 (1.6) and `list` (1.5). Those four come next.
+
+On 2 January 2027, [instruction counts on an M2 Max][counts]
+put `nbody` at 2.03 times Rust's count, `bounce` at 1.42, `list` at 1.04
+and `sieve` at 0.64. Repeat the timing comparison on a quiet host.
 
 The [order of the steps](../coda/optimizations/order.md) lists the gaps. A float
 that is stored has its NaN put right, even if only floats read
@@ -35,6 +40,8 @@ it back, which needs to know [which loads can see a store](../coda/optimizations
 (M19). Both recursive and nonrecursive functions can now
 [defer their frames](../coda/machine/framing.lyr). A loop that returns to a
 block with saved registers still requires the saves on the first visit.
+
+[counts]: ../.x/bench/awfy/README.md#instruction-counts-on-2-january-2027
 
 ## The compiler repeats less work
 
