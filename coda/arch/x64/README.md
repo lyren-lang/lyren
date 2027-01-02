@@ -258,6 +258,13 @@ Functions requiring [`x86_64.avx2`](../../graph/features.md) emit AVX; others st
   also checks overlapping masks, reversed halves and separate uses on an edge.
 - **Unsigned comparisons:** `vlt_u` for 8-, 16- and 32-bit lanes uses `vpmaxub`, `vpmaxuw` or `vpmaxud`. The result differs from the first input exactly where that input is smaller. [Unsigned lanes](../../../tests/compiler/coda/graph/modules/unsigned_lanes.coda) checks both operand orders for bytes and the 16-bit mask on the same inputs.
 - **256-bit `ymm` pairs ([joins.lyr](joins.lyr), [pairs.lyr](../../machine/pairs.lyr)):** Adjacent vector ops (as from Lyren `simd f32 8`) fuse into one `ymm` op and one register-allocation pair, starting from two loads (even non-adjacent) through all ops except `i8`/`i64` `vmul`, `i64` `vlt_u`, and byte `shuffle`. Operands from literals, `splat`, or loads fill both halves natively; other halves assemble inline only when paired inputs equal or exceed assemblies (except `vsqrt`/`vdiv`). Values crossing edges, calls, or references stay split (e.g., 8-lane loop sums stay 2 `xmm`s). Loads and stores 16 bytes apart are one access, also with the address of the upper half or up to four other word operations between them ([pairs_beside](../../../tests/compiler/coda/graph/modules/pairs_beside.coda)); adjacent 16-byte stores of adjacent loads or of one broadcast/literal also pair directly into 256-bit copies and fills. A loaded pair that only one bitwise operation reads is its operand in the memory ([wide_folds.lyr](wide_folds.lyr)); spilled pairs use adjacent slots written by one 256-bit store (split stores hurt store-forwarding and slowed the plane engine 11–15%).
+- **Repeated inputs:** When the lower input to a paired binary operation owns
+  an `xmm` register on its own, [wides.lyr](wides.lyr) can insert the other
+  input above it without disturbing the low lanes. A later use in the same
+  block can read the assembled register if both value numbers still match.
+  [Changing the upper input](../../../tests/compiler/coda/graph/modules/changing_halves.coda)
+  requires a fresh insert, as do calls and block boundaries. Functions with
+  delayed NaN repairs keep using temporary registers.
 - **Shifts by a number:** The assembler writes a literal for each use, so each of two shifts has its own count, and the second count stands between them. Literals may, and two with the same bits are one count. The pair is then one `vpsrld ymm, ymm, imm8` (or `vpslld`, `vpsrlq`, `vpsraw` and so on) that leaves its operand in place. Counts that differ stay two shifts. A shift by a number of one `xmm` has the same form.
 - **Exit transition:** Functions with pairs emit `vzeroupper` before calls and returns to avoid SSE2 transition stalls.
 
