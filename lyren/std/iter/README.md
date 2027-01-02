@@ -3,7 +3,7 @@
 This package is `//std/iter`. It implements the traversal part of the
 [required operation contracts](../../.x/spec/19-services.md#required-operation-contracts)
 for words. Each library uses those above it, and most of them the checked
-operations of [arithmetic.lyr](../num/arithmetic.lyr).
+operations of [operations.lyr](../num/shifts/operations.lyr).
 
 | Library | What it holds |
 | --- | --- |

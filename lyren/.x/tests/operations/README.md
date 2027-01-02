@@ -4,7 +4,7 @@ These programs run rows of [operations.jsonl](../operations.jsonl)
 through the [traversal library](../../../std/iter/) and
 [fixed storage](#fixed-storage). Like the
 [services programs](../services/README.md) each one is joined after
-`arithmetic.lyr`, the traversal library and
+[operations.lyr](../../../std/num/shifts/operations.lyr), the traversal library and
 [services/io.lyr](../services/io.lyr). The storage programs also join
 [fixed_storage.lyr](fixed_storage.lyr) and [storage_io.lyr](storage_io.lyr). The
 [CLI suite](../../../build/tests/executable.lyr) builds each as a

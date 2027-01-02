@@ -4,8 +4,9 @@ These programs run the traversal and transfer rows of
 [services.jsonl](../services.jsonl) through the
 [traversal library](../../../std/iter/) and the
 [exact transfers](../../../std/io/io.lyr). Each one is joined after
-`arithmetic.lyr`, the library and [io.lyr](io.lyr), compiled with C0 and run
-natively. Its output must match the `.out` file of the same name. The
+[operations.lyr](../../../std/num/shifts/operations.lyr), the library and
+[io.lyr](io.lyr), compiled with C0 and run natively. Its output must match the
+`.out` file of the same name. The
 [CLI suite](../../../build/tests/executable.lyr) builds every program
 below as a release product on each workspace replay and requires exit
 status 0, an empty stderr and exactly that output.
@@ -181,7 +182,7 @@ lowerer and `C0` to the native compiler it makes from
 
 ```
 work=$(mktemp -d)
-lib="lyren/std/num/arithmetic.lyr lyren/std/iter/stages.lyr"
+lib="lyren/std/num/shifts/operations.lyr lyren/std/iter/stages.lyr"
 lib="$lib lyren/std/iter/stateful.lyr lyren/std/iter/traversal.lyr"
 lib="$lib lyren/std/iter/sinks.lyr"
 lib="$lib lyren/.x/tests/services/io.lyr"

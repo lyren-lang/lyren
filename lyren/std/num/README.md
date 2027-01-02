@@ -1,26 +1,23 @@
 # Numbers
 
-This package is `//std/num`. Its library `arithmetic` checks sums,
-differences, products and shifts of words. Its library `division` divides
-fixed-width integers by checked evidence.
+The standard module [env.std.num.arithmetic](../src/num/arithmetic.lyr)
+provides `plus`, `less` and `times`. They compose in a pipeline and report
+overflow with `fail overflow`.
 
-The libraries `arithmetic`, `bits` and `digits` are
-[modules](../../build/packages.md#modules) with short names
-`env.std.num.arithmetic`, `env.std.num.bits` and `env.std.num.digits`.
+The bootstrap package `//std/num` provides `division`, `bits` and `digits`.
+See [module names](../../build/packages.md#modules) for how to import them.
 
 ## Checked arithmetic
 
-[arithmetic.lyr](arithmetic.lyr) exports the S0 interface to
-[operations.lyr](shifts/operations.lyr). The full dialect's `checked.add`,
-`checked.sub` and `checked.mul` give options. The interface reports
+The full-dialect [operations](shifts/operations.lyr) module adapts
+`checked.add`, `checked.sub` and `checked.mul` to callers that need
 `exact n` or `overflow`. The shifts `checked_shl word count` and
 `checked_shr word count` discard bits beyond the word and give `shifted n`.
 A count of 32 or more gives `invalid_shift`, even when the word is zero.
 
-The joined programs of `//std:spec` and `//std/iter` take `operations`
-directly so all names stay in one scope. Run `lyr test //std/num:spec` to
-check the S0 exports. The [full dialect](../src/num/arithmetic.lyr) has
-its own arithmetic module with named failures.
+The suites `//std/num:spec` and `//std:spec` and the traversal libraries
+depend directly on `//std/num/shifts:operations`. Run `lyr test //std/num:spec`
+to check the boundary cases.
 
 ## Bits of a word
 
@@ -56,7 +53,7 @@ too.
 The last two rows make a word a set of numbers below 32. Then `or a` joins two
 sets, `and a` keeps what both have and `count` gives the size.
 
-No function fails. `checked_shl` of `arithmetic` is the shift that refuses
+No function fails. `checked_shl` of `operations` is the shift that refuses
 a count of 32 or more.
 
 [Word operations](shifts/shifts.lyr) in the full dialect supply shifts,
