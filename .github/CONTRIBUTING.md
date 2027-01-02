@@ -79,10 +79,14 @@ Check every commit on the branch. A compliant PR title alone is insufficient.
    Do not squash-merge or create merge commits. If rebase is unavailable,
    resolve the blocker before landing. Authorized direct updates must
    fast-forward with a linear series of commits. Never force-push to main.
-4. Name yourself in commits that an AI wrote. A rebase keeps the author of a
-   commit and makes whoever merges its committer. If the author is an AI, main
-   shows only the person who merged, and nothing counts for you. End each
-   message with this line, beside its other trailers:
+4. Credit each person once per commit. When rebasing an external pull request,
+   keep the original author. Never repeat the author as a co-author, even
+   with another email address for the same GitHub account.
+
+   If an AI commits under your Git identity, you are already the author.
+   Only when the AI is the Git author should it add a trailer for the person
+   it represents. Give each additional human contributor one trailer at
+   the end of the message:
 
    ```text
    Co-authored-by: NAME <ID+LOGIN@users.noreply.github.com>

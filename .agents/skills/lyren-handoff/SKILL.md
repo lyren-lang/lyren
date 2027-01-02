@@ -42,6 +42,8 @@ Next unblocked action, owner if agreed, and issue or commit link
 
 Follow the [commit and merge policy](../../../.github/CONTRIBUTING.md#commit-and-merge-policy).
 Check every commit for Conventional Commits. Use Rebase and merge for PRs.
+Check the author and trailers together with `git log --format=full origin/main..HEAD`.
+Keep the original author and count each GitHub account once across email addresses.
 Never create a merge commit. Reassess approval after conflict resolution.
 
 Before an authorized publish, fetch the intended branch, inspect overlapping

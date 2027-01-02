@@ -25,6 +25,7 @@ If so, link the approval with reviewer, scope and revision before landing.
 ## Landing
 
 Use [Conventional Commits and Rebase and merge][landing]. No merge commits.
+Does each commit keep its original author and credit each person only once?
 
 [review]: https://github.com/lyren-lang/lyren/blob/main/.github/CONTRIBUTING.md#roles-and-review
 [landing]: https://github.com/lyren-lang/lyren/blob/main/.github/CONTRIBUTING.md#commit-and-merge-policy
