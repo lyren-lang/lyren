@@ -7,10 +7,11 @@ let env.s0.mem.(bytes)
 // checker knows a repeated name of a selection, and that has its own reason.
 let names_import_member :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b text start end from at offset -> match true with
-    | _ when opposite (detail_is text from at "scope") -> false
-    | _ when detail_is text start end "taken"          -> false
-    | _                                                -> in_import b offset
+  | b text start end from at offset -> match detail_is text from at "scope" with
+    | false -> false
+    | true  -> match detail_is text start end "taken" with
+      | true  -> false
+      | false -> in_import b offset
 
 // Write what is wrong with a name in the list of an import: a second one, or one
 // that the module does not give to this one or does not have.
@@ -18,13 +19,15 @@ let import_name_text : bytes -> bytes -> u32 -> u32 :=
   | out b offset -> (
     let stop := lex_name_end b offset;
     let list := list_start b offset;
-    match listed_before b offset (stop - offset) list with
+    let path := path_start b (list - 2);
+    let (low, _) := module_around b syntax_node_base offset (0, syntax_end_step);
+    match listed_before b syntax_node_base low (offset, stop) (path, list - 2) with
       | true  -> (
         let _ := put_source out b offset stop;
         put_text out " is imported twice" 0
       )
       | false -> (
-        let _ := put_source out b (path_start b (list - 2)) (list - 2);
+        let _ := put_source out b path (list - 2);
         let _ := put_text out " has no public name " 0;
         put_source out b offset stop
       )
@@ -44,15 +47,60 @@ let path_start : bytes -> u32 -> u32 :=
     | _ when lex_name_end b (stop - 1) = stop - 1 -> stop
     | _                                           -> path_start b (stop - 1)
 
-// Whether the name of length bytes at offset also stands in the list from at on,
-// as a whole word before offset.
-let listed_before : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b offset length at -> match true with
-    | _ when opposite (at < offset) -> false
-    | _ when opposite (lex_name_end b (at - 1) = at - 1) ->
-      listed_before b offset length (at + 1)
-    | _ when opposite (lex_name_end b at = at + length)  ->
-      listed_before b offset length (at + 1)
-    | _ when same_source b at offset length 0 -> true
-    | _ ->
-      listed_before b offset length (at + 1)
+// Linked imports leave the root, but their declaration records remain.
+// The linker expands a nested list into declarations that need not be in
+// source order. Compare the places of the local names in this module.
+let import_record_bytes := 20
+
+let listed_before : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) -> bool :=
+  | b node low place module -> match tree_record b node with
+    | false -> false
+    | true  -> match node_kind b node with
+      | kind when kind = tree_declaration -> (
+        let (offset, _) := place;
+        let start := node_start b node;
+        match start with
+          | _ when opposite (start - low < offset - low) ->
+            listed_before b (node + import_record_bytes) low place module
+          | _ when binds_import b node place module -> true
+          | _ -> listed_before b (node + import_record_bytes) low place module
+      )
+      | _ -> listed_before b (node + import_record_bytes) low place module
+
+// A scope may precede the selection. A whole module has no list of names.
+let binds_import : bytes -> u32 -> (u32, u32) -> (u32, u32) -> bool :=
+  | b declaration place module -> (
+    let head   := first_child b declaration;
+    let select := match node_kind b head = tree_group with
+      | true  -> next_sibling b head
+      | false -> head;
+    let path  := first_child b select;
+    let group := next_sibling b path;
+    match node_kind b select with
+      | k when opposite (k = tree_select)                -> false
+      | _ when opposite (node_kind b group = tree_group) -> false
+      | _ when opposite (names b path module)            -> false
+      | _ -> (
+        let inner := first_child b group;
+        let first := match node_kind b inner = tree_tuple with
+          | true  -> first_child b inner
+          | false -> inner;
+        earlier_binding b first place syntax_node_limit
+      )
+  )
+
+// Only the left side of local := exported binds a name.
+let earlier_binding : bytes -> u32 -> (u32, u32) -> u32 -> bool :=
+  | b item place left -> match item with
+    | 0               -> false
+    | _ when left = 0 -> false
+    | _ -> (
+      let (offset, _) := place;
+      let local := match node_kind b item = tree_assignment with
+        | true  -> first_child b item
+        | false -> item;
+      match node_start b local with
+        | start when opposite (start < offset) -> false
+        | _ when names b local place           -> true
+        | _ -> earlier_binding b (next_sibling b item) place (left - 1)
+    )
