@@ -15,7 +15,8 @@ never from file contents. `lyr fmt --blocks FILE` formats S0 sequences as
   [reordering.lyr](reordering.lyr) inspects every input byte and rejects with
   `error[N15]` (e.g. `a.lyr:1:13  error[N15] U+202E reorders the text around it. Write
   \u{202E} in a string`), leaving files untouched. If the S0 filter stops, `lyr` names
-  the file and discards partial output.
+  the file and discards partial output. Run `lyr test //formatter:spec` to
+  check all 12 controls and the bytes just outside each [range](spec.lyr).
 - `--write` and `--check` follow `--dialect` or `--blocks`, accept any number of files
   across both dialects, and print each path whose layout differs (one per line).
   `--write` rewrites in place (exit 0); `--check` modifies nothing (exit 1 if any path
