@@ -358,11 +358,112 @@ let lower_text_line : bytes -> bytes -> (u32, u32) -> u32 -> u32 :=
 // String equality `a = b` (and `decide_bool (a = b)`).
 let lower_str_equal : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f left right at -> (
-    let cmp := emit_str_cmp b e f left right at;
+    let ru := unwrapped b right;
+    let lu := unwrapped b left;
+    match is_plain_text_lit b ru with
+      | true  -> lower_str_equal_lit b e f left right ru false at
+      | false -> match is_plain_text_lit b lu with
+        | true  -> lower_str_equal_lit b e f left right lu true at
+        | false -> lower_str_equal_pair b e f left right at
+  )
+
+let is_plain_text_lit : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = 3 with
+    | false -> false
+    | true  -> first_child b node = 0
+
+let lower_str_equal_lit :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f left right lit lit_left at -> (
+    let start := node_start b lit;
+    let stop  := node_end   b lit;
+    let out   := alloc (stop - start + 16);
+    let len   := coda_decode_frag b e out start stop start stop at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> match is_inline_str_len len with
+        | false -> lower_str_equal_pair b e f left right at
+        | true  -> (
+          let other := match lit_left with
+            | true  -> right
+            | false -> left;
+          let (ptr, n) := lower_text_parts b e f other at;
+          match ir_goes_on e f with
+            | false -> (0, 0)
+            | true  -> match len with
+              | 0 -> ir_vlist_one e f (emit_bin_k e f op_eq n 0 at) at
+              | _ -> lower_str_equal_word e f ptr n out len at
+        )
+  )
+
+let is_inline_str_len : u32 -> bool :=
+  | len -> match len with
+    | 0 -> true
+    | 1 -> true
+    | 2 -> true
+    | 4 -> true
+    | 8 -> true
+    | _ -> false
+
+// Guard `n == len` before loading `len` bytes from `ptr`.
+let lower_str_equal_word :
+  bytes -> bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f ptr n out len at -> (
+    let eq_len    := emit_bin_k e f op_eq n len at;
+    let check_blk := ir_empty_block e f;
+    let done_blk  := ir_new_i32_block e f 1;
+    let no_args   := ir_vlist_push e f (emit_const32 e f 0 at) at;
+    let _         := ir_end_test e f eq_len check_blk 0 0 done_blk no_args 1;
+    let _         := ir_enter_block f check_blk;
+    let ok        := match len with
+      | 1 -> emit_bin_k e f op_eq (emit_load8 e f ptr at) (get (out, 8)) at
+      | 2 -> emit_bin_k e f op_eq (emit_load16 e f ptr at) (str_le16 out 8) at
+      | 4 -> emit_bin_k e f op_eq (emit_load32 e f ptr at) (str_le32 out 8) at
+      | _ -> emit_binary e f op_eq (emit_load64 e f ptr at)
+        (emit_const64 e f (str_le32 out 8) (str_le32 out 12) at) at;
+    let _ := ir_jump_one e f done_blk ok at;
+    let _ := ir_enter_block f done_blk;
+    ir_vlist_one e f (ir_blk_args_vstart f done_blk) at
+  )
+
+let str_le16 : bytes -> u32 -> u32 :=
+  | buf off -> get (buf, off) + 256 * get (buf, off + 1)
+
+let str_le32 : bytes -> u32 -> u32 :=
+  | buf off -> str_le16 buf off + 65536 * str_le16 buf (off + 2)
+
+// Dynamic string equality: inline length fast-reject and empty fast-accept
+// before calling `rt_str_cmp`.
+let lower_str_equal_pair :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right at -> (
+    let (first,  length)  := lower_text_parts b e f left  at;
+    let (second, further) := lower_text_parts b e f right at;
     match ir_goes_on e f with
       | false -> (0, 0)
-      | true  -> ir_vlist_one e f
-        (emit_bin_k e f op_eq cmp 1 at) at
+      | true  -> (
+        let same_len := emit_binary e f op_eq length further at;
+        let zero_blk := ir_empty_block e f;
+        let call_blk := ir_empty_block e f;
+        let done_blk := ir_new_i32_block e f 1;
+        let no_args  := ir_vlist_push e f (emit_const32 e f 0 at) at;
+        let _        := ir_end_test e f same_len zero_blk 0 0 done_blk no_args 1;
+        let _        := ir_enter_block f zero_blk;
+        let is_zero  := emit_bin_k e f op_eq length 0 at;
+        let yes_args := ir_vlist_push e f (emit_const32 e f 1 at) at;
+        let _        := ir_end_test e f is_zero done_blk yes_args 1 call_blk 0 0;
+        let _        := ir_enter_block f call_blk;
+        let as_      := ir_vlist_start f;
+        let _        := ir_vlist_push e f first   at;
+        let _        := ir_vlist_push e f length  at;
+        let _        := ir_vlist_push e f second  at;
+        let _        := ir_vlist_push e f further at;
+        let cmp      := emit_rt_call_n e f 9 as_ 4 1 at;
+        let ok       := emit_bin_k e f op_eq cmp 1 at;
+        let _        := ir_jump_one e f done_blk ok at;
+        let _        := ir_enter_block f done_blk;
+        ir_vlist_one e f (ir_blk_args_vstart f done_blk) at
+      )
   )
 
 // String ordering: mode 0 (<), 1 (>), 2 (<=), 3 (>=).
