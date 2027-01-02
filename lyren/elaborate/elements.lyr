@@ -19,41 +19,44 @@ let use_inspect := 4
 // lies behind those of arena.lyr that end with elaborate_told.
 let elaborate_kept := 107184
 
-// Whether patterns read what a path selects where it is.
+// Patterns inspect an element in place, and so too a field of a local that
+// holds a loan on the way to it, or a field that holds a shared loan itself.
 let reads_in_place : bytes -> bytes -> u32 -> bool :=
   | b e node -> match reads_element b e node with
     | true  -> true
-    | false -> reads_lent b e node
-
-// Whether a path selects a field from what a name lends, itself or in a field.
-let reads_lent : bytes -> bytes -> u32 -> bool :=
-  | b e node -> (
-    let whole := lent_node b e node;
-    let found := named_local b e (projected_place b e whole);
-    match true with
-      | _ when opposite (projects b whole) -> false
-      | _ when found = 0                 -> false
-      | _ when reached_by_loan b e whole -> true
-      | _                                -> selects_loan b e whole
-  )
+    | false -> (
+      let whole := lent_node b e node;
+      match projects b whole with
+        | false -> false
+        | true  -> match named_local b e (projected_place b e whole) with
+          | 0 -> false
+          | _ when reached_by_loan b e whole -> true
+          | _                                -> selects_loan b e whole
+    )
 
 // Whether a path selects an element, or a part of one, from what a name holds.
 let reads_element : bytes -> bytes -> u32 -> bool :=
-  | b e node -> match passes_element b e node with
+  | b e node -> match through_index b e node false with
     | true  -> node_kind b (projected_place b e node) = tree_name
     | false -> false
 
-let passes_element : bytes -> bytes -> u32 -> bool :=
-  | b e node -> (
+// A range brings a loan of its own. A single element must stay in the
+// collection. Either index may occur anywhere along a path of projections.
+let through_index : bytes -> bytes -> u32 -> bool -> bool :=
+  | b e node range -> (
     let whole := lent_node b e node;
     let found := match node_kind b whole = tree_index with
-      | true  -> opposite (selects_range b whole)
-      | false -> false;
-    match true with
-      | _ when opposite (projects b whole) -> false
-      | _ when found -> true
-      | _ when opposite (elaborate_step e 0) -> false
-      | _                                    -> passes_element b e (first_child b whole)
+      | false -> false
+      | true  -> match selects_range b whole with
+        | true  -> range
+        | false -> opposite range;
+    match projects b whole with
+      | false -> false
+      | true  -> match found with
+        | true  -> true
+        | false -> match elaborate_step e 0 with
+          | true  -> through_index b e (first_child b whole) range
+          | false -> false
   )
 
 // The subject of patterns that is read in place. keep_element asks for each pattern
@@ -106,13 +109,14 @@ let read_whole : bytes -> u32 -> u32 -> bool :=
 
 // A use by value of a part that does not copy. Nothing here says which type is wanted. By
 // chapter 26 a field behind a loan then gives a loan of it, as the name does above.
-let moves_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e node ty how -> (
+let moves_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e node ty how base -> (
     let at := node_start b node;
-    match true with
+    match how with
       | _ when opposite (how = use_consume) -> unsupported e missing_expression at
       | _ when reads_element b e node       -> leaves_place e ty at
       | _ when reached_by_loan b e node     -> stays_behind_loan e at
+      | _ when leaves_local b e node ty     -> move_field b e node base ty
       | _                                   -> unsupported e missing_expression at
   )
 
