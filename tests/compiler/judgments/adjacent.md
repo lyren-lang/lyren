@@ -248,6 +248,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [sum_then_move](cases/sum_then_move.lyr) | judgments_sort | An ownership error ends the check before the next sum has its type. A match before it covers its own sum, whose constructors the tree tells. |
 | [sum_then_scope](cases/sum_then_scope.lyr) | judgments_sort | So does an unknown name, which is the scope error of the unit. The match before it was a coverage error. |
 | [sum_then_payload](cases/sum_then_payload.lyr) | judgments_sort | So does a payload that is not read here, while the constructor before it has a payload and no type yet. |
+| [nested_cell_field](cases/nested_cell_field.lyr) | judgments_sort | The second field hides a cell inside an option. The first field merely names a type parameter. |
 | [drop_alone](cases/drop_alone.lyr) | judgments_max | `drop` as an argument: its type would ask what a letter may drop, so it is unsupported. |
 | [drop_typed](cases/drop_typed.lyr) | drop_alone | No chapter gives `drop` a type argument in braces, so it is unsupported. |
 | [linear_alone](cases/linear_alone.lyr) | drop_alone | `linear` as an argument: its type would let a letter stand for a value with a duty, so it is unsupported. |
