@@ -51,7 +51,7 @@ that copies. The attacks named `inferred_payload_` in
 Under a signature each arm tells how often the result runs, and the arm with the
 fewest calls counts. A body that calls its own function before all arms have told
 takes the result to run again, and no arm may then give another one. Each use of an
-alias of a function type, as `let step := u32 -> u32`, has a number of its own.
+alias of a function type, as `let step : type := u32 -> u32`, has a number of its own.
 
 A shared loan of a place limits nothing here, since [kept loans](loans.md) already follow
 it. A prefix that was given an exclusive loan has that place alone, and so has a clause

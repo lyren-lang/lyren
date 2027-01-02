@@ -15,7 +15,7 @@ used that way.
 | `let word := u32`, `let maybe := option` | A transparent alias of a scalar type, so `word 3` is `u32 3`, or of a [constructor](declarations.md#higher-kinds), so `maybe u8` is `option u8`. |
 | `let quad := simd f32 4`, `let row := array u32 64` | A transparent alias of a [vector](lanes.md) or an array with all its inputs. The count is a numeral or a constant that is one. |
 | `let small := refine u32 (\| x -> x < 10)` | A [refinement](refinements.md): the `u32` values for which the predicate has a proof. |
-| `let step := u32 -> u32`, `let step : type := u32 -> u32` | A transparent alias of a function type, effects included. It names no type parameter and no region, which are unsupported `generic` and `region`, and as a value it is unsupported `type`. One such as `{a : type} -> a -> a` is the type of a [polymorphic input](declarations.md#polymorphic-inputs). |
+| `let step : type := u32 -> u32` | A transparent alias of a function type, effects included. It names no type parameter and no region, which are unsupported `generic` and `region`, and as a value it is unsupported `type`. One such as `{a : type} -> a -> a` is the type of a [polymorphic input](declarations.md#polymorphic-inputs). |
 | `let f := \| (x : t) : r -> body` | One clause with typed inputs. |
 | `let subtract := \| (x y : u32) -> x - y` | One clause with two inputs of the same type. |
 | `let shape := \| a -> ( \| leaf a \| empty )` | A sum with a type parameter. It may have none or several. Each constructor has no payload or one, which may be a product. |
