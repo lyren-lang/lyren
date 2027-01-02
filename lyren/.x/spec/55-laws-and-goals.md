@@ -91,6 +91,16 @@ establish a link. Matching needs no normalization of claim bodies, search
 over convertible types or rerun of inference. Multiple proofs create no
 choice for the checker. The gate supplies no implicit arguments.
 
+The [reference model](../../../tests/dependent/library/law_reports.lyr)
+starts with a finite chain of resolved declarations. A claim carries its
+own identity. A forwarding alias preserves the destination and an opaque
+alias hides it. Other stopping points, including detected cycles, have
+no destination. The proofs `follows` and `complete` relate this computation
+in both directions to a derivation built from direct references and
+forwarding steps. The proof `unique` rules out two distinct destinations.
+The model assumes that name resolution, cycle detection and the check
+of level arguments have already classified each step.
+
 ### The gate
 
 ```sh
@@ -160,12 +170,14 @@ when every requested pair passes. A conditional proof never counts as
 unconditional evidence for removing a runtime check.
 
 The [row model](../../../tests/dependent/library/law_reports.lyr)
-checks this table for any list of declarations already classified
-by qualification and proof dependencies. It relates the status to
-independent counts and proves that a grant needed by the claim makes
-every qualifying proof conditional. A missing proof stays missing.
-The model assumes correct classification and dependency tracking.
-It does not implement the package gate.
+decides whether a chain reaches a given law by comparing resolved
+identities. The proofs `counted` and `ignored` show how a declaration
+contributes to the row. The proof `assumption_ignored` excludes axioms
+even when the written type names the law. For any list of contributions,
+`exact` relates the status to independent counts. A grant needed by the
+claim makes every qualifying proof conditional. A missing proof stays
+missing. The model takes transitive dependencies as input. It does not
+implement the package gate.
 
 ### What the gate does not say
 

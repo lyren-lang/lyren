@@ -3,7 +3,10 @@ let env.core.(
   proof.(elim, refl),
   universe.(type),
 )
-let env.std.proof.path.(cong, trans, symm)
+let env.std.(
+  proof.numbers.(at_least, at_most, same, compare, compared),
+  proof.path.(cong, trans, symm),
+)
 
 // Chapter 55, one law in a valid unit. Classify proof bodies first.
 // Keep unrelated declarations, qualifying proofs with transitive grants,
@@ -80,16 +83,17 @@ let after_proof : ∀ (s : status) -> weaken (with_grant s) = conditional := eli
   | (s : status) -> weaken (with_grant s) = conditional
 ) refl refl refl
 
+let granted_step :
+  ∀ (s r : status) -> r = weaken s -> with_grant r = weaken (with_grant s) := opaque
+    | s r h -> trans (trans (cong with_grant h) (after_claim s)) (symm (after_proof s))
+
 let {pub} claim_grant : ∀ (p : proofs) -> report (under_grant p) = weaken (report p) :=
   opaque
     | p ->
       elim (
         | (p : proofs) -> report (under_grant p) = weaken (report p)
       ) refl (| p h -> h) (
-        | p h ->
-          trans (
-            trans (cong with_grant h) (after_claim (report p))
-          ) (symm (after_proof (report p)))
+        | p h -> granted_step (report p) (report (under_grant p)) h
       ) (| p h -> trans (cong with_grant h) (after_claim (report p))) p
 
 let mixed : proofs := granted (unrelated (independent empty))
@@ -101,3 +105,181 @@ let {pub} restricted : status := report (under_grant mixed)
 let depends : restricted = conditional := refl
 
 let absent : report (under_grant (unrelated empty)) = missing := refl
+
+// Chapter 55, one resolved chain of written types. Identity belongs to
+// the declaration in the claims module, even when it names another law.
+// Each forward is a transparent alias outside that module with the same
+// level arguments in order. Stop at a cycle, a new formula or a changed
+// argument list. A sealed alias cannot expose even a direct reference.
+let {pub} reference : type 0 := (
+  | claim   nat
+  | forward reference
+  | sealed  reference
+  | stop
+)
+
+let {pub} link : nat -> reference -> type 0 := (
+  | direct  {n : nat} : link n (claim n)
+  | through {n : nat} {r : reference} (link n r) : link n (forward r)
+)
+
+let destination : type 0 := (
+  | nowhere
+  | named nat
+)
+
+let resolve : reference -> destination := elim (
+  | (r : reference) -> destination
+) (| (n : nat) -> named n) (| (r : reference) (d : destination) -> d) (
+  | (r : reference) (d : destination) -> nowhere
+) nowhere
+
+let {pub} follows : ∀ (n : nat) (r : reference) -> link n r -> resolve r = named n :=
+  opaque
+    | n r h ->
+      elim (
+        | (n : nat) (r : reference) (e : link n r) -> resolve r = named n
+      ) (| {n : nat} -> refl) (
+        | {n : nat} {r : reference} (e : link n r) (p : resolve r = named n) -> p
+      ) h
+
+let present : destination -> nat := elim (
+  | (d : destination) -> nat
+) 0 (| (n : nat) -> 1)
+
+let index : destination -> nat := elim (| (d : destination) -> nat) 0 (| (n : nat) -> n)
+
+let {pub} unique : ∀ (n m : nat) (r : reference) -> link n r -> link m r -> n = m :=
+  opaque
+    | n m r h k ->
+      trans (symm (cong index (follows n r h))) (cong index (follows m r k))
+
+let impossible : ∀ (n : nat) -> nowhere = named n -> 1 ≤ 0 := opaque
+  | n e -> at_least {x := 0} {y := 1} (cong present e)
+
+let blocked :
+  ∀ (n : nat) (r : reference) ->
+    resolve r = nowhere -> resolve r = named n -> link n r := opaque
+      | n r h e -> elim (| (f : 1 ≤ 0) -> link n r) (impossible n (trans (symm h) e))
+
+let at_claim : ∀ (m n : nat) -> named m = named n -> link n (claim m) := opaque
+  | m n e -> elim (| (i : nat) (q : m = i) -> link i (claim m)) direct (cong index e)
+
+let {pub} complete : ∀ (n : nat) (r : reference) -> resolve r = named n -> link n r :=
+  opaque
+    | n r ->
+      elim (
+        | (r : reference) -> resolve r = named n -> link n r
+      ) (| m -> at_claim m n) (| a h e -> through (h e)) (
+        | a h -> blocked n (sealed a) refl
+      ) (blocked n stop refl) r
+
+let {pub} covered : reference := forward (forward (claim 0))
+
+let {pub} reaches : link 0 covered := complete 0 covered refl
+
+let {pub} hidden : reference := forward (sealed covered)
+
+let cannot_follow : link 0 hidden -> 1 ≤ 0 :=
+  | e -> impossible 0 (follows 0 hidden e)
+
+// Matching a resolved identity needs equality of numbers only. Neither
+// the formula of a claim nor the proof body participates in the test.
+let decision :=
+  | (p : type 0) : type 0 -> (
+    | found_link p
+    | no_link    (p -> 1 ≤ 0)
+  )
+
+let equal : ∀ (m n : nat) -> decision (m = n) := opaque
+  | m n ->
+    elim (| (c : compared m n) -> decision (m = n)) (
+      | (h : m ≤ n) ->
+        elim (
+          | (c : compared n m) -> decision (m = n)
+        ) (| (k : n ≤ m) -> found_link (same h k)) (
+          | (k : m < n) -> no_link (| e -> at_least e + k)
+        ) (compare n m)
+    ) (| (k : n < m) -> no_link (| e -> at_most e + k)) (compare m n)
+
+let compare_name : ∀ (n m : nat) -> decision (named m = named n) := opaque
+  | n m ->
+    elim (
+      | (d : decision (m = n)) -> decision (named m = named n)
+    ) (| h -> found_link (cong named h)) (
+      | f -> no_link (| e -> f (cong index e))
+    ) (equal m n)
+
+let matches : ∀ (n : nat) (d : destination) -> decision (d = named n) :=
+  | n ->
+    elim (
+      | (d : destination) -> decision (d = named n)
+    ) (no_link (impossible n)) (compare_name n)
+
+let {pub} qualify : ∀ (n : nat) (r : reference) -> decision (link n r) := opaque
+  | n r ->
+    elim (
+      | (d : decision (resolve r = named n)) -> decision (link n r)
+    ) (| h -> found_link (complete n r h)) (
+      | f -> no_link (| e -> f (follows n r e))
+    ) (matches n (resolve r))
+
+// The ledger of the proof body is an input. A declaration without
+// a body cannot count even if its written type matches exactly.
+let {pub} body : type 0 := (
+  | assumption
+  | dependent
+  | closed
+)
+
+let credit : body -> proofs -> proofs := elim (
+  | (b : body) -> proofs -> proofs
+) unrelated granted independent
+
+let record : ∀ {p : type 0} -> body -> proofs -> decision p -> proofs :=
+  | b tail ->
+    elim (| (d : decision p) -> proofs) (| h -> credit b tail) (| f -> unrelated tail)
+
+let {pub} include_proof : nat -> reference -> body -> proofs -> proofs :=
+  | n r b tail -> record b tail (qualify n r)
+
+let {pub} counted :
+  ∀ (n : nat) (r : reference) (b : body) (tail : proofs) ->
+    link n r -> include_proof n r b tail = credit b tail := opaque
+      | n r b tail h ->
+        elim (
+          | (d : decision (link n r)) -> record b tail d = credit b tail
+        ) (| e -> refl) (
+          | f -> elim (| (q : 1 ≤ 0) -> unrelated tail = credit b tail) (f h)
+        ) (qualify n r)
+
+let {pub} ignored :
+  ∀ (n : nat) (r : reference) (b : body) (tail : proofs) ->
+    (link n r -> 1 ≤ 0) -> include_proof n r b tail = unrelated tail := opaque
+      | n r b tail f ->
+        elim (| (d : decision (link n r)) -> record b tail d = unrelated tail) (
+          | h -> elim (| (q : 1 ≤ 0) -> credit b tail = unrelated tail) (f h)
+        ) (| e -> refl) (qualify n r)
+
+let {pub} assumption_ignored :
+  ∀ (n : nat) (r : reference) (tail : proofs) ->
+    include_proof n r assumption tail = unrelated tail := opaque
+      | n r tail ->
+        elim (
+          | (d : decision (link n r)) -> record assumption tail d = unrelated tail
+        ) (| h -> refl) (| f -> refl) (qualify n r)
+
+let {pub} forwarded : status := report (include_proof 0 covered closed empty)
+
+let counted_body : forwarded = proved := cong report (
+  counted 0 covered closed empty reaches
+)
+
+let conditional_body : report (include_proof 0 covered dependent empty) = conditional :=
+  cong report (counted 0 covered dependent empty reaches)
+
+let {pub} concealed : status := report (include_proof 0 hidden closed empty)
+
+let ignored_body : concealed = missing := cong report (
+  ignored 0 hidden closed empty cannot_follow
+)
