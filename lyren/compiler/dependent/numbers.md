@@ -596,6 +596,11 @@ argument that the source writes is checked, and so it is computed, even if the f
 drops it. Each of the n steps stands inside the one before it, and somewhat above `equal 80 80`
 that nesting reaches the depth limit (E39).
 
+For a step `| n a -> a + k` with numeral k, [repeated_step](drops.lyr) adds
+`count * k` once. The normal form must have the exact key of a with coefficient
+one and only a numeral after it. The key alone leaves the result unchanged.
+For `m + count`, start at `elim p z s m`. Only a zero m gives z.
+
 When checking an order fails, the renderer compares the saved left
 endpoints of the expected and supplied orders, then the right endpoints.
 For numerals that differ only in [hidden digits](paths.md#reading-a-long-equality-error),
