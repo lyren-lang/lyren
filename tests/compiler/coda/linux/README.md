@@ -87,6 +87,18 @@ reads the word or the result again, or the word is what a difference takes away.
 `behind` the value after the sum gets the register of the other operand. An update just
 outside the memory has to trap before the output.
 
+[extracted](../graph/modules/extracted.coda) takes bytes and halfwords at offsets
+0, 1, 3 and 6. The high bit of each field is set, so a sign extension changes
+the answer. Other runs keep a second use of the word or its shift, or shift by a
+variable count or by 12 bits. The word starting at 65,535 must trap even for
+its low byte. In `scaled`, −4 + 3 × 4 wraps to 8 and reads the high byte at
+11. But the word at −3 must trap even though adding 3 in 32 bits gives 0.
+In [wide_6gib](wide_6gib.coda), `guard_low` checks that the starting address
+is below 6 GiB. Only the access can catch a word that extends past that end.
+
+In [shared_extract](../graph/modules/shared_extract.coda) a worker gives the
+caller two words. The atomic read must still trap on an unaligned address.
+
 A module `limit EDIT` comes from
 [limits.lyr](../graph/limits.lyr). It is large in one way, and a lowerer has to come to its end
 within its own budget. The largest one, `tests_many`, takes several runs and shows whether
