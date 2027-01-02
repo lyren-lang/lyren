@@ -436,11 +436,11 @@ constant on the left, [scan the right sum](products.lyr) in tail calls.
 Find a sufficient coefficient, then check any positive constant. No
 later product needs the other slots, so the prefix need not be rebuilt.
 
-Otherwise, at the first mismatch, index the remaining right terms. For
-calls and projections with at least twelve nonconstant terms in total,
-[name convertible factors](factor_keys.lyr) with shared fresh variables.
-Cache each spelling so `f (a+b)` and `f (b+a)` share a key. Check room
-before each product and keep the counts in order. Only the verdict survives.
+At a mismatch, count the remaining nonconstant terms. Too few right slots
+rule out both tests. Extra slots rule out equality. From twelve terms in
+total, [name convertible factors](factor_keys.lyr) for calls and projections.
+Cache `f (a+b)` and `f (b+a)` under one fresh variable. Check room per product
+and keep coefficients in order. Only the verdict survives.
 
 The fallback [search](arithmetic.lyr) removes the first suitable right
 term for each left product. Each match consumes a distinct slot.
