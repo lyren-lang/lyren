@@ -32,8 +32,7 @@ let told_word : bytes -> bytes -> u32 -> u32 :=
     match code with
       | 1 -> wrapping e type_option 0 at
       | 2 -> new_type e type_option (fresh_meta e 0) 0 0 at
-      | 3 -> prim type_bool
-      | 4 -> prim type_bool
+      | _ when code - 3 < 2 -> prim type_bool
       | _ when code - word_ref < 2 -> (
         let lent := fresh_meta e 0;
         let loan := new_type e (type_ref + code - word_ref) lent (fresh_region e) 0 at;
@@ -273,7 +272,7 @@ let tell_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
     let given := unwrapped b argument;
     match true with
       | _ when node_is b given tree_clauses   ->
-        tell_result b e input given depth
+        tell_result b e f passed input given depth
       | _ when told_past e f passed input = 0 -> false
       | _ -> match applied_argument b e argument depth with
         | 0  -> false
@@ -288,7 +287,7 @@ let tell_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
 // would walk from it past the clause.
 let tell_checked : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e target clauses -> match told_pattern b (first_pattern b clauses) with
-    | true  -> tell_result b e target clauses told_depth
+    | true  -> tell_result b e target 0 target clauses told_depth
     | false -> false
 
 // A clause value whose body makes a record by its name, as
@@ -305,22 +304,21 @@ let tell_checked : bytes -> bytes -> u32 -> u32 -> bool :=
 // each of its patterns, so neither an input nor an effect is told.
 // A returned input can tell the result from the callback's own domains.
 // Leave other bodies alone. A new binder can hide a name outside the clause,
-// even that of the record itself.
-let tell_result : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e input clauses depth -> (
+// even that of the record itself. Neither side may name an input of f in front of this
+// one, and the body may not tell one that the function type itself binds: an outer
+// unknown would take it for every call. See told_past.
+let tell_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f passed input clauses depth -> (
     let clause := first_child b clauses;
     let first  := first_child b (first_child b clause);
     let body   := unwrapped b (clause_body b clause);
     let joined := node_with b body tree_match match_of_clauses;
-    let arm    := match joined with
-      | true  -> first_arm b body
-      | false -> 0;
-    let given := match joined with
-      | true  -> unwrapped b (arm_value b arm)
-      | false -> body;
-    let arms := match joined with
-      | true  -> 0 < next_sibling b arm
-      | false -> false;
+    let (arm, given, arms) := match joined with
+      | false -> (0, body, false)
+      | true  -> (
+        let arm := first_arm b body;
+        (arm, unwrapped b (arm_value b arm), 0 < next_sibling b arm)
+      );
     let head   := first_child b given;
     let ending := match node_with b body tree_sequence 0 with
       | true  -> sequence_end b e (first_child b body)
@@ -333,16 +331,18 @@ let tell_result : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
         returned_domain b e clauses input depth
       | _ when node_is_not b head tree_name   -> 0
       | _ when 0 < find_local b e head -> 0
-      | _ when arm = 0 -> match binds_from b e head clause 0 first with
-        | true  -> 0
-        | false -> record_named b e head
-      | _ -> match spells_in b e head (first_child b arm) (first_child b arm) with
-        | true  -> 0
-        | false -> record_named b e head;
-    let result := match made with
+      | _ -> (
+        let hidden := match arm with
+          | 0 -> binds_from b e head clause 0 first
+          | _ -> spells_in b e head (first_child b arm) (first_child b arm);
+        match hidden with
+          | true  -> 0
+          | false -> record_named b e head
+      );
+    let result := match told_past e f passed made with
       | 0 -> 0
-      | _ -> result_after b e (resolve e input) first;
-    match result with
+      | _ -> result_after b e (resolve e input) first made;
+    match told_past e f passed result with
       | 0 -> false
       | _ -> meet_quietly e result made
   )
@@ -391,14 +391,19 @@ let record_named : bytes -> bytes -> u32 -> u32 :=
       | true  -> named_type b e head
       | false -> 0
 
-// The result of a function type after one input for each pattern from this one on.
-let result_after : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e ty pattern -> match true with
-    | _ when pattern = 0              -> ty
+// The result of a function type after one input for each pattern from this one on, or
+// zero if made names one of these inputs.
+let result_after : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e ty pattern made -> match pattern with
+    | 0 -> ty
     | _ when braced b pattern         -> 0
     | _ when opposite (is_arrow e ty) -> 0
-    | _ when opposite (elaborate_step e (node_start b pattern)) -> 0
-    | _ -> result_after b e (resolve e (type_second e ty)) (next_sibling b pattern)
+    | _ -> match elaborate_step e (node_start b pattern) with
+      | false -> 0
+      | true  -> match told_past e ty 1 made with
+        | 0 -> 0
+        | _ ->
+          result_after b e (resolve e (type_second e ty)) (next_sibling b pattern) made
 
 // A local function that keeps its type parameters tells nothing as a part, since its
 // use gives them unknowns of their own. A local has the type of its binding; a
@@ -482,13 +487,18 @@ let applied_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
           told_fields b e first 0 0 (depth - 1)
         | 9  -> told_tuple b e first 0 0 (depth - 1) true
         | 29 -> match node_kind b first with
-          | 9  -> told_array b e (first_child b first) 0 0 at (depth - 1)
           | 10 -> 0
-          | _  -> told_array b e first 0 0 at (depth - 1)
+          | _  -> told_array b e (first_item b first) 0 0 at (depth - 1)
         | _ when projects b given ->
           told_selected_type b e given (applied_argument b e first (depth - 1))
         | _                       -> told_part b e argument depth
     )
+
+// The elements of [a, b] stand in a tuple, and a single one stands alone.
+let first_item : bytes -> u32 -> u32 :=
+  | b inner -> match node_is b inner tree_tuple with
+    | true  -> first_child b inner
+    | false -> inner
 
 // Look through a loan as project_field and synth_index do. A field or
 // element can tell its type without reading the place. The argument still
