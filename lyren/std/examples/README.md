@@ -186,9 +186,7 @@ With `name = demo\r\n` as input, the added line ends in just `\n`.
 
 The example folds over the lines once. Each step
 writes one line and keeps a flag that records whether it changed a key.
-After the first match, later definitions pass through unchanged. A file
-ending in a bare return gets an extra CRLF before the fold so that
-[`text.lines`](../src/text.md) removes only the added line ending.
+After the first match, later definitions pass through unchanged.
 [Whole-file checks](setting_spec.lyr) cover blank lines, missing keys,
 duplicate definitions and returns both with and without a line feed.
 
