@@ -87,6 +87,10 @@ that calls others costs 8 more, and it needs a cost of at most 8 or a product of
 of at most 32. A function with a float or a vector among its inputs and results counts as in a loop, for
 its caller would have to write all others to memory.
 
+In both places a function that calls an import costs 4 times as much. The host takes far longer
+than the call to this function, so a copy saves no time that counts, while the inputs of the
+host make it long. A function that costs nothing goes into its calls all the same.
+
 The module becomes WebAssembly and no lowerer sees it, so a function gets up to 128 blocks and not
 96. `move` puts whole chains of functions into one before that, and the search in the map of `cd`
 has 90 blocks then. With 96 there was no room for the 12 of the comparison of two keys, and that

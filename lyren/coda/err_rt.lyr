@@ -2,7 +2,7 @@
 //
 // Emits only the `rt_err_*` helpers actually referenced by a module's bitmask
 // (bits 19..25 of `out_rt_off`):
-//   524288   rt_err_byte(w: i32) -> ()
+//   524288   rt_err_byte(w: i64) -> ()
 //   1048576  rt_err_flush() -> ()
 //   2097152  rt_err_bool(b: i32) -> ()
 //   4194304  rt_err_u32(n: i32) -> ()
@@ -43,7 +43,7 @@ let coda_emit_err_helpers : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
       | false -> 0
   )
 
-// rt_err_byte(w: i32) -> (): append the lowest byte of a word to the stderr buffer, and
+// rt_err_byte(w: i64) -> (): append the lowest byte of a word to the stderr buffer, and
 // each one above it until only zeros are left. The buffer is flushed when it is full.
 //
 // The loop keeps the function out of the code that calls it. A failure of `main` is
@@ -51,10 +51,10 @@ let coda_emit_err_helpers : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
 // the program.
 let coda_emit_rt_err_byte : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let word      := ir_begin_rt e f 1 coda_i32 0 0;
+    let word      := ir_begin_rt e f 1 coda_i64 0 0;
     let front     := waiting_at f;
     let c0        := emit_const_ptr e f front 0;
-    let loop_blk  := ir_new_i32_block e f 1;
+    let loop_blk  := ir_new_sig_block e f "l";
     let flush_blk := ir_empty_block e f;
     let put_blk   := ir_new_i32_block e f 1;
     let done_blk  := ir_empty_block e f;
@@ -74,11 +74,12 @@ let coda_emit_rt_err_byte : bytes -> bytes -> bytes -> bytes -> u32 :=
     let cur  := ir_blk_args_vstart f put_blk;
     let addr := emit_binary e f op_add (emit_ptr_from_u32 e f cur 0)
       (emit_const_ptr e f (front + 4) 0) 0;
-    let _ := emit_store8 e f addr left 0;
+    let _ := emit_store8 e f addr (emit_unary e f op_wrap left 0) 0;
     let _ := emit_store32 e f c0 (emit_binary e f op_add cur
       (emit_const32 e f 1 0) 0) 0;
-    let rest := emit_bin_k e f op_shr_u left 8 0;
-    let _    := ir_end_test e f rest loop_blk (ir_vlist_push e f rest 0) 1 done_blk 0 0;
+    let rest := emit_binary e f op_shr_u left (emit_const64 e f 8 0 0) 0;
+    let none := emit_binary e f op_eq    rest (emit_const64 e f 0 0 0) 0;
+    let _    := ir_end_test e f none done_blk 0 0 loop_blk (ir_vlist_push e f rest 0) 1;
     let _    := ir_enter_block f done_blk;
     let _    := ir_end_return f 0 0;
     ir_add_rt_func b e o f "rt_err_byte"
@@ -150,7 +151,48 @@ let coda_err_put_text : bytes -> bytes -> bytes -> u32 -> u32 :=
   | e f text i -> match size text - i with
     | 0 -> 0
     | _ -> (
-      let vl := ir_vlist_push e f (emit_const32 e f (get (text, i)) 0) 0;
-      let _  := emit_rt_call_n e f 20 vl 1 0 0;
+      let _ := emit_letter e f (get (text, i)) 0;
       coda_err_put_text e f text (i + 1)
     )
+
+// Append a byte that is the word of a function.
+let emit_byte : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f v at -> emit_rt_call e f 20 (emit_unary e f op_extend_u v at) at
+
+// Append a letter that the program knows. It goes above the last one of the call right in
+// front, as far as the word of that has room, so up to eight letters share a call. A zero
+// ends the letters of a word.
+let emit_letter : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f c at -> match letters_in_front f with
+    | _ when elaborate_failed e -> 0
+    | row when 0 < row * c      -> put_above f row c
+    | _                         -> emit_rt_call e f 20 (emit_const64 e f c 0 at) at
+
+// The row of the word that a call for letters right in front has. It is 0 where there is
+// no such call or no room in the word.
+let letters_in_front : bytes -> u32 :=
+  | f -> (
+    let last := load_word f (ir_blk_row (ir_cur_blk f) + 16);
+    let call := ir_inst_row last;
+    let word := ir_inst_row (last - 1);
+    match true with
+      | _ when last < 2 -> 0
+      | _ when opposite (load_word f (call + 4) = op_rt_call) -> 0
+      | _ when opposite (load_word f (call + 8) = 20)         -> 0
+      | _ when opposite (load_word f (word + 4) = op_const64) -> 0
+      | _ when load_word f (word + 8) = 0         -> 0
+      | _ when load_word f (word + 12) < 16777216 -> word
+      | _                                         -> 0
+  )
+
+let put_above : bytes -> u32 -> u32 -> u32 :=
+  | f row c -> match load_word f (row + 8) with
+    | low when low < 16777216 -> store_word f (row + 8) (letter_above low c)
+    | _ -> store_word f (row + 12) (letter_above (load_word f (row + 12)) c)
+
+let letter_above : u32 -> u32 -> u32 :=
+  | word c -> match word with
+    | 0                 -> c
+    | _ when word < 256 -> word + 256      * c
+    | _ when word < 65536 -> word + 65536    * c
+    | _                   -> word + 16777216 * c
