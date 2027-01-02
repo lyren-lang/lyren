@@ -24,6 +24,11 @@
 
 ## map と find，try_map の最初のエラー {#failure}
 
+使う関数を `let env.std.list.(filter, fold, map, sort)` で取り込みます．
+有権者の例では，`filter adult` で絞り，`sort by_age` で並べ替えた後も，
+要素の型は `person` です．そのため，型を追記せずに `map .name` と書けます．
+最後の `fold` には一人ずつ名前が渡ります．
+
 `list.map` は各要素を変換関数に移します．`list.filter` は判定に要素を貸しますが，リスト自体は消費します．`list.find` も消費し，最初の一致を `option a` として返します．変換が失敗し得る場合は `result b c` を返す関数を `list.try_map` に渡します．すべて成功した場合に `ok` の中に変換済みのリストが入ります．
 
 [tried.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/list/tried.lyr) に `coins 3`，`sold_out`，`coins 5` を渡すと，[実行記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/list/transcript.txt) には `read 3`，`one: sold out` と出ます．その後に `read 5` は出ず，エラーに途中までのリストも残りません．この記録では `tried.lyr` と `places.lyr` は評価器で，`rows.lyr` は評価器とネイティブの両方で実行されています．ネイティブで使いたい場合は操作と要素型の組ごとに対応状況を確認します．

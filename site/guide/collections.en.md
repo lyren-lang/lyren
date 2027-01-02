@@ -24,6 +24,11 @@ In [places.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/list/pl
 
 ## map, find and the first error in try_map {#failure}
 
+Import the stages you need with `let env.std.list.(filter, fold, map, sort)`.
+In the voter example, `filter adult` keeps a list of people. After
+`sort by_age`, the checker still knows that each item is a person, so
+`map .name` needs no type annotation. The final `fold` receives names.
+
 `list.map` moves each item into a transformation. `list.filter` lends items to its test but consumes the list. `list.find` also consumes it and returns the first match as `option a`. For a conversion that can reject input, use `list.try_map` with a function returning `result b c`. Success gives `ok` with a list of converted items.
 
 In [tried.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/list/tried.lyr) the input is `coins 3`, `sold_out`, `coins 5`. The [list transcript](https://github.com/lyren-lang/lyren/blob/main/tests/next/list/transcript.txt) shows `read 3` and `one: sold out`. There is no subsequent `read 5` and no partial list in the error. This transcript records `tried.lyr` and `places.lyr` in the evaluator, and `rows.lyr` in both the evaluator and native code. Check the particular operation and item type before assuming native coverage.
