@@ -37,15 +37,16 @@ let width_asked : bytes -> u32 -> u32 :=
 // in full Lyren, where another use of the local may have another type.
 let mark_table : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e value ty -> (
-    let _ := mark_numbers e ty (general_tie e by_table + of_table) 0 0;
+    let _ := mark_numbers e ty (general_tie e by_table + of_table) 0 0 0;
     mark_supplies b e value 0 ty
   )
 
-// The same for a local that holds clause values: only fresh open numbers of this value
-// belong to the local table, and they close when their enclosing declaration ends.
-let mark_local_table : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e value ty -> (
-    let _ := mark_numbers e ty (general_tie e by_table + of_table + of_local) 0 0;
+// The same for a local that holds clause values: only open numbers created from since
+// on belong to the local table, and they close when their enclosing declaration ends.
+let mark_local_table : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e value since ty -> (
+    let _ := mark_numbers e ty (general_tie e by_table + of_table + of_local)
+      since 0 0;
     mark_supplies b e value 0 ty
   )
 
@@ -54,21 +55,22 @@ let escaped_local := of_local + once_given
 // An open number of a local table that escapes in its declaration's type may still be
 // called by a caller, so it cannot take the wrapping default.
 let mark_escaped_local : bytes -> u32 -> u32 :=
-  | e ty -> mark_numbers e ty escaped_local 0 0
+  | e ty -> mark_numbers e ty escaped_local 0 0 0
 
 // Tie each open number of a type to the uses of its function, see stand_for. A function
 // that hands on what it takes to a clause of a table has a number of that table, which
-// stays one for all uses.
-let mark_held : bytes -> u32 -> u32 -> u32 :=
-  | e ty tie -> mark_numbers e ty tie 0 0
+// stays one for all uses. A local function that creates a local table from since on
+// generalizes in full Lyren, so its uses may take separate widths.
+let mark_held : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty tie since -> mark_numbers e ty tie since 0 0
 
 let mark_given : bytes -> u32 -> u32 :=
-  | e ty -> mark_numbers e ty once_given 0 0
+  | e ty -> mark_numbers e ty once_given 0 0 0
 
 // Add a tie to each open number of a type. One that is among the first count inputs of
 // the arrow is an input of its clause instead.
-let mark_numbers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e ty tie arrow count -> (
+let mark_numbers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e ty tie since arrow count -> (
     let t    := resolve e ty;
     let kind := type_kind e t;
     match true with
@@ -86,22 +88,25 @@ let mark_numbers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | _ when tie = escaped_local -> match mask_has own of_local with
             | true  -> once_given
             | false -> 0
-          | _ when tie < of_table -> match own < of_table with
-            | true  -> tie
-            | false -> 0
-          | _ when mask_has tie of_local ->
-            match own + get (e, t + asks_sharing) with
-              | 0 -> tie
-              | _ -> 0
+          | _ when tie < of_table -> match true with
+            | _ when own < of_table            -> tie
+            | _ when opposite (tie = by_local) -> 0
+            | _ when t < since                 -> 0
+            | _ when mask_has own of_local     -> by_local
+            | _                                -> 0
+          | _ when mask_has tie of_local -> match true with
+            | _ when t < since -> 0
+            | _ when own + get (e, t + asks_sharing) = 0 -> tie
+            | _                                          -> 0
           | _                            -> tie;
         put (e, place, mask_union own added 1)
       )
       | _ when opposite (holds_part kind) -> 0
       | _ when opposite (branch e 0)      -> 0
       | _ -> (
-        let _ := ascend e (mark_numbers e (type_first e t) tie arrow count);
+        let _ := ascend e (mark_numbers e (type_first e t) tie since arrow count);
         match holds_second kind with
-          | true  -> mark_numbers e (type_second e t) tie arrow count
+          | true  -> mark_numbers e (type_second e t) tie since arrow count
           | false -> 0
       )
   )
@@ -117,9 +122,9 @@ let takes_open : bytes -> u32 -> u32 -> u32 -> bool :=
         | _ -> takes_open e (type_second e t) (count - 1) number
     )
 
-// Which numbers the values from node on have without a call. A constructor, a product
-// and an array only hold their parts. What anything else computes with is unknown, so
-// it has all numbers of the whole type.
+// Which numbers the values from node on have without a call. A constructor, a product,
+// an array and () only hold their parts. What anything else computes with is unknown,
+// so it has all numbers of the whole type.
 let mark_supplies : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e node later whole -> (
     let inner := unwrapped b (component_value b node);
@@ -132,15 +137,19 @@ let mark_supplies : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                           -> 0;
     let noted := noted_type e inner;
     let _     := match true with
-      | _ when 0 < parts           -> mark_supplies b e parts 1 whole
-      | _ when kind = tree_text    -> mark_text b e first whole
+      | _ when 0 < parts -> mark_supplies b e parts 1 whole
+      | _ when kind = tree_group -> match first with
+        | 0 -> 0
+        | _ -> mark_given e whole
+      | _ when kind = tree_array -> 0
+      | _ when kind = tree_text  -> mark_text b e first whole
       | _ when noted = 0           -> mark_given e whole
       | _ when kind = tree_clauses -> mark_clause b e first noted
       | _ when kind = tree_name     -> match passive_name b e inner with
         | true  -> 0
         | false -> mark_given e noted
       | _ when numeral_node b inner -> mark_given e noted
-      | _                           -> mark_given e noted;
+      | _                           -> mark_given e whole;
     match later * next_sibling b node with
       | 0    -> 0
       | next -> mark_supplies b e next 1 whole
@@ -157,21 +166,36 @@ let mark_clause : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e clause ty -> match next_sibling b clause with
     | 0 -> (
       let first := first_child b (first_child b clause);
-      mark_numbers e ty once_given ty (explicit_count b (explicit_from b first) 0)
+      mark_numbers e ty once_given 0 ty (explicit_count b (explicit_from b first) 0)
     )
     | _ -> mark_given e ty
 
-// Whether a call of this head only holds its argument: some, ok, err, inl, inr or an
-// alternative of a declared sum.
+// Whether a call of this head only holds its argument: some, ok, err, inl, inr, a
+// scalar constructor or an alternative of a declared sum.
 let only_holds : bytes -> bytes -> u32 -> bool :=
   | b e head -> (
     let code := word_code b head;
     match true with
       | _ when 0 < constructor_named b e head -> true
-      | _ when code = 1         -> unshadowed_head b e head
-      | _ when result_word code -> unshadowed_head b e head
-      | _                       -> false
+      | _ when code = 1                -> unshadowed_head b e head
+      | _ when result_word code        -> unshadowed_head b e head
+      | _ when scalar_head b head code -> unshadowed_head b e head
+      | _                              -> false
   )
+
+let scalar_head : bytes -> u32 -> u32 -> bool :=
+  | b head code -> match code with
+    | 6  -> true
+    | 18 -> true
+    | 28 -> true
+    | 30 -> true
+    | 58 -> true
+    | 59 -> true
+    | 74 -> true
+    | _ when code - word_i8 < 7       -> true
+    | _ when code - word_oom < 5      -> true
+    | _ when node_is b head tree_name -> integer_scalar b head
+    | _                               -> false
 
 // A constructor name or none holds nothing on its own and supplies no number.
 let passive_name : bytes -> bytes -> u32 -> bool :=
