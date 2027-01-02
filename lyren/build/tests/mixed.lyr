@@ -2,6 +2,7 @@
 // library and suite depend on libraries in the full dialect, which next_module
 // lowers to S0.
 let env.core.num.(u32)
+let env.s0.mem.(bytes)
 
 // An S0 binary, library and suite depending on a library in the full dialect,
 // lowered through next_module with cache invalidation and clean refusal diagnostics.
@@ -19,7 +20,8 @@ let mixed_cases : u32 -> u32 -> u32 :=
     let _ := grant_cases driver (copy_fixture work "grants" "field grants");
     let _ := generic_grants driver (copy_fixture work "grants" "generic grants") false;
     let _ := generic_grants driver (copy_fixture work "grants" "split generics") true;
-    split_grants driver (copy_fixture work "grants" "split grants")
+    let _ := split_grants driver (copy_fixture work "grants" "split grants");
+    owned_pauses driver (copy_fixture work "grants" "owned buffer")
   )
 
 let mixed_build_cases : u32 -> u32 -> u32 :=
@@ -217,10 +219,7 @@ let generic_grants : u32 -> u32 -> bool -> u32 :=
     let source := "kit/files.lyr";
     let client := "app/main.lyr";
     let run    := "\ttest\t//app:main";
-    let _      := edit dir source "stream := ("      "stream := | a -> (";
-    let _      := edit dir source "buffer : box u32" "buffer : box a";
-    let _      := edit dir source "drop : stream"    "drop : stream a";
-    let _      := edit dir source "() -> stream"     "() -> stream u32";
+    let _      := generic_stream dir "() -> stream u32";
     let _      := match splits with
       | false -> 0
       | true  -> (
@@ -234,6 +233,15 @@ let generic_grants : u32 -> u32 -> bool -> u32 :=
     let _ := edit dir source "\"spare\""     "\"buffer\"";
     let _ := edit dir source "close s.state" "close s.buffer";
     refuses driver dir "\tcheck" "kit/files.lyr:"
+  )
+
+let generic_stream : u32 -> bytes -> u32 :=
+  | dir factory -> (
+    let source := "kit/files.lyr";
+    let _      := edit dir source "stream := ("      "stream := | a -> (";
+    let _      := edit dir source "buffer : box u32" "buffer : box a";
+    let _      := edit dir source "drop : stream"    "drop : stream a";
+    edit dir source "() -> stream" factory
   )
 
 let split_pad : u32 -> u32 :=
@@ -334,4 +342,46 @@ let split_pauses : u32 -> u32 -> u32 -> u32 :=
     let _ := edit dir path "let result := (" "let result := with attempt ((";
     let _ := edit dir path ").await;"        ").await);";
     prints driver dir run "before\nafter\nclosed\nreturned\nvalue err (inr 8)\n"
+  )
+
+// Before the move the stream closes first, then releases its buffer.
+// After the move the later binding drops the payload before the stream.
+let owned_pauses : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let source := "kit/files.lyr";
+    let path   := "app/owned.lyr";
+    let _      := generic_stream dir "a -> stream a";
+    let _      := edit dir source "| () ->"     "| x ->";
+    let _      := edit dir source "box (u32 2)" "box x";
+    let kit    := under dir source;
+    let select := literal "\nlet env.contracts := stream_contract\n";
+    let end    := literal "let env.module := env.deps.kit.files\n\n";
+    let joined := cat (file kit) select end;
+    let pad    := split_pad 0;
+    let _      := save kit (append (file kit) pad);
+    let _      := owned_exit driver dir joined pad
+      "before\nclosed\npayload\nreturned\nvalue 9\n";
+    let _ := edit dir path "u32 9" "give_turn (); u32 9";
+    let _ := owned_exit driver dir joined pad
+      "before\nafter\npayload\nclosed\nreturned\nvalue 9\n";
+    let _ := edit dir path "u32 9" "give_turn (); give_turn (); u32 9";
+    let _ := owned_exit driver dir joined pad
+      "before\nafter\nresumed\npayload\nclosed\nreturned\nvalue 3\n";
+    let _ := edit dir path "log \"resumed\"" "fail (u32 8)";
+    let _ := edit dir path "let result := (" "let result := with attempt ((";
+    let _ := edit dir path ").await;"        ").await);";
+    let _ := owned_exit driver dir joined pad
+      "before\nafter\npayload\nclosed\nreturned\nvalue err (inr 8)\n";
+    let _ := edit dir source "\"buffer\"" "\"spare\"";
+    refuses driver dir "\ttest\t//app:main" "app/main.lyr:28:18  error[N30]"
+  )
+
+// The interpreter reads a single unit. Force a cut for the native run.
+let owned_exit : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | driver dir joined pad expected -> (
+    let client := file (under dir "app/owned.lyr");
+    let _      := save (under dir "joined.lyr") (append joined client);
+    let _      := prints driver dir "\texec\t--interpret\tjoined.lyr" expected;
+    let _      := save (under dir "app/main.lyr") (append client pad);
+    prints driver dir "\ttest\t//app:main" expected
   )

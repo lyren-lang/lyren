@@ -91,13 +91,16 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
 - [Loop back edges](../lyren/elaborate/updates.md#loop-headers) join separately from exits: replay [MEM.PLACE.231–242](../lyren/.x/tests/ownership/places/iterations.lyr), [243–257, 276–281](../lyren/.x/tests/ownership/places/iteration_states.lyr) ([native loops](../lyren/generate/parts.md#loop-states), 250–252 cancel/suspend on both engines), [258–275](../lyren/.x/tests/ownership/places/iteration_loans.lyr), [282–289](../lyren/.x/tests/ownership/places/iteration_turns.lyr) ([loop turns](../lyren/generate/turns.md#loop-parts)), and [290–299](../lyren/.x/tests/ownership/places/iteration_parts.lyr) ([suspended tuples/attempts](../lyren/interpret/ownership.md#turns-of-tasks); 297 closes new handle first, 298–299 end under `let _ := with (attempt u8);`).
 - [Published field moves](../lyren/elaborate/owned_paths.md#published-field-moves)
   cover joined and [split](../lyren/coda/split/README.md#ownership)
-  full-dialect targets. At `de5ec97c77` two lists in the
-  [package fixture](../lyren/build/tests/grants/) gave N22. The split
-  checks in [mixed.lyr](../lyren/build/tests/mixed.lyr) now expect one
-  close on each exit of [MEM.PLACE.441–443](../lyren/.x/tests/ownership/places/grants.lyr).
-  Replay the interface order with `./x cli_tests` on Linux.
-  [#10563](https://github.com/lyren-lang/lyren/issues/10563) still needs
-  generic record heads and reuse across private edits.
+  full-dialect targets, including generic records and client reuse over
+  private edits ([#10563](https://github.com/lyren-lang/lyren/issues/10563)).
+  Run `./x cli_tests` on Linux for the split versions of
+  [MEM.PLACE.441–443](../lyren/.x/tests/ownership/places/grants.lyr)
+  in [mixed.lyr](../lyren/build/tests/mixed.lyr). On `a7b77e0237` a second
+  destructor in the [client](../lyren/build/tests/grants/app/owned.lyr)
+  gave N31. Cancelling before the move now closes the stream
+  first. After the move the payload drops first on all three exits.
+  Next, try passing `payload (u32 1)` directly to `enter`. Without the
+  `some` constructor the transfer to a generic argument still gives N31.
 - [Nested fields in destructors](../lyren/elaborate/owned_paths.md#moving-a-field)
   follow [chapter 26](../lyren/.x/spec/26-destruction.md#the-checked-interface).
   After `./x boot`, [replay](../lyren/.x/tests/reproduce.md)
