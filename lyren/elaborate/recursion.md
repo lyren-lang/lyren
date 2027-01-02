@@ -23,7 +23,15 @@ still exposes the private refinement it names.
 | [positivity.lyr](positivity.lyr) | Checks strict positivity and coinductive status of type groups. |
 | [termination.lyr](termination.lyr), [facts.lyr](facts.lyr), [view_sizes.lyr](view_sizes.lyr), [counted.lyr](counted.lyr), [steps.lyr](steps.lyr), [stable.lyr](stable.lyr) | Builds size-change graphs from structural/numeric/length descents and tracks exclusive-loan stability. |
 
-**Requests**: `G` prints `accepted` + decided groups (e.g. `accepted inductive nat total even,odd`, `accepted coinductive stream productive ones`, trailing ` comptime` if present) or a verdict (`rejected positivity@142` for TYP.REC.003 in [fields.lyr](../.x/tests/types/recursion/fields.lyr)). `W` (used by `lyr`) appends ` unknown` after an unknown-name offset.
+**Requests**: `G` prints `accepted` + decided groups (e.g. `accepted inductive nat total even,odd`, `accepted coinductive stream productive ones`, trailing ` comptime` if present) or a verdict (`rejected positivity@142` for TYP.REC.003 in [fields.lyr](../.x/tests/types/recursion/fields.lyr)).
+
+`W` and the final line of `N` append a reason when available. For example,
+an unknown name gets `unknown`. For a positivity error, `function_input`
+identifies a recursive occurrence in a function domain. `opaque_parameter`
+and a tab-separated constructor name identify a parameter without a checked
+strict-positivity summary, as in `rc tree`. Computing a parameter summary
+alone cannot attach a reason to a later error. The [editor](../lsp/value_words.lyr)
+uses the same words for CLI and LSP diagnostics.
 
 ## Strict positivity and type groups
 

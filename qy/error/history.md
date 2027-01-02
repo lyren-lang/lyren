@@ -6,7 +6,8 @@ counts: 18 in rounds 1–9, 28 in rounds 10–13, and 30 in rounds 14–16.
 [Round 19](#round-19-30-december-2026) covers all 33;
 [Round 20](#round-20-30-december-2026) compares those three before/after guard
 diagnostics; [Round 21](#round-21-30-december-2026) tests a single bitwise-OR
-diagnostic. The rubric changed through round 4 and compiler messages since then. Six
+diagnostic. [Rounds 22 and 23](#rounds-22-and-23-2-january-2027) cover a recursive
+field. The rubric changed through round 4 and compiler messages since then. Six
 judges give two independent scores per message. See
 [README.md](README.md#read-the-report) and [early_rounds.md](early_rounds.md).
 
@@ -341,3 +342,24 @@ cannot serve as a baseline for this new case.
 The [outer clause](cases/outer_clause/) now misses its column by one space.
 An aligned bar [resumes the outer list](../../lyren/syntax/ungrouped.md#clauses-behind-a-match)
 without parentheses. Earlier scores cover the original input.
+
+## Rounds 22 and 23, 2 January 2027
+
+The [recursive field](cases/recursive_field/) adapts
+[#11034](https://github.com/lyren-lang/lyren/issues/11034). The old message cited
+a function input in a sum without any functions. The group check now names the
+constructor whose parameter lacks a guarantee of strict positivity. The example
+already builds and matches an owned box. Changing the field to match prints 7.
+
+Each round used fresh judges and repairers on three cases. Both judges scored
+*words* 1 for “strict positivity summary” in round 22. Saying what is unknown
+about the parameter raised both scores to 2 and the compiler total from 22 to
+24. Clear scored 24 and wrong 8 both times. The unchanged controls scored 24
+for bitwise OR and 21 then 20 for the held callback effect. The judges split on
+*place* for one held message in each round and on the wrong bitwise OR message
+in round 23. The other criteria agreed on every pair.
+
+The [first](repairs/22.tsv) and [second](repairs/23.tsv) sets of twelve attempts
+both repaired the field with the compiler and clear messages. Neither did with
+the wrong one. One succeeded without a message. This shows no gain in repairs
+from rewording. All 35 reference programs ran at collection.

@@ -95,6 +95,12 @@ contract](../.x/spec/05-bars.md#editor-contract): `let f := | x -> x | y` -> `N2
 arm](../syntax/ungrouped.md#arms-of-several-steps)) to the outermost node at the offset
 (or `==`/`!=`). Recovered trees show syntax errors only.
 
+For local data declarations the editor also checks [strict
+positivity](../elaborate/recursion.md#strict-positivity-and-type-groups).
+N30 distinguishes recursion in a function input from recursion through a
+type parameter whose strict positivity is unknown. The latter names the
+constructor when available. A field that owns its child can use `box`.
+
 | Code | Severity | Meaning |
 | --- | --- | --- |
 | `N1`–`N13` | Error | Missing clause header, arrow (`=>` -> `N2`), body, operand, closing delimiter, `with`, arms, name, `:=` (`=` -> `N9`), value, quantity, comma, or semicolon |

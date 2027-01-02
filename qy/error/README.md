@@ -1,8 +1,10 @@
 # Quality of compile errors
 
-Agents score what `lyr check` says about 33 programs with one mistake each. Nine
+Agents score what `lyr check` says about 35 programs with one mistake each. Nine
 mistakes come from recorded writing sessions and
-[three](history.md#rounds-17-and-18-30-december-2026) from a language review.
+[three](history.md#rounds-17-and-18-30-december-2026) from a language review. The
+[recursive field](cases/recursive_field/) comes from
+[#11034](https://github.com/lyren-lang/lyren/issues/11034).
 The scores say which messages to improve first. They are only worth something if the
 [rubric](rubric.md) is, so each round also measures the rubric, and the report says what
 to change in it. [history.md](history.md) records what each round changed and why.
