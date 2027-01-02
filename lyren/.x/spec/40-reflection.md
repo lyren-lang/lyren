@@ -50,7 +50,7 @@ let env.std.derive.(eq, hash)
 
 let user := (
   id   : u64,
-  name : string
+  name : string,
 )
 
 let users := derive user (eq, hash)

@@ -19,7 +19,7 @@ let env.std.(ptr.code, ptr.code.(ms_x64, sysv64))
 // The callbacks that a program of two compilers keeps.
 let hooks := (
   own     : code.entry sysv64 u32 u32,
-  plugged : code.entry ms_x64 u32 u32
+  plugged : code.entry ms_x64 u32 u32,
 )
 
 let plug : mut hooks -> code.entry ms_x64 u32 u32 -> () / state :=

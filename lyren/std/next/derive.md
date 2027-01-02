@@ -49,7 +49,7 @@ compares users.
 let wide := (
   ..eq,
   point :=
-    | (x y : ref point) (s : bool) : bool -> s ∧ points.eq x y
+    | (x y : ref point) (s : bool) : bool -> s ∧ points.eq x y,
 )
 
 let users := derive user (eq, wide)

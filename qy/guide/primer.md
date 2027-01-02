@@ -165,7 +165,7 @@ let env.core.(
 
 let item := (
   tag   : str,
-  count : u32
+  count : u32,
 )
 
 let change := (

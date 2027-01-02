@@ -153,7 +153,7 @@ let env.core.(mem.(box, mut), num.(u32))
 
 let pair := (
   left  : box u32,
-  right : box u32
+  right : box u32,
 )
 
 let main :=

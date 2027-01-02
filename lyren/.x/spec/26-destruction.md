@@ -32,7 +32,7 @@ let env.core.(
 
 let person := (
   name   : box u8,
-  active : bool
+  active : bool,
 )
 
 let take : person -> box u8 := .name

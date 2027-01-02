@@ -354,7 +354,7 @@ let main :=
       future (
         pass_time 0 1000000;
         u32 0
-      )
+      ),
     )
   ).await
 ```

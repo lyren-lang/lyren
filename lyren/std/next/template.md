@@ -17,7 +17,7 @@ let main :=
     let items := template.rows (cons (first, nil));
     let last : list (string, template.value template.row) := cons (
       ("items", items),
-      nil
+      nil,
     );
     let name   := template.words "tea";
     let values := template.bindings (cons (("name", name), last));

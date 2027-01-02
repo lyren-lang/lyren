@@ -121,7 +121,7 @@ let env.core.num.(u32)
 
 let point := (
   x : u32,
-  y : u32
+  y : u32,
 )
 
 let both : u32 -> u32 -> (u32, u32) :=

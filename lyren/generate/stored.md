@@ -9,7 +9,7 @@ let env.core.(num.(u32), text.(string))
 
 let pass := (
   name : string,
-  run  : u32 -> u32
+  run  : u32 -> u32,
 )
 
 let main :=
@@ -20,8 +20,8 @@ let main :=
       pass (
         name := "mul",
         run  :=
-          | (n : u32) -> n * k
-      )
+          | (n : u32) -> n * k,
+      ),
     ];
     passes[1].run (passes[0].run 4)
   )
@@ -347,8 +347,8 @@ let passes : array pass 2 := [
   pass (
     name := "square",
     run  :=
-      | (n : u32) -> n * n
-  )
+      | (n : u32) -> n * n,
+  ),
 ]
 ```
 

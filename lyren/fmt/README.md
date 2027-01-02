@@ -249,24 +249,31 @@ columns and has no nested lists.
 
 ### Commas at the end of a list
 
-On one line no comma stands behind the last element of a product, a list in brackets or a
-selection ([commas.in](../../tests/compiler/fmt/commas.in)). So a tuple that the source
-spreads over several lines loses its last comma where it fits on one:
+A product, a list in brackets and a selection have no comma behind the last element on one
+line, and a comma there on several ([commas.in](../../tests/compiler/fmt/commas.in)). So the
+commas and the line breaks of the source make no difference:
 
 ```text
 let pair : type 0 := (
   | both (nat, nat)
 )
+
+let record := (
+  first  := 1,
+  second := 2,
+)
 ```
 
-- The comma takes no column when a line is measured. Where the list breaks, a comma of the
-  source stays at the end of the last line.
+- The comma takes no column when a line is measured.
 - A product of one, such as `(1,)` or `(core := core,)`, keeps its comma, which makes it a
   product. So does the index of `row[i,]`.
-- A comma with a comment next to it stays.
+- Nothing stands behind a spread at the end, as in `(first := 1, ..rest)`.
+- On one line a comma with a comment next to it stays.
 
 [commas.lyr](commas.lyr) gives such a comma no width before the layout reads the tokens, and
-shows it again where the closing sign starts a line.
+shows it again where the closing sign starts a line. If the source has none there, the
+formatter adds it and lays the source out once more. A file that is formatted already takes
+one pass.
 
 ### Handler scopes
 

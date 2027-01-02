@@ -176,7 +176,7 @@ let env.core.num.(nat)
 
 let span := (
   lo : nat,
-  hi : nat
+  hi : nat,
 )
 
 let advance_span : span -> step span nat :=

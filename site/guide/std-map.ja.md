@@ -195,7 +195,7 @@ let env.std.(
 
 let entry := (
   word  : string,
-  times : u32
+  times : u32,
 )
 
 let leaders := (

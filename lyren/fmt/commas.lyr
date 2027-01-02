@@ -1,7 +1,8 @@
 // The comma behind the last element of a list for lyr fmt in the full dialect. On one line
 // the closing sign follows the element, and on several the comma ends its line as it ends
 // all others: lyren/fmt/README.md gives the rule. The comma takes no width until a break in
-// front of the closing sign shows it again.
+// front of the closing sign shows it again. Where the source has none there, it gets one
+// and is laid out once more.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -87,17 +88,20 @@ let fmt_begins_list : u32 -> bool :=
     | 123 -> true
     | _   -> false
 
-// The sign at close starts a line, so the comma in front of it ends the last one.
+// The sign at close starts a line, so the comma in front of it ends the last one. Behind the
+// rest of a list, as in (first := 1, ..rest), none ever does.
 let fmt_show_comma : bytes -> u32 -> u32 :=
   | b close -> (
     let i := close - 1;
-    match token_kind b i with
-      | 44 when hidden b i -> (
+    match true with
+      | _ when opposite (token_kind b i = 44) -> 0
+      | _ when opposite (hidden b i)          -> 0
+      | _ when fmt_ends_spread b (i - 1) 0    -> 0
+      | _ -> (
         let place := token_start b i;
         let _     := put (b, syntax_source_base + place, 44);
         store_word b (token_row i + 8) (place + 1)
       )
-      | _                  -> 0
   )
 
 // The layout itself has broken some lists already, such as one with a match in it.
@@ -110,3 +114,78 @@ let fmt_show_commas : bytes -> u32 -> u32 -> u32 :=
         | false -> 0;
       fmt_show_commas b (i + 1) count
     )
+
+// Put the source that out holds into b, with a comma behind the last element of each list
+// that the layout has broken and that has none. The result is the new length, or zero if
+// no list needs one. The offsets are those of the tokens, so this goes from the end on.
+let fmt_add_commas : bytes -> bytes -> u32 -> u32 :=
+  | b out length -> (
+    let last  := token_count b - 1;
+    let count := fmt_count_open b last 0;
+    match true with
+      | _ when count = 0 -> 0
+      | _ when syntax_source_limit - length < count  -> 0
+      | _ when syntax_token_limit - last < count + 2 -> 0
+      | _ -> (
+        let _ := fmt_spread b out last length count;
+        length + count
+      )
+  )
+
+let fmt_count_open : bytes -> u32 -> u32 -> u32 :=
+  | b i count -> match i < 2 with
+    | true  -> count
+    | false -> match fmt_lacks_comma b i with
+      | true  -> fmt_count_open b (i - 1) (count + 1)
+      | false -> fmt_count_open b (i - 1) count
+
+// The bytes up to end move by as many places as commas are still to come.
+let fmt_spread : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b out i end count -> match true with
+    | _ when count = 0 -> fmt_kept_source b out 0 end 0
+    | _ when fmt_lacks_comma b i -> (
+      let at := token_end b (i - 1);
+      let _  := fmt_kept_source b out at end count;
+      let _  := put (b, syntax_source_base + at + count - 1, 44);
+      fmt_spread b out (i - 1) at (count - 1)
+    )
+    | _                          -> fmt_spread b out (i - 1) end count
+
+let fmt_kept_source : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b out i end by -> match i < end with
+    | false -> 0
+    | true  -> (
+      let _ := put (b, syntax_source_base + i + by, get (out, output_start + i));
+      fmt_kept_source b out (i + 1) end by
+    )
+
+// A hidden sign changes the bytes of the source, so a copy stays in out.
+let fmt_keep_source : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b out i length -> match i < length with
+    | false -> 0
+    | true  -> (
+      let _ := put (out, output_start + i, source_byte b i);
+      fmt_keep_source b out (i + 1) length
+    )
+
+// Whether the sign at token i closes a list of its own lines without a last comma. No
+// comma can stand behind the rest of a list, as in [first, ..rest].
+let fmt_lacks_comma : bytes -> u32 -> bool :=
+  | b i -> match true with
+    | _ when opposite (fmt_ends_list (token_kind b i)) -> false
+    | _ when opposite (starts_line (token_layout b i)) -> false
+    | _ when hidden b i                -> false
+    | _ when token_kind b (i - 1) = 44 -> false
+    | _ when fmt_ends_spread b (i - 1) 0 -> false
+    | _ when token_kind b (i - 1) = 91   -> false
+    | _                                  -> fmt_parts_before b (i - 1) 0
+
+// Whether the element that ends at token i begins with two dots.
+let fmt_ends_spread : bytes -> u32 -> u32 -> bool :=
+  | b i depth -> match token_kind b i with
+    | _ when i = 0                 -> false
+    | 44 when depth = 0            -> token_kind b (i + 1) = token_spread
+    | kind when fmt_ends_list kind -> fmt_ends_spread b (i - 1) (depth + 1)
+    | kind when opposite (fmt_begins_list kind) -> fmt_ends_spread b (i - 1) depth
+    | _ when depth = 0 -> token_kind b (i + 1) = token_spread
+    | _                -> fmt_ends_spread b (i - 1) (depth - 1)
