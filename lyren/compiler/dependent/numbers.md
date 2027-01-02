@@ -440,7 +440,15 @@ At a mismatch, count the remaining nonconstant terms. Too few right slots
 rule out both tests. Extra slots rule out equality. Once both lists have
 been checked, compare their constants before matching any products. For
 example, `2*f(x) + z + 48 ≤ z + 2*f(x) + 47` fails on `48 ≤ 47` without
-rebuilding the prefix `z`. From twelve terms in total,
+rebuilding the prefix `z`.
+
+From twelve terms in total, an order with calls or projections and two
+left products can search the right sum twice. Skip the exact slot used
+by the first match. A repeated product may match another slot but cannot
+reuse the first one. This gives the same result as removing the first
+match without copying the prefix.
+
+For other comparisons at or above the same threshold,
 [name convertible factors](factor_keys.lyr) for calls and projections.
 Cache `f (a+b)` and `f (b+a)` under one fresh variable. Check room per product
 and keep coefficients in order. Only the verdict survives.
