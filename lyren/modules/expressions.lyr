@@ -133,16 +133,31 @@ let say_bits : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
+let shift_kind := (
+  | shift_left
+  | logical_right
+  | arithmetic_right
+)
+
+let shift_left_tag   := 20
+
+let open_paren_byte  := 40
+
+let close_paren_byte := 41
+
+let space_byte       := 32
+
 // << and >> multiply or divide by a power of two. The checker has proved the count is
 // below the width. A narrower left shift wraps and sign-extends as + does.
 let say_shift : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e o node left right at -> (
-    let t           := node_type b e node;
-    let leftward    := node_detail b node = 20;
-    let signed      := is_signed e t;
-    let signed_down := match leftward with
-      | true  -> false
-      | false -> signed;
+    let t         := node_type b e node;
+    let signed    := is_signed e t;
+    let direction := match node_detail b node = shift_left_tag with
+      | true  -> shift_left
+      | false -> match signed with
+        | true  -> arithmetic_right
+        | false -> logical_right;
     let count   := unwrapped b right;
     let literal := numeral_node b count;
     let (ok_lit, amount) := match literal with
@@ -157,36 +172,38 @@ let say_shift : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match ok with
       | false -> unsupported e missing_expression at
       | true  -> (
-        let span := match leftward with
-          | true  -> word_span e t
-          | false -> 0;
+        let span := match direction with
+          | shift_left -> word_span e t
+          | _          -> 0;
         let half := match signed with
           | true  -> span / 2
           | false -> 0;
-        let _ := match true with
-          | _ when signed_down -> (
-            let _ := use_helper o 1024;
+        let _ := match direction with
+          | arithmetic_right -> (
+            let _ := use_helper o signed_shift_helper;
             say o "(word_shr "
           )
-          | _ when span = 0    -> put_byte o 40
-          | _                  -> say o "((";
+          | logical_right    -> put_byte o open_paren_byte
+          | shift_left -> match span with
+            | 0 -> put_byte o open_paren_byte
+            | _ -> say o "((";
         let _ := say_atom b e o left;
-        let _ := match true with
-          | _ when leftward    -> say o " * "
-          | _ when signed_down -> put_byte o 32
-          | _                  -> say o " / ";
+        let _ := match direction with
+          | shift_left       -> say o " * "
+          | arithmetic_right -> put_byte o space_byte
+          | logical_right    -> say o " / ";
         let _ := match literal with
           | true  -> say_number o (two_to amount)
           | false -> (
-            let _ := use_helper o 64;
-            let _ := match signed_down with
-              | true  -> put_byte o 40
-              | false -> 0;
+            let _ := use_helper o power_helper;
+            let _ := match direction with
+              | arithmetic_right -> put_byte o open_paren_byte
+              | _                -> 0;
             let _ := say o "word_power ";
             let _ := say_atom b e o right;
-            match signed_down with
-              | true  -> put_byte o 41
-              | false -> 0
+            match direction with
+              | arithmetic_right -> put_byte o close_paren_byte
+              | _                -> 0
           );
         let _ := match span with
           | 0 -> 0
@@ -195,7 +212,7 @@ let say_shift : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             let _ := say_offset o ") % " span;
             say_offset o " - "  half
           );
-        put_byte o 41
+        put_byte o close_paren_byte
       )
   )
 
@@ -271,7 +288,7 @@ let ordered_offset : bytes -> bytes -> u32 -> u32 -> u32 -> bytes :=
   | b e left right at -> (
     let first  := node_type b e left;
     let second := node_type b e right;
-    let _      := match true with
+    let _      := match first with
       | _ when opposite (is_word e first)  -> unsupported e missing_expression at
       | _ when opposite (is_word e second) -> unsupported e missing_expression at
       | _ when integer_form e first = integer_form e second -> 0
@@ -445,7 +462,7 @@ let say_steps : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u
     let _ := match node_kind b step with
       | _ when elaborate_failed e -> 0
       | _ when 0 < results        -> say_changes b e o step results at
-      | _ when 0 < changed -> match true with
+      | _ when 0 < changed -> match changed with
         | _ when local_record b changed start at -> say_change b e o step changed at
         | _ when has_result e o result changed   -> say_change b e o step changed at
         | _                                      -> unsupported e missing_expression at
@@ -562,7 +579,7 @@ let say_numeral : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | 0 -> true
       | _ -> is_word e t;
     let (ok, value) := module_word_value b number;
-    match true with
+    match number with
       | _ when opposite fits -> unsupported e missing_expression at
       | _ when opposite ok   -> unsupported e missing_expression at
       | _ when number = node -> say_number o value
@@ -571,7 +588,7 @@ let say_numeral : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // A character gives its Unicode scalar, a decimal or 0x numeral its word.
 let module_word_value : bytes -> u32 -> (bool, u32) :=
-  | b number -> match true with
+  | b number -> match number with
     | _ when is_char b number -> (
       let (found, scalar) := syntax_char b (node_start b number) (node_end b number);
       match found with
