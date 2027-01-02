@@ -8,6 +8,11 @@ twice sends it twice. So `env.std.ptr.device` gives a program ports instead of p
 
 ```text
 $ cat serial.lyr
+let env.core.(
+  effect.(attempt, log),
+  mem.(alloc),
+  num.(u32),
+)
 let env.std.ptr.device
 
 let main :=
@@ -25,13 +30,16 @@ let main :=
   )
 
 // A device in memory. Each request is one line, and the status counts them.
-let simulated : u32 -> (() -> a / (device.load u32, device.store u32)) -> a / log :=
+let simulated :
+  u32 -> (() -> a / (device.load u32, device.store u32)) -> a / log, alloc :=
   | status (device.load at k) -> (
-    log "read ${at}";
+    let _ := with attempt
+      log "read ${at}";
     k (status + 1) status
   )
   | status (device.store (at, value) k) -> (
-    log "write ${value} at ${at}";
+    let _ := with attempt
+      log "write ${value} at ${at}";
     k status ()
   )
   | _ x -> x
