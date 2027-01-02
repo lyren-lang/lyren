@@ -151,9 +151,8 @@ A function with a written type gives other modules a stub, and one that no objec
 call for another [gives its text](../coda/split/README.md). So does a value, with the
 private names in it, since a type such as `array u8 size` and a proof read it. That has to
 fit their tree, and a table that takes most of one is `N23`. Pass it on as a function of `()`.
-A type does not tell that a function
-[spawns for its caller](../elaborate/recursion.md#tasks-for-the-scope-of-a-caller),
-so the extractor stops at a `spawn` outside of any `with scope` in its function.
+A function that waits, spawns or opens a scope [gives its text as
+well](../coda/split/README.md#tasks), so the object with the entry point has all of them.
 Only a module with callable exports or the entry point
 contributes an object to `coda_link`. That holds for a module of the standard library as
 well, since [cuts have stubs](../coda/split/README.md#what-another-module-gets) for its

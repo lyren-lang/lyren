@@ -13,6 +13,7 @@ together. Both ways [have to agree](../../.x/spec/32-toolchain.md#modules-built-
 | A function whose type holds a function or an operation of the program | Its text |
 | A function whose type holds an array with a length that only a value tells | Its text |
 | A function that gives a lambda | Its text |
+| A function that can wait, and one that opens a scope or spawns, itself or through others of its module | Its text |
 | A destructor or a function that takes or returns an owner with a cleanup plan | Its text |
 | A function whose module does not tell how many inputs its clauses have | Its text |
 | An operation, a type, a value, a generic function | Its text |
@@ -22,8 +23,8 @@ so a cut that had its bodies left a program room for about 50 small functions. A
 takes the modules of the library as they are and looks only at the program. A build needs an
 object of each of them that has a stub, and checks it then. The cache keeps these objects.
 
-[apart.lyr](apart.lyr) finds the kinds from the second to the fourth. In the
-fifth, as in `| integer n ->`, the first name can be a constructor that the module imports,
+[apart.lyr](apart.lyr) finds the kinds from the second to the fifth. In the
+seventh, as in `| integer n ->`, the first name can be a constructor that the module imports,
 and then both are one input. Only a type with a single arrow tells. A text is compiled again
 in each module that uses it, so the function runs as if it stood there. Each kind has a
 reason:
@@ -37,6 +38,8 @@ reason:
   is [lowered at the call](../inlined.lyr).
 - The handler of an operation is that of a caller, and the numbers of handlers hold for
   one object. See [handlers in an object](../links.md#handlers-in-an-object).
+- A function that waits is changed together with its callers, and one scheduler runs the
+  whole program. The object with `main` has both, see [Tasks](#tasks).
 - An array of `size` elements in `(size : nat, array u32 size)` gets
   [room for the longest one](../sized_arrays.lyr), which Coda finds by looking at all
   calls. Each object would find another length.
@@ -49,8 +52,8 @@ is such a word: an object always reads it, since the scope can be in another one
 
 Nobody calls a function of the object with `main`. So its functions change with all their
 callers as those of a joined program do (`links_asked` of [links.lyr](../links.lyr)), and it
-can open scopes and wait. The tasks call what other objects have like any other function. A
-function of another module that waits itself is refused.
+has each function that waits. What only computes stays in the other objects, where a task
+calls it like any other function.
 
 Linux on x86-64 runs tasks on [other threads](../suspension.md#6-workers) as in a joined
 program. A thread has its number in the room for its frames, its own header of the heap, and
@@ -75,6 +78,9 @@ each one gives its blocks back through `rt_req_free`, which asks for that.
 nobody calls. `coda_link` refuses objects that do not say the same there, or say nothing, and
 the driver names the file: `module 3 has another number of threads than module 0`. The linked
 program does not have these functions.
+
+A function that opens a scope without `async` in its type is refused if only another module
+shows that. An interface is made from one tree, so its callers have a stub.
 
 ## Ownership
 
@@ -160,7 +166,8 @@ expression`, `memory`, `type`, `generic` or `effects` with the place. The others
 | --- | --- |
 | A cycle of functions in two modules without `diverge` | `cross-module non-diverge cycle` from `next_split` |
 | A function or an operation in the type of a public function behind a name of another module, as `change -> u32` for an imported `change := u32 -> u32` | `unsupported import`, or `unresolved external symbol` from `coda_link` |
-| A function that spawns for its caller | `a function spawns for its caller` from `next_split` |
+| A function that opens a scope only through a function of another module, without `async` in its type | `unsupported expression` |
+| A module that gives `spawn` to others under its own name | `a module passes spawn on` from `next_split` |
 | More than one feature of the processor | `unsupported feature count` from `coda_link` |
 
 `lyr check` takes all but the first of these. To get such a program built, write the type

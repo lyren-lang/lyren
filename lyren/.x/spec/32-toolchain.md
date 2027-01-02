@@ -184,7 +184,7 @@ object has them all:
 
 | Program | Why |
 | --- | --- |
-| A wait in a function of another module than that of `main`, and one for a connection, a line or another program | A function that waits is changed for its callers, and one scheduler runs the whole program. The object with `main` has both, and [runs its tasks on other threads](../../coda/split/README.md#tasks) as a joined program does. If the [root cut](../../coda/split/README.md#ownership) holds all the code, the ordinary compiler can do all of this with the default stack budget. |
+| A wait for a connection, a line or another program, if the program still needs separate objects | The tables of these waits have a place of the whole program. Other waits, scopes and their [threads](../../coda/split/README.md#tasks) work apart. |
 | One that takes the address of an input or of a value | The value gets a place where the function begins |
 | A letter that stands for a function, a local function with letters, and a local handler | Each use makes a function of its own |
 | `fail` without a type for what it fails with | The type comes from all uses |
@@ -196,7 +196,7 @@ object has them all:
 | A constant arena that two modules reach, also through a generic function | Its slots are counted for the whole program |
 | A cycle of functions in several modules without `diverge` | No module sees what ends it |
 | A public function whose type hides a function or an operation of the program behind a name of another module | A function value and a handler hold for one object |
-| A function that [spawns for its caller](../../elaborate/recursion.md#tasks-for-the-scope-of-a-caller) | Its type does not tell |
+| A function that opens a scope only through a function of another module, without `async` in its type | Its type does not tell, and an interface is made from one tree |
 | A program that asks for more than one feature of the processor | The linker joins one set |
 | A program that Coda refuses and the generator takes | An object has no generator |
 | A module that exceeds a [limit](../../build/next.md#modules) together with what it imports | Each module is a unit of its own |

@@ -9,6 +9,8 @@
 //     and the numbers of handlers hold for one object.
 //   - One whose type has a length that only a value tells, as (size : nat, array u8 size).
 //     An object has room for the longest such array in it, see sized_arrays.lyr.
+//   - One that can wait, or that opens a scope or spawns, itself or through others of its
+//     module. One scheduler runs the whole program, and the object with `main` has it.
 //   - An operation itself, which has no body at all.
 //
 // A type of this module can hide each of them behind its name, so those are looked up.
@@ -44,12 +46,38 @@ let ap_hides : bytes -> bytes -> u32 -> bool :=
     let (sig, val) := ex_declared b name;
     match true with
       | _ when ap_is_operation b name val -> true
-      | _ when val = 0 -> false
-      | _ when sig = 0 -> ap_holds b w val
+      | _ when val = 0              -> false
+      | _ when ap_has_scope b w val -> true
+      | _ when sig = 0              -> ap_holds b w val
       | _ when ex_subtree_has_word b sig "effect" -> ap_row   b w val
       | _ when ex_subtree_has_word b sig "type"   -> ap_holds b w val
       | _                                         -> false
   )
+
+// Whether a function opens a scope or spawns, or calls one of this module that does. Its type
+// does not tell, and only the object with `main` has what runs tasks.
+let ap_has_scope : bytes -> bytes -> u32 -> bool :=
+  | b w val -> match load_word w ex_takes_spawn with
+    | 0 -> false
+    | _ -> ap_names_scope b w val
+
+let ap_names_scope : bytes -> bytes -> u32 -> bool :=
+  | b w node -> match node_kind b node with
+    | _ when node = 0 -> false
+    | 1 -> match true with
+      | _ when ap_reads b node "scope" -> true
+      | _ when ap_reads b node "spawn" -> true
+      | _                              -> ap_waits b w node
+    | _ -> ap_some_scope b w (first_child b node)
+
+let ap_some_scope : bytes -> bytes -> u32 -> bool :=
+  | b w node -> match node with
+    | 0 -> false
+    | _ when ap_names_scope b w node -> true
+    | _                              -> ap_some_scope b w (next_sibling b node)
+
+let ap_waits : bytes -> bytes -> u32 -> bool :=
+  | b w name -> ap_noted b w name (load_word w ex_held_count)
 
 // The parser gives an operation a clause whose body is the request. All of it has the
 // span of the declaration from its name on.
@@ -89,8 +117,9 @@ let ap_noted : bytes -> bytes -> u32 -> u32 -> bool :=
 // Whether a type holds a function or a row with an operation.
 let ap_holds : bytes -> bytes -> u32 -> bool :=
   | b w node -> match node_kind b node with
-    | _ when node = 0 -> false
-    | 1               -> ap_noted b w node (load_word w ex_held_count)
+    | _ when node = 0                 -> false
+    | 1 when ap_reads b node "future" -> true
+    | 1 -> ap_noted b w node (load_word w ex_held_count)
     | 6 when node_detail b node = ap_arrow -> true
     | 6 when node_detail b node = ap_slash -> (
       let first := first_child b node;
@@ -141,9 +170,10 @@ let ap_same : bytes -> u32 -> u32 -> bool :=
 let ap_row : bytes -> bytes -> u32 -> bool :=
   | b w node -> match node_kind b node with
     | _ when node = 0 -> false
-    | 1  -> match ap_noted b w node (load_word w ex_held_count) with
-      | true  -> true
-      | false -> ap_imported b w node (load_word w ex_imp_count)
+    | 1  -> match true with
+      | _ when ap_noted b w node (load_word w ex_held_count) -> true
+      | _ when ap_reads b node "async" -> true
+      | _ -> ap_imported b w node (load_word w ex_imp_count)
     | 7  -> (
       let head := first_child b node;
       match ap_row b w head with
@@ -152,6 +182,12 @@ let ap_row : bytes -> bytes -> u32 -> bool :=
     )
     | 26 -> ap_row b w (first_child b node)
     | _  -> ap_some_row b w (first_child b node)
+
+let ap_reads : bytes -> u32 -> bytes -> bool :=
+  | b name word -> (
+    let from := syntax_source_base + node_start b name;
+    sp_eq_lit b from (node_end b name - node_start b name) word
+  )
 
 let ap_some_row : bytes -> bytes -> u32 -> bool :=
   | b w node -> match node with
