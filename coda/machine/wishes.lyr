@@ -5,39 +5,27 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
-
 let env.package.graph.cells
-
 let env.package.graph.words
-
 let env.package.graph.code
-
 let env.package.graph.flow
-
 let env.package.graph.marks
-
 let env.package.arch.bank
-
-let env.package.machine.operands
-
-let env.package.machine.tables
-
-let env.package.machine.constants
-
 let env.package.arch.forms
-
+let env.package.machine.operands
+let env.package.machine.tables
+let env.package.machine.constants
 let env.package.machine.needs
-
 let env.package.machine.lasts
-
 let env.package.machine.counts
-
 let env.package.machine.passing
+let env.package.machine.clobbers
 
 // What a value asks for: no spot, any spot, or one that calls leave alone.
 let {pub} trait := (
   | unneeded
   | needed
+  | crossing_words
   | crossing
 )
 
@@ -45,6 +33,7 @@ let trait_from : u32 -> trait :=
   | mark -> match mark with
     | 0 -> unneeded
     | 1 -> needed
+    | 2 -> crossing_words
     | _ -> crossing
 
 let {pub} trait_of : bytes -> u32 -> trait :=
@@ -61,8 +50,15 @@ let {pub} either : bytes -> u32 -> u32 -> trait :=
     trait_from most
   )
 
-// Until the second walk, a value either needs a spot or has no mark.
-// Only that later walk can raise the mark to crossing.
+let {pub} needs_kept : trait -> bool -> bool :=
+  | t wide -> match t with
+    | crossing -> true
+    | crossing_words -> match wide with
+      | true  -> false
+      | false -> true
+    | _              -> false
+
+// Until the second walk, a value is marked needed; only cross raises to crossing.
 let need_spot : bytes -> u32 -> u32 :=
   | b v -> put (b, tables.traits + v, 1)
 
@@ -297,18 +293,17 @@ let call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b here at v next -> (
     let _ := arrivals b v next passing.nothing;
     let (from, end) := operands.of b at;
-    let _ := remember b here end v next;
+    let _ := remember b here at end v next;
     passed b from end passing.nothing
   )
 
-// Resume just behind the first call. The two value numbers delimit its
-// results, including the empty range. Both fit in a cell (places.value_room).
-let remember : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b here end v next -> match cells.load4 b here with
+// Resume behind the first call; both value numbers delimit its results.
+let remember : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b here at end v next -> match cells.load4 b here with
     | 0 -> (
       let _ := cells.store b tables.calls 1;
       let _ := cells.store4 b here end;
-      cells.store4 b (here + 4) (v + 65536 * next)
+      cells.store4 b (here + 4) (v + clobbers.wide_flag b at + 65536 * next)
     )
     | _ -> 0
 
@@ -582,77 +577,89 @@ let cross : bytes -> u32 -> u32 -> u32 :=
       let _    := match cells.load4 b here with
         | 0  -> 0
         | at -> (
-          let stop := flow.nth b reached k |> flow.ending b;
-          let pair := cells.load4 b (here + 4);
-          behind_call b at stop (pair / 65536) (pair % 65536)
+          let stop  := flow.nth b reached k |> flow.ending b;
+          let pair  := cells.load4 b (here + 4);
+          let wordb := pair % 32768;
+          behind_call b at stop (pair / 65536) wordb (clobbers.wide_bound pair wordb)
         );
       cross b reached (k + 1)
     )
 
 // Plain instructions leave the call bound alone. The cells behind
 // a literal header are its bits, never operands.
-let behind_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop v bound -> match at with
+let behind_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v wb fb -> match at with
     | _ when at = stop -> (
       let (from, end) := operands.at_end b at;
-      let _ := cross_all b from end v bound;
-      let _ := cross_called b (operands.reference b at from) v bound;
+      let _ := cross_all b from end v wb fb;
+      let _ := cross_called b (operands.reference b at from) v wb fb;
       let (way, left) := code.first_edge b at;
-      cross_edges b way left v bound
+      cross_edges b way left v wb fb
     )
     | _ when code.operation b at |> words.is_plain -> (
       let end := code.after_fixed b at;
       let _   := match code.operation b at with
         | 0 -> 0
-        | _ -> cross_all b (at + 2) end v bound;
-      behind_call b end stop (v + 1) bound
+        | _ -> cross_all b (at + 2) end v wb fb;
+      behind_call b end stop (v + 1) wb fb
     )
     | _ -> (
       let (from, end) := operands.of b at;
-      let _    := cross_all b from end v bound;
-      let _    := cross_called b (operands.reference b at from) v bound;
+      let _    := cross_all b from end v wb fb;
+      let _    := cross_called b (operands.reference b at from) v wb fb;
       let more := v + code.defined b at;
       match code.operation b at |> words.leaves with
-        | true  -> behind_call b end stop more v
-        | false -> behind_call b end stop more bound
+        | false -> behind_call b end stop more wb fb
+        | true  -> match clobbers.call_preserves_wide b at with
+          | true  -> behind_call b end stop more v fb
+          | false -> behind_call b end stop more v v
     )
 
-let cross_called : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b reference v bound -> match reference with
+let cross_called : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reference v wb fb -> match reference with
     | 0   -> 0
-    | one -> cells.load b one |> cross_one b v bound
+    | one -> cells.load b one |> cross_one b v wb fb
 
 // What a later block needs outlives the ending.
-let cross_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b way left v bound -> match left with
+let cross_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b way left v wb fb -> match left with
     | 0 -> 0
     | _ -> (
       let (following, rest) := code.next_edge b way left;
-      let _ := cross_all b (way + 4) (code.after_edge b way) v bound;
-      let _ := cells.load b way |> needs.head b |> cross_list b v bound;
-      cross_edges b following rest v bound
+      let _ := cross_all b (way + 4) (code.after_edge b way) v wb fb;
+      let _ := cells.load b way |> needs.head b |> cross_list b v wb fb;
+      cross_edges b following rest v wb fb
     )
 
-let cross_list : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v bound entry -> match entry with
+let cross_list : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v wb fb entry -> match entry with
     | 0 -> 0
     | _ -> (
-      let _ := needs.value b entry |> cross_one b v bound;
-      needs.next b entry |> cross_list b v bound
+      let _ := needs.value b entry |> cross_one b v wb fb;
+      needs.next b entry |> cross_list b v wb fb
     )
 
-let cross_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop v bound -> match at with
+let cross_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v wb fb -> match at with
     | _ when at = stop -> 0
     | _ -> (
-      let _ := cells.load b at |> cross_one b v bound;
-      cross_all b (at + 2) stop v bound
+      let _ := cells.load b at |> cross_one b v wb fb;
+      cross_all b (at + 2) stop v wb fb
     )
 
 // A value that needs no spot does not need one here either.
-let cross_one : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v bound x -> match x - bound < v - bound with
+let cross_one : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v wb fb x -> (
+    let _ := mark_cross b x v wb 2;
+    match fb < 65535 with
+      | true  -> mark_cross b x v fb 3
+      | false -> 0
+  )
+
+let mark_cross : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x v bound mark -> match x - bound < v - bound with
     | true  -> 0
     | false -> match get (b, tables.traits + x) with
-      | 1 -> put (b, tables.traits + x, 2)
-      | _ -> 0
+      | 0 -> 0
+      | cur when cur < mark -> put (b, tables.traits + x, mark)
+      | _                   -> 0

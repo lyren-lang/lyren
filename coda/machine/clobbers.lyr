@@ -1,0 +1,230 @@
+// Conservative interprocedural wide-register clobber summary for direct calls.
+//
+// A defined function is `wide_free` if neither it nor any transitively called
+// function has wide (f32, f64, v128) inputs, results, block parameters,
+// instructions, copy/fill routines, indirect calls, or imports. On every
+// target, calling a `wide_free` function preserves all wide registers.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.cells
+let env.package.graph.words
+let env.package.graph.names
+let env.package.graph.imports
+let env.package.graph.code
+let env.package.machine.tables
+
+// Compute `tables.wide_free + f` for every function `f` in the module:
+// 0 = may clobber wide registers, 1 = wide-free leaf, 2 = wide-free caller.
+let {pub} analyze : bytes -> u32 :=
+  | b -> (
+    let count := names.count b;
+    let imp   := imports.count b;
+    let _     := clear_imports b 0 imp;
+    match scan_local b imp count false with
+      | true  -> propagate b imp count
+      | false -> 0
+  )
+
+// Whether direct call target `f` is proven never to touch wide registers.
+let {pub} is_wide_free : bytes -> u32 -> bool :=
+  | b f -> 0 < get (b, tables.wide_free + f)
+
+// Whether instruction `at` is a direct call to a `wide_free` function.
+let {pub} call_preserves_wide : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at with
+    | 21 -> is_wide_free b (cells.load b (at + 2))
+    | _  -> false
+
+// Bit 15 flag for `wishes.remember`, and decoding of the initial wide bound.
+let {pub} wide_flag : bytes -> u32 -> u32 :=
+  | b at -> match call_preserves_wide b at with
+    | true  -> 32768
+    | false -> 0
+
+let {pub} wide_bound : u32 -> u32 -> u32 :=
+  | pair wordb -> match pair / 32768 % 2 with
+    | 1 -> 65535
+    | _ -> wordb
+
+let clear_imports : bytes -> u32 -> u32 -> u32 :=
+  | b f stop -> match f = stop with
+    | true  -> 0
+    | false -> (
+      let _ := put (b, tables.wide_free + f, 0);
+      clear_imports b (f + 1) stop
+    )
+
+let scan_local : bytes -> u32 -> u32 -> bool -> bool :=
+  | b f stop any -> match f = stop with
+    | true  -> any
+    | false -> (
+      let state := local_wide_free b (names.code b f);
+      let _     := put (b, tables.wide_free + f, state);
+      let more  := match state = 2 with
+        | true  -> true
+        | false -> any;
+      scan_local b (f + 1) stop more
+    )
+
+// Return 0 if a returning path may touch wide regs, 1 if wide-free leaf,
+// or 2 if wide-free with at least one direct call or tail call.
+let local_wide_free : bytes -> u32 -> u32 :=
+  | b at -> (
+    let ins  := code.inputs  b at;
+    let outs := code.results b at;
+    match types_narrow b (ins + 2) (cells.load b ins) with
+      | false -> 0
+      | true  -> match types_narrow b (outs + 2) (cells.load b outs) with
+        | false -> 0
+        | true  -> (
+          let blocks := code.blocks b at;
+          blocks_wide_free b (blocks + 2) (cells.load b blocks) 1
+        )
+  )
+
+let is_narrow_type : u32 -> bool :=
+  | t -> match t < 2 with
+    | true  -> true
+    | false -> 4 < t
+
+let types_narrow : bytes -> u32 -> u32 -> bool :=
+  | b at left -> match left with
+    | 0 -> true
+    | _ -> match cells.load b at |> is_narrow_type with
+      | false -> false
+      | true  -> types_narrow b (at + 2) (left - 1)
+
+let blocks_wide_free : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left state -> match left with
+    | 0 -> state
+    | _ -> (
+      let params := cells.load b at;
+      match types_narrow b (at + 2) params with
+        | false -> 0
+        | true  -> (
+          let (next, more) := scan_block b (code.after_list b at) state state;
+          match next with
+            | 0 -> 0
+            | _ -> blocks_wide_free b next (left - 1) more
+        )
+    )
+
+// Walk one block's instructions and ending. Return (after_ending, state), or
+// (0, 0) if a returning path may touch wide registers. A block ending in `trap`
+// or `endless` cannot return to the caller, so it preserves `prev`.
+let scan_block : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at prev state -> (
+    let next := code.after b at;
+    match next = at with
+      | true  -> finish_scan b at prev state
+      | false -> match state with
+        | 0 -> scan_block b next prev 0
+        | _ -> scan_block b next prev (step_wide_free b at state)
+  )
+
+let finish_scan : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at prev state -> match code.finish b at with
+    | words.trap     -> (code.after_ending b at, prev)
+    | words.endless  -> (code.after_ending b at, prev)
+    | words.tail_ref -> (0, 0)
+    | words.tail     -> match state with
+      | 0 -> (0, 0)
+      | _ -> (code.after_ending b at, 2)
+    | _ -> match state with
+      | 0 -> (0, 0)
+      | _ -> (code.after_ending b at, state)
+
+let step_wide_free : bytes -> u32 -> u32 -> u32 :=
+  | b at state -> match insn_wide_free b at with
+    | false -> 0
+    | true  -> match code.operation b at with
+      | 21 -> 2
+      | _  -> state
+
+// Allow only narrow literals, word arithmetic/conversions, direct calls,
+// scalar integer loads/stores, checks, room_left, charges, and refs.
+let insn_wide_free : bytes -> u32 -> bool :=
+  | b at -> match code.form b at with
+    | words.literal   -> code.type b at |> is_narrow_type
+    | words.pair      -> true
+    | words.single    -> true
+    | words.calling   -> true
+    | words.charging  -> true
+    | words.referring -> true
+    | words.acting -> match code.operation b at |> words.action_of with
+      | words.load8     -> true
+      | words.load16    -> true
+      | words.load32    -> true
+      | words.load64    -> true
+      | words.store8    -> true
+      | words.store16   -> true
+      | words.store32   -> true
+      | words.store64   -> true
+      | words.room_left -> true
+      | words.check     -> true
+      | _               -> false
+    | _            -> false
+
+// Iteratively clear `wide_free` on any function that directly calls or tail-calls
+// a function whose `wide_free` is 0.
+let propagate : bytes -> u32 -> u32 -> u32 :=
+  | b imp count -> match propagate_round b imp count false with
+    | true  -> propagate b imp count
+    | false -> 0
+
+let propagate_round : bytes -> u32 -> u32 -> bool -> bool :=
+  | b f stop changed -> match f = stop with
+    | true  -> changed
+    | false -> match get (b, tables.wide_free + f) with
+      | 2 -> match callees_wide_free b (names.code b f) with
+        | true  -> propagate_round b (f + 1) stop changed
+        | false -> (
+          let _ := put (b, tables.wide_free + f, 0);
+          propagate_round b (f + 1) stop true
+        )
+      | _ -> propagate_round b (f + 1) stop changed
+
+let callees_wide_free : bytes -> u32 -> bool :=
+  | b at -> (
+    let blocks := code.blocks b at;
+    callees_in_blocks b (blocks + 2) (cells.load b blocks)
+  )
+
+let callees_in_blocks : bytes -> u32 -> u32 -> bool :=
+  | b at left -> match left with
+    | 0 -> true
+    | _ -> (
+      let next := callees_in_block b (code.after_list b at) true;
+      match next with
+        | 0 -> false
+        | _ -> callees_in_blocks b next (left - 1)
+    )
+
+let callees_in_block : bytes -> u32 -> bool -> u32 :=
+  | b at ok -> (
+    let next := code.after b at;
+    match next = at with
+      | true  -> finish_callees b at ok
+      | false -> match ok with
+        | false -> callees_in_block b next false
+        | true  -> match code.operation b at with
+          | 21 -> callees_in_block b next (is_wide_free b (cells.load b (at + 2)))
+          | _  -> callees_in_block b next true
+  )
+
+let finish_callees : bytes -> u32 -> bool -> u32 :=
+  | b at ok -> match code.finish b at with
+    | words.trap    -> code.after_ending b at
+    | words.endless -> code.after_ending b at
+    | words.tail    -> tail_wide_free b at ok
+    | _ -> match ok with
+      | true  -> code.after_ending b at
+      | false -> 0
+
+let tail_wide_free : bytes -> u32 -> bool -> u32 :=
+  | b at ok -> match ok with
+    | false -> 0
+    | true  -> match is_wide_free b (cells.load b (at + 2)) with
+      | true  -> code.after_ending b at
+      | false -> 0
