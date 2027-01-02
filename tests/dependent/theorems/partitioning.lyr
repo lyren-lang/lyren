@@ -1,0 +1,342 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(otherwise, back, at_most, at_least)
+let env.cases.(or, void, absurd, same_or_not, by_cases)
+let env.sets.(
+  flag, off, on, weight, is_on, both, light, both_cases, count, count_le, changed,
+  changed_at, below, count_changed, decided, everybody, count_everybody, count_before,
+  rows,
+)
+let env.colouring.(coloured, colours, greedy, within)
+
+// Interval partitioning: lectures in the order of their start, each in the first room
+// that is free, need no more rooms than the most lectures that run at the start of
+// one, and no other assignment of rooms needs fewer. Interval i starts at s i and
+// finishes at f i, and the rooms are the colours of the greedy colouring of
+// colouring.lyr. At the start of a lecture each earlier one that overlaps it still
+// runs, so it has fewer earlier neighbours than lectures run at that time. Lectures
+// that run at one time all overlap, so each assignment gives them rooms of their own.
+// The linear scan of a register allocator and the booking of rooms, machines or
+// frequencies rest on this.
+
+// Whether x is at most y.
+let le : nat -> nat -> flag := elim (| (x : nat) -> nat -> flag) (| (y : nat) -> on) (
+  | (x : nat) (f : nat -> flag) ->
+    elim (| (y : nat) -> flag) off (| (y : nat) (b : flag) -> f y)
+)
+
+let le_sound : ∀ (x y : nat) -> is_on (le x y) -> x ≤ y := opaque (
+  elim (| (x : nat) -> ∀ (y : nat) -> is_on (le x y) -> x ≤ y) (| y h -> refl) (
+    | (x : nat) (r : ∀ (y : nat) -> is_on (le x y) -> x ≤ y) ->
+      elim (
+        | (y : nat) -> is_on (le (x + 1) y) -> x + 1 ≤ y
+      ) (| (h : is_on off) -> absurd (x + 1 ≤ 0) h) (
+        | (y : nat) (s : is_on (le (x + 1) y) -> x + 1 ≤ y) (h : is_on (le x y)) ->
+          r y h
+      )
+  )
+)
+
+let le_complete : ∀ (x y : nat) -> x ≤ y -> is_on (le x y) := opaque (
+  elim (| (x : nat) -> ∀ (y : nat) -> x ≤ y -> is_on (le x y)) (| y h -> refl) (
+    | (x : nat) (r : ∀ (y : nat) -> x ≤ y -> is_on (le x y)) ->
+      elim (| (y : nat) -> x + 1 ≤ y -> is_on (le (x + 1) y)) (| h -> h) (
+        | (y : nat) (s : x + 1 ≤ y -> is_on (le (x + 1) y)) (h : x + 1 ≤ y + 1) -> r y h
+      )
+  )
+)
+
+// Whether x is below y.
+let lt : nat -> nat -> flag :=
+  | x y -> le (x + 1) y
+
+let both_on : ∀ (b c : flag) -> is_on b -> is_on c -> is_on (both b c) := opaque
+  | b c ->
+    elim (
+      | (b : flag) -> is_on b -> is_on c -> is_on (both b c)
+    ) (| x y -> x) (| x y -> y) b
+
+// The intervals below n come in the order of their start.
+let {pub} starts : (nat -> nat) -> nat -> type 0 :=
+  | s n -> ∀ (i j : nat) -> i < j -> j < n -> s i ≤ s j
+
+// Each interval below n starts before it finishes.
+let {pub} nonempty : (nat -> nat) -> (nat -> nat) -> nat -> type 0 :=
+  | s f n -> ∀ (i : nat) -> i < n -> s i < f i
+
+// Whether interval i runs at time x.
+let {pub} runs : (nat -> nat) -> (nat -> nat) -> nat -> nat -> flag :=
+  | s f x i -> both (le (s i) x) (lt x (f i))
+
+// How many intervals below n run at time x.
+let {pub} depth : (nat -> nat) -> (nat -> nat) -> nat -> nat -> nat :=
+  | s f n x -> count n (runs s f x)
+
+// Whether two intervals overlap: each starts before the other one finishes.
+let {pub} overlap : (nat -> nat) -> (nat -> nat) -> rows :=
+  | s f v u -> both (lt (s v) (f u)) (lt (s u) (f v))
+
+// Intervals below n that overlap are in other rooms. Each interval overlaps itself, so
+// no colouring is proper in the sense of colouring.lyr, which asks all pairs. This asks
+// the pairs u < v, as coloured does.
+let {pub} separated : (nat -> nat) -> (nat -> nat) -> nat -> (nat -> nat) -> type 0 :=
+  | s f n c ->
+    ∀ (u v : nat) -> u < v -> v < n -> is_on (overlap s f v u) -> c u = c v -> void
+
+// At the start of v each earlier interval that overlaps v runs, and so does v.
+let earlier :
+  ∀ (s f : nat -> nat) (n v : nat) ->
+    starts s n -> nonempty s f n -> v < n ->
+    count v (overlap s f v) < depth s f n (s v) := opaque
+      | s f n v h g l ->
+        count_le (overlap s f v) (runs s f (s v)) v (
+          | i k x ->
+            both_cases (is_on (runs s f (s v) i)) (lt (s v) (f i)) (lt (s i) (f v)) (
+              | y z ->
+                both_on (le (s i) (s v)) (lt (s v) (f i)) (
+                  le_complete (s i) (s v) (h i v k l)
+                ) y
+            ) x
+        ) + count_before (runs s f (s v)) v n (
+          both_on (le (s v) (s v)) (lt (s v) (f v)) (le_complete (s v) (s v) refl) (
+            le_complete (s v + 1) (f v) (g v l)
+          )
+        ) l
+
+// If at most d + 1 intervals run at the start of each, the greedy colouring in the
+// order of the starts puts intervals that overlap in other rooms, and none above d. So
+// d + 1 rooms are enough.
+let {pub} rooms :
+  ∀ (s f : nat -> nat) (n d : nat) ->
+    nonempty s f n -> (∀ (v : nat) -> v < n -> depth s f n (s v) ≤ d + 1) ->
+    starts s n -> coloured (overlap s f) n d (colours (overlap s f) n) := opaque
+      | s f n d g k h ->
+        greedy (overlap s f) d n (| v l -> earlier s f n v h g l + k v l)
+
+// Intervals that run at the same time overlap.
+let together :
+  ∀ (s f : nat -> nat) (x u v : nat) ->
+    is_on (runs s f x u) -> is_on (runs s f x v) -> is_on (overlap s f v u) := opaque
+      | s f x u v a b ->
+        both_cases (is_on (overlap s f v u)) (le (s u) x) (lt x (f u)) (
+          | a0 a1 ->
+            both_cases (is_on (overlap s f v u)) (le (s v) x) (lt x (f v)) (
+              | b0 b1 ->
+                both_on (lt (s v) (f u)) (lt (s u) (f v)) (
+                  le_complete (s v + 1) (f u) (
+                    le_sound (s v) x b0 + le_sound (x + 1) (f u) a1
+                  )
+                ) (
+                  le_complete (s u + 1) (f v) (
+                    le_sound (s u) x a0 + le_sound (x + 1) (f v) b1
+                  )
+                )
+            ) b
+        ) a
+
+// Members of p below k that c keeps apart, each on t, are no more than those of t
+// below m, as count_into of hall.lyr, which keeps all numbers apart.
+let count_apart :
+  ∀ (c : nat -> nat) (m : nat) (p : nat -> flag) (k : nat) (t : nat -> flag) ->
+    (∀ (i : nat) -> i < k -> is_on (p i) -> (c i < m, is_on (t (c i)))) ->
+    (
+      ∀ (i j : nat) -> i < j -> j < k -> is_on (p i) -> is_on (p j) -> c i = c j -> void
+    ) ->
+    count k p ≤ count m t := opaque
+      | c m p ->
+        elim (
+          | (k : nat) ->
+            ∀ (t : nat -> flag) ->
+              (∀ (i : nat) -> i < k -> is_on (p i) -> (c i < m, is_on (t (c i)))) ->
+              (
+                ∀ (i j : nat) ->
+                  i < j -> j < k -> is_on (p i) -> is_on (p j) -> c i = c j -> void
+              ) ->
+              count k p ≤ count m t
+        ) (| t a o -> refl) (
+          | (k : nat) (
+            r :
+              ∀ (t : nat -> flag) ->
+                (∀ (i : nat) -> i < k -> is_on (p i) -> (c i < m, is_on (t (c i)))) ->
+                (
+                  ∀ (i j : nat) ->
+                    i < j -> j < k -> is_on (p i) -> is_on (p j) -> c i = c j -> void
+                ) ->
+                count k p ≤ count m t
+          ) (t : nat -> flag)
+            (a : ∀ (i : nat) -> i < k + 1 -> is_on (p i) -> (c i < m, is_on (t (c i))))
+            (
+              o :
+                ∀ (i j : nat) ->
+                  i < j -> j < k + 1 -> is_on (p i) -> is_on (p j) -> c i = c j -> void
+            ) ->
+              elim (
+                | (g : or (is_on (p k)) (is_on (p k) -> void)) ->
+                  count (k + 1) p ≤ count m t
+              ) (
+                | (x : is_on (p k)) ->
+                  r (changed (c k) off t) (
+                    | i l y -> (
+                      (a i l y).0,
+                      changed_at is_on (c k) off t (c i) (
+                        | e -> absurd (is_on off) (o i k l refl y x (back e))
+                      ) (| u -> (a i l y).1),
+                    )
+                  ) (| i j l h -> o i j l h)
+                    + light (p k)
+                    + (a k refl x).1
+                    + at_most (count_changed (c k) off t m (a k refl x).0)
+              ) (
+                | (u : is_on (p k) -> void) ->
+                  r t (| i l -> a i l) (| i j l h -> o i j l h)
+                    + otherwise (weight (p k)) 0 u
+              ) (decided (p k))
+        )
+
+// A colouring that keeps intervals that overlap apart needs a room for each interval
+// that runs at time x.
+let {pub} at_once :
+  ∀ (s f : nat -> nat) (n m x : nat) (c : nat -> nat) ->
+    separated s f n c -> within n m c -> depth s f n x ≤ m := opaque
+      | s f n m x c p b ->
+        count_apart c m (runs s f x) n everybody (| i l y -> (b i l, refl)) (
+          | i j l k y z e -> p i j l k (together s f x i j y z) e
+        ) + at_most (count_everybody m)
+
+// Interval partitioning: if at most d + 1 intervals run at the start of each, the
+// greedy colouring puts them in d + 1 rooms. If d + 1 run at some time, each other
+// colouring needs as many.
+let {pub} partition :
+  ∀ (s f : nat -> nat) (n d x : nat) ->
+    nonempty s f n -> starts s n ->
+    (∀ (v : nat) -> v < n -> depth s f n (s v) ≤ d + 1) -> d + 1 ≤ depth s f n x ->
+    (
+      separated s f n (colours (overlap s f) n),
+      within n (d + 1) (colours (overlap s f) n),
+      ∀ (m : nat) (c : nat -> nat) -> separated s f n c -> within n m c -> d + 1 ≤ m,
+    ) :=
+  opaque
+    | s f n d x g h k e -> (
+      (rooms s f n d g k h).0,
+      | v l     -> (rooms s f n d g k h).1 v l,
+      | m c p b -> e + at_once s f n m x c p b,
+    )
+
+// Whether each number below n is in p.
+let holds : (nat -> flag) -> nat -> flag :=
+  | p n -> elim (| (n : nat) -> flag) on (| (n : nat) (b : flag) -> both b (p n)) n
+
+let holds_sound :
+  ∀ (p : nat -> flag) (n : nat) ->
+    is_on (holds p n) -> ∀ (i : nat) -> i < n -> is_on (p i) := opaque
+      | p n ->
+        elim (
+          | (n : nat) -> is_on (holds p n) -> ∀ (i : nat) -> i < n -> is_on (p i)
+        ) (| h i l -> absurd (is_on (p i)) l) (
+          | (n : nat) (r : is_on (holds p n) -> ∀ (i : nat) -> i < n -> is_on (p i))
+            (h : is_on (holds p (n + 1))) (i : nat) (l : i < n + 1) ->
+              both_cases (is_on (p i)) (holds p n) (p n) (
+                | x y ->
+                  by_cases (is_on (p i)) (same_or_not i n) (
+                    | e -> elim (| (z : nat) (q : n = z) -> is_on (p z)) y (back e)
+                  ) (| u -> r x i (below i n l u))
+              ) h
+        ) n
+
+let cong : ∀ (f : nat -> nat) {x y : nat} -> x = y -> f x = f y := opaque
+  | f e -> (| i -> f (e i))
+
+// Starts that rise from each interval to the next are in order.
+let starts_of_steps :
+  ∀ (s : nat -> nat) (n : nat) ->
+    (∀ (j : nat) -> j < n -> s j ≤ s (j + 1)) -> starts s (n + 1) := opaque
+      | s n ->
+        elim (
+          | (n : nat) -> (∀ (j : nat) -> j < n -> s j ≤ s (j + 1)) -> starts s (n + 1)
+        ) (| h i j l k -> absurd (s i ≤ s j) (l + k)) (
+          | (n : nat)
+            (r : (∀ (j : nat) -> j < n -> s j ≤ s (j + 1)) -> starts s (n + 1))
+            (h : ∀ (j : nat) -> j < n + 1 -> s j ≤ s (j + 1)) (i j : nat) (l : i < j)
+            (k : j < n + 2) ->
+              by_cases (s i ≤ s j) (same_or_not j (n + 1)) (
+                | e ->
+                  by_cases (s i ≤ s n) (same_or_not i n) (| d -> at_most (cong s d)) (
+                    | u -> r (| m g -> h m g) i n (below i n (l + at_most e) u) refl
+                  )
+                    + h n refl
+                    + at_least (cong s e)
+              ) (| u -> r (| m g -> h m g) i j l (below j (n + 1) k u))
+        ) n
+
+let cons : nat -> (nat -> nat) -> nat -> nat :=
+  | v r i -> elim (| (i : nat) -> nat) v (| (j k : nat) -> r j) i
+
+// Four intervals of a path, 0 to 2, 3 to 5, 1 to 3 and 2 to 4, in this order. Each
+// of the first two gets room 0, the third room 1 and the last one, which meets both of
+// them, room 2, though no three run at once.
+let path_starts : nat -> nat := cons 0 (cons 3 (cons 1 (cons 2 (| i -> 0))))
+
+let path_ends : nat -> nat := cons 2 (cons 5 (cons 3 (cons 4 (| i -> 0))))
+
+let path_nonempty : nonempty path_starts path_ends 4 := opaque
+  | i l ->
+    le_sound (path_starts i + 1) (path_ends i) (
+      holds_sound (| i -> lt (path_starts i) (path_ends i)) 4 refl i l
+    )
+
+let path_shallow :
+  ∀ (v : nat) -> v < 4 -> depth path_starts path_ends 4 (path_starts v) ≤ 2 := opaque
+    | v l ->
+      le_sound (depth path_starts path_ends 4 (path_starts v)) 2 (
+        holds_sound (
+          | v -> le (depth path_starts path_ends 4 (path_starts v)) 2
+        ) 4 refl v l
+      )
+
+// So the order of the starts is needed.
+let {pub} order_needed :
+  (
+    ∀ (s f : nat -> nat) (n d : nat) ->
+      nonempty s f n -> (∀ (v : nat) -> v < n -> depth s f n (s v) ≤ d + 1) ->
+      coloured (overlap s f) n d (colours (overlap s f) n)
+  ) ->
+    void := opaque
+      | claim -> (claim path_starts path_ends 4 1 path_nonempty path_shallow).1 3 refl
+
+// Four lectures, 0 to 3, 0 to 2, 1 to 4 and 2 to 4, in the order of their starts.
+let begins : nat -> nat := cons 0 (cons 0 (cons 1 (cons 2 (| i -> 0))))
+
+let ends : nat -> nat := cons 3 (cons 2 (cons 4 (cons 4 (| i -> 0))))
+
+let begins_rise : starts begins 4 := opaque starts_of_steps begins 3 (
+  | j l ->
+    le_sound (begins j) (begins (j + 1)) (
+      holds_sound (| j -> le (begins j) (begins (j + 1))) 3 refl j l
+    )
+)
+
+let lectures_nonempty : nonempty begins ends 4 := opaque
+  | i l ->
+    le_sound (begins i + 1) (ends i) (
+      holds_sound (| i -> lt (begins i) (ends i)) 4 refl i l
+    )
+
+let lectures_shallow : ∀ (v : nat) -> v < 4 -> depth begins ends 4 (begins v) ≤ 3 :=
+  opaque
+    | v l ->
+      le_sound (depth begins ends 4 (begins v)) 3 (
+        holds_sound (| v -> le (depth begins ends 4 (begins v)) 3) 4 refl v l
+      )
+
+// Three rooms are enough: the greedy one puts the lectures in rooms 0, 1, 2 and 1. The
+// first three run at time 1, so no fewer are.
+let {pub} lectures :
+  (
+    separated begins ends 4 (colours (overlap begins ends) 4),
+    within 4 3 (colours (overlap begins ends) 4),
+    ∀ (m : nat) (c : nat -> nat) -> separated begins ends 4 c -> within 4 m c -> 3 ≤ m,
+  ) :=
+  opaque partition begins ends 4 2 1 lectures_nonempty begins_rise lectures_shallow refl
