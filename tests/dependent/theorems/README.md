@@ -91,6 +91,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [wilson.lyr](wilson.lyr) | primes.lyr, pigeonhole.lyr, fermat.lyr | `n + 1` is a prime if and only if it divides `n! + 1`, for `n` from 1 on (Wilson) |
 | [rsa.lyr](rsa.lyr) | chinese.lyr, fermat.lyr | For two different primes p and q, each e without a common factor with `(p - 1) * (q - 1)` has a d so that the powers e and d modulo `p * q` undo each other (RSA), and both sides of a key exchange get one key (Diffie and Hellman) |
 | [blind.lyr](blind.lyr) | rsa.lyr | The owner of a message sends the signer the message times the power e of some r, and takes r out of the signature with an inverse of r. The result is the signature of the message (blind signature of Chaum), and what the signer saw fits each other message with an inverse as well. Without a hash, the signatures of two messages give one of their product |
+| [oblivious.lyr](oblivious.lyr) | rsa.lyr | The receiver who wants the message for x sends x plus the power e of some k, and the sender adds the power d of the request minus x or y to each message (oblivious transfer of Even, Goldreich and Lempel). The receiver takes k off the reply for x and gets its message. For x and for y alike each request below n comes from exactly one k, so it does not tell the choice. Whoever also finds the other message gets the power d of the request minus y without d |
 | [faults.lyr](faults.lyr) | rsa.lyr, rabin.lyr | A signer with n = p * q can sign m modulo p and modulo q and join both halves with the Chinese remainder theorem, which gives the signature of m modulo n. If a fault spoils the half modulo q, the signature s is still right modulo p, so the power e of s is m modulo p and not modulo q (Boneh, DeMillo and Lipton; Lenstra). So one faulty signature and its message split n as a square root does in rabin.lyr, and a signer that checks s with e first catches each such fault. With n = 15 = 3 * 5 and e = d = 3, the fault 14 for the signature 8 of 2 has the cube 14 modulo 15, and 14 - 2 has the factor 3 and not 5 |
 | [hastad.lyr](hastad.lyr) | chinese.lyr | If the same message m goes with the exponent 3 and no padding to three recipients whose moduli have no common factor, and m is below each modulus, then the number below their product with the three ciphertexts as remainders is the cube of m itself, and its integer cube root is m (Hastad's broadcast attack). So the three ciphertexts give m to anyone, without a key |
 | [products.lyr](products.lyr) | sets.lyr, powers.lyr | Products of numbers over a set below n. Two maps that take the members of two sets to each other give the same product, and numbers with the same remainders give products with the same remainder |
@@ -360,6 +361,12 @@ fails, the log shows the first line of the reply of the checker below its name.
   n. For each other message w with an inverse, `blind` builds a factor with d that gives
   the same blinded message. So the blinded message alone does not tell m from w. No
   counterpart in Mathlib was found.
+- **Oblivious transfer.** oblivious.lyr has no probabilities either. `hides` says that
+  the request is a one-to-one image of k for each choice, so a uniform k gives a
+  uniform request for x and for y. That the power d of a number is hard to find without
+  d is an assumption and no part of the statements. `learned` only says that the other
+  message gives it. `not_both` refutes the claim of the reject file modulo 2 with the
+  key 1 and 1, which `ones` gives for each n. No counterpart in Mathlib was found.
 - **Euler's theorem.** totient.lyr counts the numbers below n with an inverse modulo n,
   as `(ZMod n)ˣ` does, and proves that these are the numbers that `Nat.totient` counts.
   The remainders of the numbers library are opaque, so a value like `totient 10 = 4`

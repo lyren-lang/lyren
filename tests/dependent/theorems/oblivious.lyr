@@ -1,0 +1,260 @@
+let env.core.(
+  num.(nat),
+  proof.(refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(
+  back, same_number, at_most, at_least, chained, extended, minus, minus_law, quotient,
+  remainder, parts, remainder_below, small, only_remainder,
+)
+let env.divisors.(image)
+let env.powers.(pow, modulo_by)
+let env.rsa.(crypt, key_pair)
+
+// Oblivious transfer of Even, Goldreich and Lempel (1985) with RSA. A sender has two
+// messages and learns nothing about which one a receiver takes. The receiver learns
+// the other one only if it finds a power d without d. The sender draws x and y, one
+// for each message, and publishes them with the key n and e of rsa.lyr. The receiver
+// who wants the message for x draws k and sends x plus the power e of k. The sender
+// takes x and y off the request and adds the power d of each difference to its
+// message. Only the pad for x is k, which the receiver takes off again. Secure
+// computation of two parties builds on this.
+//
+// What the receiver sends for x: x plus the power e of k, modulo n.
+let {pub} request : nat -> nat -> nat -> nat -> nat :=
+  | n e x k -> remainder (x + crypt n e k) n
+
+// The pad of the sender for x: the power d of v - x, modulo n.
+let {pub} pad : nat -> nat -> nat -> nat -> nat :=
+  | n d x v -> crypt n d (remainder (v + minus n x) n)
+
+// The sender adds the pad for x to the message m.
+let {pub} reply : nat -> nat -> nat -> nat -> nat -> nat :=
+  | n d x v m -> remainder (m + pad n d x v) n
+
+// The receiver takes k off a reply c.
+let {pub} opened : nat -> nat -> nat -> nat :=
+  | n k c -> remainder (c + minus n k) n
+
+// A remainder in a sum has the remainder of the sum.
+let carried :
+  ∀ (n a b : nat) -> 1 ≤ n -> remainder (remainder a n + b) n = remainder (a + b) n :=
+  opaque
+    | n a b o ->
+      back (
+        modulo_by n (a + b) (remainder a n + b) o (
+          quotient a n,
+          back (extended (parts a n o) b),
+        )
+      )
+
+// n more has the same remainder.
+let wrapped : ∀ (n c : nat) -> 1 ≤ n -> remainder (c + n) n = remainder c n := opaque
+  | n c o -> modulo_by n (c + n) c o (1, refl)
+
+// Taking b off a + b modulo n gives a again.
+let {pub} taken :
+  ∀ (n a b : nat) ->
+    1 ≤ n -> a < n -> b < n -> remainder (remainder (a + b) n + minus n b) n = a :=
+  opaque
+    | n a b o i j ->
+      chained (carried n (a + b) (minus n b) o) (
+        chained (
+          image (| (t : nat) -> remainder (a + t) n) (minus_law n b j)
+        ) (chained (wrapped n a o) (small n a a refl i))
+      )
+
+// Adding x back to v - x modulo n gives v.
+let returned :
+  ∀ (n x v : nat) ->
+    1 ≤ n -> x < n -> v < n -> remainder (x + remainder (v + minus n x) n) n = v :=
+  opaque
+    | n x v o i j ->
+      chained (carried n (v + minus n x) x o) (
+        chained (
+          image (| (t : nat) -> remainder (v + t) n) (minus_law n x i)
+        ) (chained (wrapped n v o) (small n v v refl j))
+      )
+
+// The sender's pad for the x of a request is the k of the receiver.
+let {pub} unpadded :
+  ∀ (n e d x k : nat) ->
+    1 ≤ n -> key_pair n e d -> x < n -> k < n -> pad n d x (request n e x k) = k :=
+  opaque
+    | n e d x k o h i j ->
+      chained (
+        image (| (w : nat) -> crypt n d w) (
+          taken n (crypt n e k) x o (remainder_below (pow k e) n o) i
+        )
+      ) (h k j).0
+
+// The receiver gets the message for x.
+let {pub} transfers :
+  ∀ (n e d x k m : nat) ->
+    1 ≤ n -> key_pair n e d -> x < n -> k < n -> m < n ->
+    opened n k (reply n d x (request n e x k) m) = m := opaque
+      | n e d x k m o h i j l ->
+        chained (
+          image (
+            | (t : nat) -> remainder (remainder (m + t) n + minus n k) n
+          ) (unpadded n e d x k o h i j)
+        ) (taken n m k o l j)
+
+// The sender cannot tell the choice: for x and for y alike, each v below n is the
+// request of exactly one k below n. So if k is drawn uniformly, then so is v, whichever
+// message the receiver takes.
+let {pub} hides :
+  ∀ (n e d x v : nat) ->
+    1 ≤ n -> key_pair n e d -> x < n -> v < n ->
+    (
+      pad n d x v < n,
+      request n e x (pad n d x v) = v,
+      ∀ (k : nat) -> k < n -> request n e x k = v -> k = pad n d x v,
+    ) :=
+  opaque
+    | n e d x v o h i j -> (
+      remainder_below (pow (remainder (v + minus n x) n) d) n o,
+      chained (
+        image (| (t : nat) -> remainder (x + t) n) (
+          (h (remainder (v + minus n x) n) (remainder_below (v + minus n x) n o)).1
+        )
+      ) (returned n x v o i j),
+      | k l q ->
+        chained (back (unpadded n e d x k o h i l)) (
+          image (| (t : nat) -> pad n d x t) q
+        ),
+    )
+
+// A receiver who also finds the message m for y gets the power d of v - y without d.
+// With k it would then know the powers d of two numbers whose difference is the one of
+// the x and y that the sender drew.
+let {pub} learned :
+  ∀ (n e d y v m : nat) ->
+    1 ≤ n -> key_pair n e d -> m < n ->
+    crypt n e (opened n m (reply n d y v m)) = remainder (v + minus n y) n := opaque
+      | n e d y v m o h l ->
+        chained (
+          image (| (t : nat) -> crypt n e t) (
+            taken n (pad n d y v) m o (
+              remainder_below (pow (remainder (v + minus n y) n) d) n o
+            ) l
+          )
+        ) ((h (remainder (v + minus n y) n) (remainder_below (v + minus n y) n o)).1)
+
+// With n = 15 and the key 3 and 3, the receiver who takes the message 4 for x = 1
+// draws k = 2 and sends 1 + 8 = 9. The pads are 8 ^ 3 = 2 for x and 7 ^ 3 = 13 for
+// y = 2. So the replies to the messages 4 and 6 are 6 and 4, and k opens them to 4
+// and 2.
+let fourteen : minus 15 1 = 14 := same_number (minus 15 1) 14 (
+  at_most (minus_law 15 1 refl)
+) (at_least (minus_law 15 1 refl))
+
+let thirteen : minus 15 2 = 13 := same_number (minus 15 2) 13 (
+  at_most (minus_law 15 2 refl)
+) (at_least (minus_law 15 2 refl))
+
+let cubed : ∀ (m c q : nat) -> pow m 3 = c + 15 * q -> c < 15 -> crypt 15 3 m = c :=
+  | m c q e l -> only_remainder (pow m 3) 15 q c (back e) l
+
+let sent : request 15 3 1 2 = 9 := chained (
+  image (| (t : nat) -> remainder (1 + t) 15) (cubed 2 8 0 refl refl)
+) (small 15 9 9 refl refl)
+
+let first_pad : pad 15 3 1 9 = 2 := chained (
+  image (| (t : nat) -> crypt 15 3 (remainder (9 + t) 15)) fourteen
+) (
+  chained (
+    image (| (t : nat) -> crypt 15 3 t) (only_remainder 23 15 1 8 refl refl)
+  ) (cubed 8 2 34 refl refl)
+)
+
+let second_pad : pad 15 3 2 9 = 13 := chained (
+  image (| (t : nat) -> crypt 15 3 (remainder (9 + t) 15)) thirteen
+) (
+  chained (
+    image (| (t : nat) -> crypt 15 3 t) (only_remainder 22 15 1 7 refl refl)
+  ) (cubed 7 13 22 refl refl)
+)
+
+let {pub} fifteen :
+  (
+    request 15 3 1 2 = 9,
+    reply 15 3 1 9 4 = 6,
+    reply 15 3 2 9 6 = 4,
+    opened 15 2 6 = 4,
+    opened 15 2 4 = 2,
+  ) :=
+  (
+    sent,
+    chained (
+      image (| (t : nat) -> remainder (4 + t) 15) first_pad
+    ) (small 15 6 6 refl refl),
+    chained (
+      image (| (t : nat) -> remainder (6 + t) 15) second_pad
+    ) (only_remainder 19 15 1 4 refl refl),
+    chained (
+      image (| (t : nat) -> remainder (6 + t) 15) thirteen
+    ) (only_remainder 19 15 1 4 refl refl),
+    chained (
+      image (| (t : nat) -> remainder (4 + t) 15) thirteen
+    ) (only_remainder 17 15 1 2 refl refl),
+  )
+
+// e = d = 1 is a key for each n: both powers leave each m below n alone.
+let ones : ∀ (n : nat) -> key_pair n 1 1 :=
+  | n m l -> (
+    chained (
+      image (| (t : nat) -> crypt n 1 t) (small n (pow m 1) m refl l)
+    ) (small n (pow m 1) m refl l),
+    chained (
+      image (| (t : nat) -> crypt n 1 t) (small n (pow m 1) m refl l)
+    ) (small n (pow m 1) m refl l),
+  )
+
+let one_left : minus 2 1 = 1 := same_number (minus 2 1) 1 (
+  at_most (minus_law 2 1 refl)
+) (at_least (minus_law 2 1 refl))
+
+let two_left : minus 2 0 = 2 := same_number (minus 2 0) 2 (
+  at_most (minus_law 2 0 refl)
+) (at_least (minus_law 2 0 refl))
+
+// Modulo 2 with the key 1 and 1, the receiver who takes the message for x = 0 sends
+// v = 0 with k = 0. The pad for y = 1 is 1, so k opens the reply to the message 0
+// for y to 1.
+let other_pad : pad 2 1 1 (request 2 1 0 0) = 1 := chained (
+  image (| (t : nat) -> pad 2 1 1 t) (
+    chained (
+      image (| (t : nat) -> remainder (0 + t) 2) (small 2 (pow 0 1) 0 refl refl)
+    ) (small 2 0 0 refl refl)
+  )
+) (
+  chained (image (| (t : nat) -> crypt 2 1 (remainder (0 + t) 2)) one_left) (
+    chained (
+      image (| (t : nat) -> crypt 2 1 t) (small 2 1 1 refl refl)
+    ) (small 2 (pow 1 1) 1 refl refl)
+  )
+)
+
+let other_opened : opened 2 0 (reply 2 1 1 (request 2 1 0 0) 0) = 1 := chained (
+  image (| (t : nat) -> opened 2 0 (remainder (0 + t) 2)) other_pad
+) (
+  chained (image (| (t : nat) -> opened 2 0 t) (small 2 1 1 refl refl)) (
+    chained (
+      image (| (t : nat) -> remainder (1 + t) 2) two_left
+    ) (only_remainder 3 2 1 1 refl refl)
+  )
+)
+
+// So the receiver does not open the reply for y as well.
+let {pub} not_both :
+  (
+    ∀ (n e d x y k m : nat) ->
+      1 ≤ n -> key_pair n e d -> x < n -> y < n -> k < n -> m < n ->
+      opened n k (reply n d y (request n e x k) m) = m
+  ) ->
+    1 ≤ 0 :=
+  | c ->
+    at_most (
+      chained (back other_opened) (c 2 1 1 0 1 0 0 refl (ones 2) refl refl refl refl)
+    )
