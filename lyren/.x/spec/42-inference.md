@@ -51,6 +51,14 @@ scheme before any client can supply constraints.
 
 [INF.APP cases](../tests/README.md#finding-work)
 
+A [pipeline](02-language.md#checking-and-evaluation) has the same
+discriminating input as its direct call. In `x |> pick flag`, the type
+of either `flag` or `x` can settle the choice at the declared position,
+even when both are local. Looking up a type neither evaluates nor moves
+a value. Check the selected clause's inputs, effects and loans in the
+[prescribed order](../tests/inference/pipelines/overloads.lyr), starting
+with `x`. A failure there cannot reopen the choice.
+
 For a known head, share the scoped unknowns of **one instantiation**
 across the entire application, including earlier callbacks, later
 arguments and the expected type. A curried prefix inside this application
