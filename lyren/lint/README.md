@@ -281,7 +281,7 @@ keep each read after the check that permits it. See the
 `match true with` token sequence, allowing comments, line breaks and one
 pair of parentheses around the subject. A longer Boolean expression is distinct.
 
-L10 blocks new roots, `lyren/lint/` and `.x/lint/`. In directories still
+L10 blocks new roots, `lyren/lint/`, `lyren/document/` and `.x/lint/`. In directories still
 [being converted](../../.x/lint/core/conditions.lyr) it warns. Move each
 directory to the blocking set when its last occurrence is gone.
 
