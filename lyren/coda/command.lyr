@@ -11,7 +11,8 @@
 //   0      what `compile_wasi` tells the host, 48 bytes
 //   48     1 while a statement writes to the error output
 //   52     how many bytes wait
-//   56     the bytes that wait, 4064 of them at most
+//   56     the frames if they are small, see front_frames.lyr, and behind them the bytes that
+//          wait, 4064 of them at most
 //   4120   the two times of command_waits.lyr and its event
 //   4160   the texts of the source, see data.lyr
 //
@@ -63,24 +64,36 @@ let command_text_room : bytes -> bytes -> u32 -> u32 -> u32 :=
 let is_command : bytes -> bool :=
   | f -> 0 < load_word f fr_command_off
 
-// Where the buffer of err_rt.lyr is.
-let waiting_at : bytes -> u32 :=
-  | f -> match is_command f with
-    | true  -> command_front
-    | false -> 0
-
 // Nothing waits while an operation runs, so the buffer has room for what the host says about
 // a file, for the name of a folder and for a path with a single dot.
 let file_buffer : bytes -> u32 :=
   | f -> match is_command f with
-    | true  -> command_front + 4
+    | true  -> borrowed_start f
     | false -> 20
 
 // The same for a record, whose place is a multiple of 8.
 let file_record : bytes -> u32 :=
   | f -> match is_command f with
-    | true  -> command_front + 4
+    | true  -> borrowed_start f
     | false -> 24
+
+// The bytes that wait, for something else that uses their place. If no frames are in front of
+// it yet, none may come there from then on.
+let borrowed_start : bytes -> u32 :=
+  | f -> (
+    let _ := front_keep f;
+    waiting_start f
+  )
+
+// Where the bytes that wait start, see front_frames.lyr.
+let waiting_start : bytes -> u32 :=
+  | f -> waiting_at f + 4 + front_bytes f
+
+// Where the buffer of err_rt.lyr is.
+let waiting_at : bytes -> u32 :=
+  | f -> match is_command f with
+    | true  -> command_front
+    | false -> 0
 
 // Tell the buffer that a statement writes to the error output, or that one has ended.
 let command_turn : bytes -> bytes -> bool -> u32 -> u32 :=
@@ -459,7 +472,7 @@ let command_emit_flush : bytes -> bytes -> bytes -> bytes -> u32 :=
     let count  := emit_load32 e f at 0;
     let stream := command_stream e f;
     let _      := emit_store32 e f at (emit_const32 e f 0 0) 0;
-    let _ := command_end_out e f (emit_const32 e f (command_front + 4) 0) count stream;
+    let _ := command_end_out e f (emit_const32 e f (waiting_start f) 0) count stream;
     ir_add_rt_func b e o f "rt_err_flush"
   )
 
@@ -482,7 +495,7 @@ let command_emit_put : bytes -> bytes -> bytes -> bytes -> u32 :=
     let most  := emit_const32 e f (waiting_most f) 0;
     let _     := host_when e f (emit_binary e f op_lt_u most whole 0) long fits;
     let _     := ir_enter_block f fits;
-    let first := emit_const32 e f (command_front + 4) 0;
+    let first := emit_const32 e f (waiting_start f) 0;
     let _     := emit_copy e f (emit_binary e f op_add first used 0) from count 0;
     let _     := emit_store32 e f at whole 0;
     let _     := ir_end_return f 0 0;
@@ -496,4 +509,4 @@ let command_emit_put : bytes -> bytes -> bytes -> bytes -> u32 :=
 let waiting_most : bytes -> u32 :=
   | f -> match keeps_host_page f with
     | true  -> host_page_waits
-    | false -> command_waits
+    | false -> command_waits - front_bytes f

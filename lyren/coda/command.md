@@ -19,13 +19,21 @@ it runs.
 | 16 | What `poll_oneoff` takes and answers when a `send` has to wait. A timer has that from 0 on |
 | 48 | 1 while a statement writes to the error output |
 | 52 | How many bytes wait |
-| 56 | The bytes that wait, 4,064 at most |
+| 56 | The frames, if they need at most 1,024 bytes |
+| Behind these | The bytes that wait, up to address 4,120. So there are at most 4,064 |
 | 4,160 | The texts of the source, and its [tables](tables.lyr) |
-| Behind these | The heads of the heap, the frames, and the heap up to the end of the memory |
+| Behind these | The heads of the heap, larger frames, and the heap up to the end of the memory |
+
+An access has room for an address below 128 in one byte and needs two for one below 16,384. Most
+programs name the words of their frames more often than anything else, so small frames stand in
+front of the bytes that wait, see [front_frames.lyr](front_frames.lyr). `towers` has 1,637 bytes
+in place of 1,684 that way. The frames stay behind the heads of the heap if a function calls
+itself, as they have no fixed size then, if the program opens files, whose paths may take all the
+room of the bytes that wait, and if it has a task on another thread or belongs to a component.
 
 The heads have slots for [constant providers](providers.md) only in a program with such a
-constant. Without them they take 128 bytes instead of 640, and more of the frames have short
-addresses. [Module setup](main.lyr) records world mode once. The
+constant. Without them they take 128 bytes instead of 640, and more of the frames behind them
+have short addresses. [Module setup](main.lyr) records world mode once. The
 [frame scan](frame_scan.lyr) uses the same decision for text storage and
 the request header. Worlds, components and separate objects keep the slots.
 
