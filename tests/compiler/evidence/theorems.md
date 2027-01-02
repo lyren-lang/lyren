@@ -46,6 +46,7 @@ must fail in its last line:
 | `reject/parity` | E38 at a counter that never reaches 4, although the analysis tells only that it reaches no odd number |
 | `reject/rewriting` | E38 at confluence from joined single steps alone, although a term may then have two normal forms |
 | `reject/hoare` | E38 at the rule for assignments forwards, although from x = 1 the assignment x := 0 ends where 0 = 1 would hold |
+| `reject/octets` | E38 at the type of the raw literal 256 given the derivation for the wrapped result 0 |
 | `reject/type_safety` | E38 at types kept by a step back, although `if true then 0 else false` steps to 0, which is a number, and has no type (`not_expanded`) |
 | `reject/simply_typed` | E38 at progress for a term with free variables, although the variable 0 has the type Bool where the context gives it Bool and is stuck (`free`) |
 | `reject/crdt` | E38 at a replica above another one as if it were where the other one is, although a counter that got no state is below one that got a state |

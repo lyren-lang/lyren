@@ -63,7 +63,22 @@ Each step strictly decreases the number of constructors, so evaluation
 terminates with eval's result. This paper argument assumes total natural
 arithmetic and the stated octet rules. It covers neither arbitrary recursion
 nor effects. [The finite Lyren model](../tests/judgments.lyr) checks the
-local rules. Machine-checked structural induction remains a separate gate.
+local rules.
+
+[The dependent model](../../../tests/dependent/theorems/octets.lyr) proves
+progress by induction on raw terms and preservation by induction on steps.
+Its typing predicate unfolds to the premises above. An addition step records
+a quotient q and a result z with 256q + z = m + n and z below 256. Progress
+constructs both witnesses using natural division. The proof of `done` excludes
+steps from values. The proof of `safety` carries the sort and progress through
+every finite run. In particular, 255 + 1 steps to 0, while a literal 256
+invalidates a choice even in the arm that does not run.
+
+Replay with `lyr check --dependent tests/dependent/theorems/octets.lyr`.
+[Suite 92](../../../tests/compiler/evidence/theorems.md) also checks the
+rejection of a derivation for 0 used at 256. Reconstruction after erasure,
+determinism, termination, correspondence with the implementation and
+independent certification remain open.
 
 ## Certification
 

@@ -1,0 +1,209 @@
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(parts, quotient, remainder, remainder_below)
+let env.cases.(or, left, right, by_cases, void)
+
+// Chapter 41. Raw terms can contain any natural number and ill-sorted arms.
+// A step sees neither a typing derivation nor the sort of its result.
+let {pub} sort : type 0 := (
+  | octet
+  | truth
+)
+
+let {pub} term : type 0 := (
+  | number nat
+  | bit    bool
+  | plus   (term, term)
+  | choose (term, term, term)
+)
+
+let modulus : nat := 256
+
+// Typing computes the premises, including the unselected arm.
+let {pub} typed : term -> sort -> type 0 := elim (| (t : term) -> sort -> type 0) (
+  | (n : nat) (s : sort) -> (octet = s, n < modulus)
+) (| (b : bool) (s : sort) -> truth = s) (
+  | (p : (term, term)) (x y : sort -> type 0) (s : sort) -> (
+    octet = s,
+    x octet,
+    y octet,
+  )
+) (
+  | (p : (term, term, term)) (c x y : sort -> type 0) (s : sort) -> (c truth, x s, y s)
+)
+
+let {pub} step : term -> term -> type 0 := (
+  | add {m n q z : nat} (modulus * q + z = m + n, z < modulus) :
+    step (plus (number m, number n)) (number z)
+  | first {x r y : term} (step x r) : step (plus (x, y)) (plus (r, y))
+  | second {m : nat} {y r : term} (step y r) :
+    step (plus (number m, y)) (plus (number m, r))
+  | yes   {x y : term} : step (choose (bit true,  x, y)) x
+  | no    {x y : term} : step (choose (bit false, x, y)) y
+  | guard {c r x y : term} (step c r) : step (choose (c, x, y)) (choose (r, x, y))
+)
+
+let keeps : term -> term -> type 0 :=
+  | t r -> ∀ (s : sort) -> typed t s -> typed r s
+
+// Only the root addition needs an arithmetic fact. Its result is in range even
+// when the unbounded sum is not.
+let {pub} preservation : ∀ (t r : term) -> step t r -> keeps t r := opaque
+  | t r k ->
+    elim (| (t r : term) (k : step t r) -> keeps t r) (
+      | {m n q z : nat} (e : (modulus * q + z = m + n, z < modulus)) (s : sort)
+        (d : typed (plus (number m, number n)) s) -> (d.0, e.1)
+    ) (
+      | {x r y : term} (k : step x r) (h : keeps x r) (s : sort)
+        (d : typed (plus (x, y)) s) -> (d.0, h octet d.1.0, d.1.1)
+    ) (
+      | {m : nat} {y r : term} (k : step y r) (h : keeps y r) (s : sort)
+        (d : typed (plus (number m, y)) s) -> (d.0, d.1.0, h octet d.1.1)
+    ) (| {x y : term} (s : sort) (d : typed (choose (bit true, x, y)) s) -> d.1.0) (
+      | {x y : term} (s : sort) (d : typed (choose (bit false, x, y)) s) -> d.1.1
+    ) (
+      | {c r x y : term} (k : step c r) (h : keeps c r) (s : sort)
+        (d : typed (choose (c, x, y)) s) -> (h truth d.0, d.1.0, d.1.1)
+    ) k
+
+// A value has the canonical form of its sort.
+let {pub} value : sort -> term -> type 0 := elim (| (s : sort) -> term -> type 0) (
+  | (t : term) -> (n : nat, number n = t)
+) (| (t : term) -> (b : bool, bit b = t))
+
+let {pub} moves : term -> type 0 :=
+  | t -> (r : term, step t r)
+
+let ready : term -> sort -> type 0 :=
+  | t s -> or (value s t) (moves t)
+
+let literal : ∀ (t : term) (a s : sort) -> a = s -> value a t -> ready t s := opaque
+  | t a s e v -> elim (| (b : sort) (q : a = b) -> ready t b) (left v) e
+
+let calculate : ∀ (m n : nat) -> moves (plus (number m, number n)) := opaque
+  | m n -> (
+    number (remainder (m + n) modulus),
+    add {m := m} {n := n} {q := quotient (m + n) modulus} {
+      z := remainder (m + n) modulus
+    } (parts (m + n) modulus refl, remainder_below (m + n) modulus refl),
+  )
+
+let with_left : ∀ (m : nat) (y : term) -> ready y octet -> moves (plus (number m, y)) :=
+  opaque
+    | m y q ->
+      by_cases (moves (plus (number m, y))) q (
+        | v ->
+          elim (
+            | (z : term) (e : number v.0 = z) -> moves (plus (number m, z))
+          ) (calculate m v.0) v.1
+      ) (| k -> (plus (number m, k.0), second k.1))
+
+let adding : ∀ (x y : term) -> ready x octet -> ready y octet -> moves (plus (x, y)) :=
+  opaque
+    | x y p q ->
+      by_cases (moves (plus (x, y))) p (
+        | v ->
+          elim (
+            | (z : term) (e : number v.0 = z) -> moves (plus (z, y))
+          ) (with_left v.0 y q) v.1
+      ) (| k -> (plus (k.0, y), first k.1))
+
+let select : ∀ (x y : term) (b : bool) -> moves (choose (bit b, x, y)) :=
+  | x y b -> elim (| (b : bool) -> moves (choose (bit b, x, y))) (y, no) (x, yes) b
+
+let choosing : ∀ (c x y : term) -> ready c truth -> moves (choose (c, x, y)) := opaque
+  | c x y p ->
+    by_cases (moves (choose (c, x, y))) p (
+      | v ->
+        elim (
+          | (z : term) (e : bit v.0 = z) -> moves (choose (z, x, y))
+        ) (select x y v.0) v.1
+    ) (| k -> (choose (k.0, x, y), guard k.1))
+
+let advances : term -> type 0 :=
+  | t -> ∀ (s : sort) -> typed t s -> ready t s
+
+let {pub} progress : ∀ (t : term) -> advances t := opaque
+  | t ->
+    elim (| (t : term) -> advances t) (
+      | n s d -> literal (number n) octet s d.0 (n, refl)
+    ) (| b s d -> literal (bit b) truth s d (b, refl)) (
+      | p h k s d -> right (adding p.0 p.1 (h octet d.1.0) (k octet d.1.1))
+    ) (| p h k l s d -> right (choosing p.0 p.1.0 p.1.1 (h truth d.0))) t
+
+// A step starts at an addition or a choice. Neither is a canonical value.
+let compound : term -> type 0 := elim (
+  | (t : term) -> type 0
+) (| (n : nat) -> void) (| (b : bool) -> void) (
+  | (p : (term, term)) (x y : type 0) -> 0 ≤ 0
+) (| (p : (term, term, term)) (c x y : type 0) -> 0 ≤ 0)
+
+let moving : ∀ (t r : term) -> step t r -> compound t := opaque
+  | t r k ->
+    elim (| (t r : term) (k : step t r) -> compound t) (
+      | {m n q z : nat} (e : (modulus * q + z = m + n, z < modulus)) -> refl
+    ) (| {x r y : term} (k : step x r) (h : compound x) -> refl) (
+      | {m : nat} {y r : term} (k : step y r) (h : compound y) -> refl
+    ) (| {x y : term} -> refl) (| {x y : term} -> refl) (
+      | {c r x y : term} (k : step c r) (h : compound c) -> refl
+    ) k
+
+let {pub} done : ∀ (s : sort) (t r : term) -> value s t -> step t r -> void := opaque
+  | s ->
+    elim (| (s : sort) -> ∀ (t r : term) -> value s t -> step t r -> void) (
+      | t r v k ->
+        elim (
+          | (x : term) (e : number v.0 = x) -> compound x -> void
+        ) (| d -> d) v.1 (moving t r k)
+    ) (
+      | t r v k ->
+        elim (
+          | (x : term) (e : bit v.0 = x) -> compound x -> void
+        ) (| d -> d) v.1 (moving t r k)
+    ) s
+
+// Preserve the sort at every finite prefix, including the empty one.
+let {pub} runs : term -> term -> type 0 := (
+  | stop {t : term} : runs t t
+  | more {t r u : term} (step t r, runs r u) : runs t u
+)
+
+let {pub} safety :
+  ∀ (t u : term) (s : sort) -> typed t s -> runs t u -> (typed u s, ready u s) := opaque
+    | t u s d k ->
+      elim (
+        | (t u : term) (k : runs t u) -> typed t s -> (typed u s, ready u s)
+      ) (| {t : term} (d : typed t s) -> (d, progress t s d)) (
+        | {t r u : term} (p : (step t r, runs r u))
+          (h : typed r s -> (typed u s, ready u s)) (d : typed t s) ->
+            h (preservation t r p.0 s d)
+      ) k d
+
+// The last octet wraps on the next increment.
+let last : nat := 255
+
+let boundary : term := plus (number last, number 1)
+
+let bounded : typed boundary octet := (refl, (refl, refl), (refl, refl))
+
+let wraps : step boundary (number 0) := add {m := last} {n := 1} {q := 1} {z := 0} (
+  refl,
+  refl,
+)
+
+let wrapped : typed (number 0) octet := preservation boundary (
+  number 0
+) wraps octet bounded
+
+// A raw literal at the modulus cannot appear in a typed branch, even if the
+// condition selects the other one.
+let skipped : term := choose (bit true, number 0, number modulus)
+
+let taken : step skipped (number 0) := yes
+
+let outside : typed skipped octet -> void := opaque
+  | d -> d.1.1.1
