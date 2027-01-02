@@ -181,8 +181,11 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
   valid text before emitting any output. [wire.lyr](ui/wire.lyr) bounds the
   byte stream, including binary card frames. The bytes reserved for search
   results precede the validated range.
-- [navigation.lyr](core/navigation.lyr) decodes little-endian geometry and
-  encodes navigation replies in Full. An empty reply leaves the page alone.
+- [reader_frame.lyr](core/reader_frame.lyr) maps the leading ASCII byte
+  to a request in Full. Unknown commands are rejected before reading the
+  payload. [navigation.lyr](core/navigation.lyr) decodes little-endian
+  geometry and returns a label, a coordinate or an empty reply directly.
+  An empty reply leaves the page alone.
   A decimal zero scrolls to the start. [reader.lyr](tools/reader.lyr) checks
   the S0 stream and uses [text_end](core/card_text.lyr) to find the first
   NUL in a diagnostic before writing any part of it.
