@@ -328,6 +328,13 @@ go to the same block so a conditional move can use the flags.
 [Edge moves](../../tests/compiler/coda/graph/modules/edge_moves.coda)
 checks both results, a value of 2, case 0 and a three-way switch.
 
+For a literal zero and a default that go to the same block, AArch64
+[compares against zero](../arch/aarch64/operations.lyr) so `csel` can use
+the flags. A plain `cbz` leaves no flags for a select. This applies to
+[masked tags](../graph/README.md#selecting-a-word-by-a-masked-tag) too.
+The `zero_value_choice` [test](../../tests/compiler/coda/machine/wrong.txt)
+swaps the inputs of the select to check that it ran.
+
 ### Two conditional moves
 
 When both edges have the same target and both of its arguments

@@ -1,4 +1,4 @@
-// Hoist tiny pure arms of a two-way comparison switch into the switching block so
+// Hoist tiny pure arms of a two-way switch into the switching block so
 // `line` can fold both edges into the merge block for conditional selection.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -12,6 +12,8 @@ let env.package.graph.homes
 let env.package.graph.code
 
 let env.package.graph.flow
+
+let env.package.graph.number
 
 let env.package.graph.stand
 
@@ -30,22 +32,52 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let diamond_at : bytes -> u32 -> u32 -> u32 :=
   | b h last -> match code.finish b last with
-    | words.switch -> match is_word_cmp b (cells.load b (last + 2)) with
-      | false -> 0
-      | true  -> (
-        let (e1, left) := code.first_edge b last;
-        match left with
-          | 2 -> diamond_pair b h e1 (code.after_edge b e1)
-          | _ -> 0
-      )
+    | words.switch -> (
+      let (e1, left) := code.first_edge b last;
+      match left with
+        | 2 when can_select b (cells.load b (last + 2)) (e1 - 4) ->
+          diamond_pair b h e1 (code.after_edge b e1)
+        | _                                                      -> 0
+    )
     | _            -> 0
 
-let is_word_cmp : bytes -> u32 -> bool :=
-  | b v -> match stand.definition b v with
+let can_select : bytes -> u32 -> u32 -> bool :=
+  | b v key -> match stand.definition b v with
     | 0  -> false
     | at -> match code.form b at with
-      | words.pair -> code.operation b at - words.first_comparison < 4
+      | words.pair -> match code.operation b at with
+        | 8  -> small_tag (mask_of b at) (cells.load4 b key)
+        | op -> op - words.first_comparison < 4
       | _          -> false
+
+// Either operand of an i32 AND can be the literal mask.
+let mask_of : bytes -> u32 -> u32 :=
+  | b at -> (
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    match true with
+      | _ when stand.is_i32_literal b y -> mask_for b x y
+      | _ when stand.is_i32_literal b x -> mask_for b y x
+      | _                               -> 0
+  )
+
+// The low bits of a loop counter often follow a short repeating pattern.
+// Leave a direct test of a loop header input to the branch predictor.
+let mask_for : bytes -> u32 -> u32 -> u32 :=
+  | b v literal -> match stand.definition b v with
+    | 0 when sink.begins_loop b (homes.block b v) -> 0
+    | _                                           -> stand.word_of b literal
+
+// A match against one of many tags tends to favor the default edge.
+// Require a possible key and at most two set bits, clearing one at a time.
+let small_tag : u32 -> u32 -> bool :=
+  | mask key -> match mask with
+    | 0 -> false
+    | _ when number.common key mask = key -> (
+      let rest := number.common mask (mask - 1);
+      number.common rest (rest - 1) = 0
+    )
+    | _                                   -> false
 
 let diamond_pair : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b h e1 e2 -> (
