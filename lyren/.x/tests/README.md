@@ -24,7 +24,7 @@ Cases from `tests/cases` retain their IDs and observations as
 
 | Family | Owner | Inputs |
 | --- | --- | --- |
-| INF.DICT | [Implicit bindings](../spec/18-interfaces.md#implicit-bindings) | [Selection](inference/evidence/selection.lyr), [calls](inference/evidence/calls.lyr), [blocks](inference/evidence/blocks.lyr), [owners](inference/evidence/owners.lyr) |
+| INF.DICT | [Implicit bindings](../spec/18-interfaces.md#implicit-bindings) | [Selection](inference/evidence/selection.lyr), [calls](inference/evidence/calls.lyr), [callbacks](inference/evidence/callbacks.lyr), [blocks](inference/evidence/blocks.lyr), [owners](inference/evidence/owners.lyr) |
 | INF.GROUP | [Precedence](../spec/02-language.md#declaring-operator-groups) | [Group scopes](inference/operators/group_scopes.lyr), [Groups](inference/operators/groups.lyr), [imports](inference/operators/imports.lyr), [own uses](inference/operators/own_uses.lyr) |
 | TYP.INDIRECT | [Layout](../spec/25-placement.md#finite-representation-and-costs) | [Enclosing types in defaults](types/layout/enclosing.lyr), [function edges](types/layout/functions.lyr), [field defaults](types/layout/initializers.lyr), [mutual sums](types/layout/mutual.lyr), [values behind a dictionary](types/layout/packages.lyr) |
 | LIB.DERIVE | [Derived operations](../spec/46-library-laws.md) | [Utilities](library/derived.lyr) |

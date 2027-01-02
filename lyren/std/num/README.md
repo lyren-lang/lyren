@@ -7,6 +7,34 @@ overflow with `fail overflow`.
 The bootstrap package [`//std/int`](../int/.config.lyr) provides `division`, `bits` and `digits`.
 See [module names](../../build/packages.md#modules) for how to import them.
 
+## Integer operations
+
+Import [the general names](integer.lyr) once. The same expression works
+at each unsigned width. The argument fixes the width even when the result
+is always a `u32`, as it is for `digits`.
+
+```lyren
+let env.core.num.(i8, u16, u64)
+let env.std.num.integer.(digits, gcd, power, root)
+
+let main :=
+  | () -> (
+    u16 625
+      |> root
+      |> digits,
+    u64 48 |> gcd 18,
+    i8 (-2) |> power 7,
+  )
+```
+
+The answers are `2`, `6` and `ok -128`. The `unsigned` dictionary provides
+`root`, `digits`, `gcd` and `lcm`. The `powered` dictionary provides `power`
+for signed integers too. Both `lcm` and `power` report overflow in the result.
+For instance, `u16 2 |> power 16` gives `err too_large`.
+
+A bare numeral cannot choose a dictionary. Write `digits (u16 40)` or call
+the implementation directly as `u16.digits 40` after importing `env.std.num.u16`.
+
 ## Checked arithmetic
 
 The full-dialect [operations](shifts/operations.lyr) module adapts

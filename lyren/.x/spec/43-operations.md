@@ -139,6 +139,12 @@ For [`env.std.num.T`](15-numeric.md#one-module-for-each-type) (`T` in `u8..u64`,
 | `gcd`, `lcm` | `T, T` | `T` / `result T overflow` | unsigned (`gcd x 0 = x`, `gcd x y * lcm x y = x * y`) |
 | `root`, `digits` | `T` | `T` / `u32` | unsigned (`root x^2 <= x < (root x + 1)^2`; `digits x <= n+1 <=> x < 10^(n+1)`) |
 
+The [general functions](../../std/num/README.md#integer-operations) in
+`env.std.num.integer` use the [implicit dictionary](18-interfaces.md#one-operation-one-name)
+`unsigned T` for `gcd`, `lcm`, `root` and `digits`, and `powered T` for `power`.
+The exponent is always a `u32`. In `power 3 x` the base `x` determines `T`.
+Both arguments of `gcd` and `lcm` must have the same type.
+
 Also `least highest = same`, `greatest lowest = same`, `clamp a b x = greatest (least a b) (least (greatest a b) x)`, `clamp a b = clamp b a`, `least x y + distance x y = greatest x y`, and `gcd x y` is the greatest common divisor. Exhaustive [u8](../../../tests/full/num/unsigned_laws.lyr) and [i8](../../../tests/full/num/signed_laws.lyr) laws live under [numbers](../../std/src/README.md#numbers).
 
 The pure [HTTP path extractor](../../std/src/http.md#requests)

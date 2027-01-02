@@ -98,6 +98,12 @@ argument that fixes `a` can settle the choice. The candidate must still
 accept the common prefix. Neither `b` alone nor the range of a numeric
 literal selects a candidate.
 
+A [partially applied callback](../tests/inference/evidence/callbacks.lyr)
+can also need a dictionary. If `choose : {d : choice t} -> t -> t -> t`,
+then in `u8 2 |> apply (choose 7)` the callback takes a `u8`. This fixes
+the type of `7` and the request for `choice u8`. In `2 |> apply (choose 7)`
+neither numeral fixes the type. The available dictionaries cannot choose it.
+
 1. Open the known telescope in order. Collect independently available
    equations even when an earlier argument is blocked. Substitute only
    checked arguments into dependent positions. Suspend a dependent

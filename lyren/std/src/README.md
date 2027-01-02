@@ -33,6 +33,7 @@ package supplies a module only if it is absent here. S0 callers use their
 | [packed_vector.lyr](packed_vector.lyr), [elias_fano.lyr](elias_fano.lyr) and [wavelet_matrix.lyr](wavelet_matrix.lyr) | `env.std.packed_vector`, `env.std.elias_fano` and `env.std.wavelet_matrix`, see [integer sequences](succinct.md#integer-sequences) |
 | [num.lyr](num.lyr) | `env.std.num` |
 | [num/u8.lyr](../num/u8.lyr) and neighbors | `env.std.num.u8`–`u64` (also [bits](bits.md), [bytes](bytes.md)), `env.std.num.i8`–`i64` |
+| [num/integer.lyr](../num/integer.lyr) | [General integer operations](../num/README.md#integer-operations) in `env.std.num.integer` |
 | [num/arithmetic.lyr](../num/arithmetic.lyr) | `env.std.num.arithmetic`, see [steps that fail](#steps-that-fail) |
 | [text.lyr](text.lyr) and [text modules](text/) | `env.std.text` with [`ascii`, `place`, `utf8`, `utf16`](text.md), [`utf16_index`](text.md#indexed-utf-16-positions) and [`builder`](builder.md) |
 | [str.lyr](str.lyr), [text/grapheme.lyr](text/grapheme.lyr) | `env.std.str`, `env.std.text.grapheme`, see [pulling scalars and clusters](text.md#pulling-scalars-and-clusters) |
