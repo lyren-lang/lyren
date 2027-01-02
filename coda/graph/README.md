@@ -400,6 +400,26 @@ join](#guarded-joins) strictly inside the interval. The old test inputs
 become the consumer inputs. See [both cases](../../tests/compiler/coda/graph/modules/early_return.coda)
 and [measurements](../../.x/bench/passes.md#returning-before-a-second-window).
 
+### Selecting a word by a masked tag
+
+For a switch with one literal case and a default, [hoist](diamonds.lyr)
+can move a short arm into the deciding block. The key may be a word
+comparison or an i32 AND with a literal on either side. The mask must
+leave one or two bits and the case must be possible. With more bits a
+single match often favors the default. Keep direct tests of loop header
+inputs as branches since the low bits of a counter often repeat.
+
+Each arm that moves needs a single incoming edge, no inputs, at most two
+literals and at most one total word operation. A division, load, charge
+or effect stays on its own path. When the arms join with one differing
+word, [line](line.lyr) can send both edges straight to the join.
+[The test cases](../../tests/compiler/coda/graph/modules/masked_choose.coda)
+include a 64-bit result selected by the high bit of a 32-bit word.
+[The pass tests](../../tests/compiler/coda/graph/subranges.txt) also cover
+an unchanged input and an arm with another predecessor.
+The [measurements](../../.x/bench/masked_tags.md) show how the input
+pattern affects the tradeoff between a branch and a conditional move.
+
 ### Two inputs on a back-edge
 
 For a two-way integer comparison, [hoist](diamonds.lyr) can move one
