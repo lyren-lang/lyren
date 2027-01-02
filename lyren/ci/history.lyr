@@ -16,7 +16,21 @@ let {pub} unknown_time := 5000
 let {pub} unknown_rate := 10000
 
 // No task takes ten million milliseconds.
-let {pub} number_limit := 10000000
+let {pub} number_limit      := 10000000
+
+let {package} comment_mark  := 35
+
+let {package} tab_byte      := 9
+
+let {package} line_feed     := 10
+
+let past_end                := 256
+
+let ascii_zero              := 48
+
+let decimal_base            := 10
+
+let milliseconds_per_second := 1000
 
 // The number of the first line that is no row, or 0 if all are. The file is untrusted,
 // as everything in a checkout.
@@ -24,72 +38,76 @@ let {pub} wrong_line : bytes -> u32 :=
   | text -> wrong_from text 0 1
 
 let wrong_from : bytes -> u32 -> u32 -> u32 :=
-  | text at line -> match true with
-    | _ when at = size text       -> 0
-    | _ when is_row text at       -> wrong_from text (next_line text at) (line + 1)
-    | _ when byte_at text at = 35 -> wrong_from text (next_line text at) (line + 1)
-    | _                           -> line
+  | text at line -> match byte_at text at with
+    | c when c = past_end     -> 0
+    | c when c = comment_mark -> wrong_from text (next_line text at) (line + 1)
+    | _ when is_row text at   -> wrong_from text (next_line text at) (line + 1)
+    | _                       -> line
 
 let is_row : bytes -> u32 -> bool :=
+  | text at -> match name_end text at with
+    | tab when tab = at -> false
+    | tab when byte_at text tab = tab_byte -> valid_time text (tab + 1)
+    | _                                    -> false
+
+let valid_time : bytes -> u32 -> bool :=
   | text at -> (
-    let tab := name_end text at;
-    let (time, gap)   := number_at text (tab + 1) 0;
-    let (rate, end)   := number_at text (gap + 1) 0;
-    match true with
-      | _ when tab = at             -> false
-      | _ when byte_at text at = 35 -> false
-      | _ when byte_at text tab = 9 -> match true with
-        | _ when gap = tab + 1        -> false
-        | _ when end = gap + 1        -> false
-        | _ when byte_at text gap = 9 -> ends_line text end
-        | _                           -> false
-      | _                           -> false
+    let (_, gap) := number_at text at 0;
+    match gap - at with
+      | 0 -> false
+      | _ when byte_at text gap = tab_byte -> valid_rate text (gap + 1)
+      | _                                  -> false
+  )
+
+let valid_rate : bytes -> u32 -> bool :=
+  | text at -> (
+    let (_, end) := number_at text at 0;
+    match end - at with
+      | 0 -> false
+      | _ -> ends_line text end
   )
 
 let ends_line : bytes -> u32 -> bool :=
   | text at -> match byte_at text at with
-    | 10  -> true
-    | 256 -> true
-    | _   -> false
+    | c when c = line_feed -> true
+    | c when c = past_end  -> true
+    | _                    -> false
 
 // A byte of the text, or 256 behind its end.
 let byte_at : bytes -> u32 -> u32 :=
   | text at -> match at < size text with
     | true  -> get (text, at)
-    | false -> 256
+    | false -> past_end
 
 let name_end : bytes -> u32 -> u32 :=
   | text at -> match byte_at text at with
-    | 9   -> at
-    | 10  -> at
-    | 256 -> at
-    | _   -> name_end text (at + 1)
+    | c when c = tab_byte  -> at
+    | c when c = line_feed -> at
+    | c when c = past_end  -> at
+    | _                    -> name_end text (at + 1)
 
 // A number below the limit and the index behind its digits. Digits that would reach the
 // limit stay behind it.
 let {package} number_at : bytes -> u32 -> u32 -> (u32, u32) :=
-  | text at n -> (
-    let digit := byte_at text at - 48;
-    let more  := n * 10 + digit;
-    match true with
-      | _ when 9 < digit           -> (n, at)
-      | _ when more < number_limit -> number_at text (at + 1) more
-      | _                          -> (n, at)
-  )
+  | text at n -> match byte_at text at - ascii_zero with
+    | digit when digit < decimal_base -> match n * decimal_base + digit with
+      | more when more < number_limit -> number_at text (at + 1) more
+      | _                             -> (n, at)
+    | _                               -> (n, at)
 
 let next_line : bytes -> u32 -> u32 :=
   | text at -> match byte_at text at with
-    | 10  -> at + 1
-    | 256 -> at
-    | _   -> next_line text (at + 1)
+    | c when c = line_feed -> at + 1
+    | c when c = past_end  -> at
+    | _                    -> next_line text (at + 1)
 
 // The time and the rate of a task in a text that has no wrong line.
 let {pub} known : bytes -> bytes -> (u32, u32) :=
   | text name -> known_from text name 0
 
 let known_from : bytes -> bytes -> u32 -> (u32, u32) :=
-  | text name at -> match true with
-    | _ when at = size text -> (unknown_time, unknown_rate)
+  | text name at -> match size text - at with
+    | 0 -> (unknown_time, unknown_rate)
     | _ when names text at name 0 -> (
       let (time, gap) := number_at text (name_end text at + 1) 0;
       let (rate, _)   := number_at text (gap + 1) 0;
@@ -99,12 +117,12 @@ let known_from : bytes -> bytes -> u32 -> (u32, u32) :=
 
 // Whether the line at this index has a name.
 let names : bytes -> u32 -> bytes -> u32 -> bool :=
-  | text at name i -> match true with
-    | _ when i = size name -> byte_at text (at + i) = 9
-    | _ when byte_at text (at + i) = get (name, i) -> names text at name (i + 1)
-    | _                                            -> false
+  | text at name i -> match byte_at text (at + i) with
+    | c when i = size name     -> c = tab_byte
+    | c when c = get (name, i) -> names text at name (i + 1)
+    | _                        -> false
 
 // A free place takes the task with the largest number. This one is for the places that
 // look for a failure: how likely the task fails, by the second that it takes.
 let {pub} chance : u32 -> u32 -> u32 :=
-  | time rate -> rate * 1000 / (time + 1)
+  | time rate -> rate * milliseconds_per_second / (time + 1)

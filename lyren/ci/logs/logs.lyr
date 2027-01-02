@@ -10,6 +10,24 @@ let env.core.(
 )
 let env.std.text.rules.substrings.(found, is_at, is_slice, last_before)
 
+let status_width : u32 := 10
+
+let timestamp_limit : u32 := 40
+
+let zone_width : u32 := 2
+
+let zone_letter : u32 := 90
+
+let tab : u32 := 9
+
+let comment_mark : u32 := 35
+
+let ascii_zero : u32 := 48
+
+let ascii_nine : u32 := 57
+
+let decimal_base : u32 := 10
+
 let {pub} observation := (
   | ignored
   | sample (bool, u32, u32, u32)
@@ -18,9 +36,11 @@ let {pub} observation := (
 let {pub} read_line : ref (slice u8) -> u32 -> u32 -> observation :=
   | b end limit when end ≤ slice.len b -> (
     match message b end with
-      | at when end < at + 10 -> ignored
-      | at when is_at (str.bytes "  Passed  ") b at -> task b (at + 10) end limit true
-      | at when is_at (str.bytes "  Failed  ") b at -> task b (at + 10) end limit false
+      | at when end < at + status_width -> ignored
+      | at when is_at (str.bytes "  Passed  ") b at ->
+        task b (at + status_width) end limit true
+      | at when is_at (str.bytes "  Failed  ") b at ->
+        task b (at + status_width) end limit false
       | _                                           -> ignored
   )
   | _ _ _ -> ignored
@@ -29,45 +49,46 @@ let {pub} read_line : ref (slice u8) -> u32 -> u32 -> observation :=
 // gh run view has the job and the step in front of it, each with a tab behind it.
 let message : ref (slice u8) -> u32 -> u32 :=
   | b end -> match digit_at b end 0 with
-    | true  -> after_zone b end 1 40
+    | true  -> after_zone b end 1 timestamp_limit
     | false -> (
       let at := behind_tab b end (behind_tab b end 0);
       match digit_at b end at with
-        | true  -> after_zone b end (at + 1) (at + 40)
+        | true  -> after_zone b end (at + 1) (at + timestamp_limit)
         | false -> 0
     )
 
 let digit_at : ref (slice u8) -> u32 -> u32 -> bool :=
-  | b end i when i + 2 ≤ end ∧ i < slice.len b -> (
-    match b[i] with
-      | c when 48 ≤ c ∧ c ≤ 57 -> true
-      | _                      -> false
-  )
+  | b end i when i + zone_width ≤ end ∧ i < slice.len b -> decimal (u32 b[i])
   | _ _ _ -> false
+
+let decimal : u32 -> bool :=
+  | c -> ascii_zero ≤ c ∧ c ≤ ascii_nine
 
 let behind_tab : ref (slice u8) -> u32 -> u32 -> u32 :=
   | b end i when i < end ∧ i < slice.len b -> (
-    match b[i] with
-      | 9 -> i + 1
-      | _ -> behind_tab b end (i + 1)
+    match u32 b[i] with
+      | c when c = tab -> i + 1
+      | _              -> behind_tab b end (i + 1)
   )
   | _ end _ -> end
 
 let after_zone : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
-  | b end i last when i ≤ last ∧ i + 2 ≤ end ∧ i < slice.len b -> (
-    match b[i] with
-      | 90 when is_at (str.bytes "Z ") b i -> i + 2
-      | 90 -> 0
-      | _  -> after_zone b end (i + 1) last
+  | b end i last when i ≤ last ∧ i + zone_width ≤ end ∧ i < slice.len b -> (
+    match u32 b[i] with
+      | c when c = zone_letter -> match is_at (str.bytes "Z ") b i with
+        | true  -> i + zone_width
+        | false -> 0
+      | _                      -> after_zone b end (i + 1) last
   )
   | _ _ _ _ -> 0
 
 // A task name can itself contain " in ". Only the final separator counts.
 let task : ref (slice u8) -> u32 -> u32 -> u32 -> bool -> observation :=
   | b start end limit passed -> (
-    match last_before (str.bytes " in ") b end with
+    let separator := str.bytes " in ";
+    match last_before separator b end with
       | found gap when valid_name b start gap -> (
-        match milliseconds b (gap + 4) end limit 0 with
+        match milliseconds b (gap + slice.len separator) end limit 0 with
           | time when time < limit -> sample (passed, start, gap, time)
           | _                      -> ignored
       )
@@ -76,17 +97,17 @@ let task : ref (slice u8) -> u32 -> u32 -> u32 -> bool -> observation :=
 
 let valid_name : ref (slice u8) -> u32 -> u32 -> bool :=
   | b start gap when start < gap ∧ start < slice.len b -> (
-    match b[start] with
-      | 35 -> false
-      | _  -> no_tabs b start gap
+    match u32 b[start] with
+      | c when c = comment_mark -> false
+      | _                       -> no_tabs b start gap
   )
   | _ _ _ -> false
 
 let no_tabs : ref (slice u8) -> u32 -> u32 -> bool :=
   | b i gap when i < gap ∧ i < slice.len b -> (
-    match b[i] with
-      | 9 -> false
-      | _ -> no_tabs b (i + 1) gap
+    match u32 b[i] with
+      | c when c = tab -> false
+      | _              -> no_tabs b (i + 1) gap
   )
   | _ _ _ -> true
 
@@ -95,18 +116,32 @@ let no_tabs : ref (slice u8) -> u32 -> u32 -> bool :=
 let milliseconds : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b i end limit n when i < end ∧ i < slice.len b -> (
     match u32 b[i] with
-      | c when 48 ≤ c ∧ c ≤ 57 -> (
-        match n * 10 + (c - 48) with
+      | c when decimal c -> (
+        match n * decimal_base + (c - ascii_zero) with
           | more when limit ≤ more -> limit
           | more when is_slice (str.bytes " ms") b (i + 1) end -> more
           | more -> milliseconds b (i + 1) end limit more
       )
-      | _                      -> limit
+      | _                -> limit
   )
   | _ _ _ limit _ -> limit
+
+let time_window : u32 := 4
+
+let rate_window : u32 := 32
+
+let pass_sample : u32 := 1000
+
+let fail_sample : u32 := 1000000
 
 // Smooth time over four passes and rate over 32 runs. Failures can
 // stop early, so keep the old time. A pass counts as 0.001 failures.
 let {pub} update : bool -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | true time old rate -> (div (3 * old + time) 4, div (31 * rate + 1000) 32)
-  | false _ old rate   -> (old, div (31 * rate + 1000000) 32)
+  | true time old rate -> (
+    div ((time_window - 1) * old + time) time_window,
+    update_rate rate pass_sample,
+  )
+  | false _ old rate   -> (old, update_rate rate fail_sample)
+
+let update_rate : u32 -> u32 -> u32 :=
+  | old observed -> div ((rate_window - 1) * old + observed) rate_window

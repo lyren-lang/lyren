@@ -281,14 +281,15 @@ keep each read after the check that permits it. See the
 `match true with` token sequence, allowing comments, line breaks and nested
 parentheses around the subject. A longer Boolean expression is distinct.
 
-L10 blocks new roots, `.x/lint/`, `lyren/docs/`, `lyren/document/`, `lyren/editors/`,
-`lyren/fmt/`, `lyren/goals/`, `lyren/lint/`, `lyren/modules/` and `lyren/test/`.
+L10 blocks new roots, `.x/lint/`, `lyren/ci/`, `lyren/docs/`, `lyren/document/`,
+`lyren/editors/`, `lyren/fmt/`, `lyren/goals/`, `lyren/lint/`, `lyren/modules/`
+and `lyren/test/`.
 In directories still [being converted](../../.x/lint/core/conditions.lyr) it warns.
 Move each directory to the blocking set when its last occurrence is gone.
 
 **L11** reports unnamed numeric literals in patterns, bounds, offsets and call
-arguments. It blocks them in `lyren/docs/`, `lyren/editors/`, `lyren/goals/`
-and `lyren/test/` and warns elsewhere.
+arguments. It blocks them in `lyren/ci/`, `lyren/docs/`, `lyren/editors/`,
+`lyren/goals/` and `lyren/test/` and warns elsewhere.
 Move a directory to `names_required` once it passes both rules.
 
 Give the value a name that explains its purpose.

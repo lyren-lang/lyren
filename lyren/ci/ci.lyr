@@ -25,24 +25,44 @@ let env.std.text.scan
 let env.package.history
 let env.package.logs
 
+let history_capacity := 65536
+
+let learn_request    := 76
+
+let order_request    := 79
+
+let end_of_input     := 4294967295
+
+let invalid_byte     := 256
+
+let space            := 32
+
+let word_bytes       := 4
+
+let rate_offset      := 4
+
+let row_bytes        := 8
+
+let halves           := 2
+
 let main : u32 -> u32 :=
   | _ -> (
-    let region := alloc 65536;
+    let region := alloc history_capacity;
     match read 0 with
-      | 76 -> learn region
-      | 79 -> order region
-      | _  -> refuse "Malformed request."
+      | code when code = learn_request -> learn region
+      | code when code = order_request -> order region
+      | _                              -> refuse "Malformed request."
   )
 
 let refuse : bytes -> u32 :=
   | reason -> (
     let _ := print.text reason;
-    write 256
+    write invalid_byte
   )
 
 let learn : bytes -> u32 :=
   | region -> (
-    let text := history_text region 0 10;
+    let text := history_text region 0 history.line_feed;
     let _    := check_history text;
     let rows := rows_from text 0 [] true;
     let _    := print.text heading;
@@ -61,8 +81,8 @@ let history_text : bytes -> u32 -> u32 -> bytes :=
   | region at before -> (
     let byte := read 0;
     match byte with
-      | 4294967295          -> take at region
-      | 10 when before = 10 -> take at region
+      | _ when byte = end_of_input    -> take at region
+      | _ when blank_line before byte -> take at region
       | _ when at = size region -> (
         let _ := refuse "lyr.ci is too long.";
         region
@@ -72,6 +92,11 @@ let history_text : bytes -> u32 -> u32 -> bytes :=
         history_text region (at + 1) byte
       )
   )
+
+let blank_line : u32 -> u32 -> bool :=
+  | before byte -> match byte = history.line_feed with
+    | true  -> before = history.line_feed
+    | false -> false
 
 // The learner owns each row. Keep its two numbers in one buffer so a
 // measurement can update them without copying the list up to that row.
@@ -91,11 +116,12 @@ let check_history : bytes -> u32 :=
 // in place. After the first inversion or tie keep the first occurrence of
 // each name, as history.known does for the scheduler.
 let rows_from : bytes -> u32 -> [row] -> bool -> [row] :=
-  | text at rows sorted -> match true with
-    | _ when at = size text      -> in_order rows []
-    | _ when get (text, at) = 35 -> rows_from text (scan.next_line text at) rows sorted
+  | text at rows sorted -> match size text - at with
+    | 0 -> in_order rows []
+    | _ when get (text, at) = history.comment_mark ->
+      rows_from text (scan.next_line text at) rows sorted
     | _ -> (
-      let tab    := scan.until 9 text at;
+      let tab    := scan.until history.tab_byte text at;
       let name   := slice at tab text;
       let unique := match sorted with
         | false -> false
@@ -164,11 +190,12 @@ let build_rows : [series] -> u32 -> (tree, [series]) :=
   | groups n -> match n with
     | 0 -> (empty, groups)
     | _ -> (
-      let (right, after) := build_rows groups (n / 2);
+      let right_count := n / halves;
+      let (right, after) := build_rows groups right_count;
       match after with
         | [] -> (empty, [])
         | [one, ..rest] -> (
-          let (left, tail) := build_rows rest (n - 1 - n / 2);
+          let (left, tail) := build_rows rest (n - 1 - right_count);
           (join_rows left one right, tail)
         )
     )
@@ -197,11 +224,11 @@ let show_rows : [row] -> u32 :=
     | [first, ..rest] -> (
       let row (name := name, numbers := values) := first;
       let _ := print.text name;
-      let _ := write 9;
+      let _ := write history.tab_byte;
       let _ := print.decimal (get4 (values, 0));
-      let _ := write 9;
-      let _ := print.decimal (get4 (values, 4));
-      let _ := write 10;
+      let _ := write history.tab_byte;
+      let _ := print.decimal (get4 (values, rate_offset));
+      let _ := write history.line_feed;
       show_rows rest
     )
 
@@ -216,9 +243,9 @@ let read_log : bytes -> tree -> tree :=
 
 let skip_line : u32 -> u32 :=
   | _ -> match read 0 with
-    | 10         -> 0
-    | 4294967295 -> 0
-    | _          -> skip_line 0
+    | c when c = history.line_feed -> 0
+    | c when c = end_of_input      -> 0
+    | _                            -> skip_line 0
 
 let taught : bytes -> u32 -> tree -> tree :=
   | region n rows -> match logs.read_line region n history.number_limit with
@@ -257,10 +284,13 @@ let add_row : tree -> bytes -> row -> tree :=
 // An insertion grows one side by at most one level. Rotate once for
 // an outside insertion, twice for an inside one.
 let balanced : tree -> series -> tree -> tree :=
-  | left one right -> match true with
-    | _ when height right + 1 < height left -> lean_right left one right
-    | _ when height left + 1 < height right -> lean_left  left one right
-    | _                                     -> join_rows left one right
+  | left one right -> (
+    let right_height := height right;
+    match height left with
+      | h when right_height + 1 < h -> lean_right left one right
+      | h when h + 1 < right_height -> lean_left  left one right
+      | _                           -> join_rows left one right
+  )
 
 let lean_right : tree -> series -> tree -> tree :=
   | left one right -> match left with
@@ -290,19 +320,19 @@ let first_row : bytes -> bool -> u32 -> row :=
 
 let new_row : bytes -> u32 -> u32 -> row :=
   | name time rate -> (
-    let values := alloc 8;
+    let values := alloc row_bytes;
     let _      := put4 (values, 0, time);
-    let _      := put4 (values, 4, rate);
+    let _      := put4 (values, rate_offset, rate);
     row (name := name, numbers := values)
   )
 
 let move : bytes -> bool -> u32 -> u32 :=
   | values passed time -> (
     let old  := get4 (values, 0);
-    let rate := get4 (values, 4);
+    let rate := get4 (values, rate_offset);
     let (next, chance) := logs.update passed time old rate;
     let _ := put4 (values, 0, next);
-    put4 (values, 4, chance)
+    put4 (values, rate_offset, chance)
   )
 
 // The steps from the last one to the first. A step names those that it waits for, all
@@ -314,17 +344,26 @@ let step := new (name : bytes, works : bool, waits_for : [bytes])
 // means no history. Slots hold the start of the name plus one.
 let schedule := new (names : bytes, slots : bytes, history : bytes, direct : bool)
 
+let index_threshold := 4
+
+let slots_per_step  := 2
+
+let hash_multiplier := 31
+
+// One tab, a word for the plan position and a word for the history offset.
+let name_overhead := 9
+
 let order : bytes -> u32 :=
   | region -> (
     let steps := read_steps region [];
-    let text  := history_text region 0 10;
+    let text  := history_text region 0 history.line_feed;
     let _     := check_history text;
     let (count, room) := dimensions steps 0 0;
     // A short plan can read its few estimates without indexing a long log.
-    let direct := count < 4;
+    let direct := count < index_threshold;
     let rows   := schedule (
       names   := alloc room,
-      slots   := alloc (count * 8 + 4),
+      slots   := alloc ((count * slots_per_step + 1) * word_bytes),
       history := text,
       direct  := direct,
     );
@@ -332,8 +371,8 @@ let order : bytes -> u32 :=
     let _ := match direct with
       | true  -> 0
       | false -> index_history rows 0;
-    let chains  := alloc (4 * count);
-    let chances := alloc (4 * count);
+    let chains  := alloc (word_bytes * count);
+    let chances := alloc (word_bytes * count);
     let _       := weigh rows steps count chains chances;
     show_order chains chances 0
   )
@@ -351,7 +390,7 @@ let read_steps : bytes -> [step] -> [step] :=
 
 let with_plan_line : bytes -> [step] -> [step] :=
   | line steps -> match get (line, 0) with
-    | 9 -> match steps with
+    | c when c = history.tab_byte -> match steps with
       | [] -> steps
       | [last, ..before] -> (
         let step (name := name, works := works, waits_for := others) := last;
@@ -359,8 +398,8 @@ let with_plan_line : bytes -> [step] -> [step] :=
         [step (name := name, works := works, waits_for := more), ..before]
       )
     | _ -> (
-      let end    := scan.until 9 line 0;
-      let action := slice (end + 1) (scan.until 9 line (end + 1)) line;
+      let end    := scan.until history.tab_byte line 0;
+      let action := slice (end + 1) (scan.until history.tab_byte line (end + 1)) line;
       let works  := match same action "group" with
         | true  -> false
         | false -> true;
@@ -371,7 +410,7 @@ let dimensions : [step] -> u32 -> u32 -> (u32, u32) :=
   | steps n bytes_used -> match steps with
     | [] -> (n, bytes_used)
     | [step (name := name, ..), ..rest] ->
-      dimensions rest (n + 1) (bytes_used + size name + 9)
+      dimensions rest (n + 1) (bytes_used + size name + name_overhead)
 
 // Steps arrive in reverse order. Keep the last position of each name.
 let index_steps : schedule -> [step] -> u32 -> u32 -> u32 :=
@@ -383,10 +422,10 @@ let index_steps : schedule -> [step] -> u32 -> u32 -> u32 :=
       let next := match get4 (slots, slot) with
         | 0 -> (
           let tab := into names name at;
-          let _   := put (names, tab, 9);
+          let _   := put (names, tab, history.tab_byte);
           let _   := put4 (names, tab + 1, count);
           let _   := put4 (slots, slot, at + 1);
-          tab + 9
+          tab + name_overhead
         )
         | _ -> at;
       index_steps rows rest (count - 1) next
@@ -395,13 +434,13 @@ let index_steps : schedule -> [step] -> u32 -> u32 -> u32 :=
 let name_hash : bytes -> u32 -> u32 -> u32 :=
   | name i h -> match i with
     | _ when i = size name -> h
-    | _                    -> name_hash name (i + 1) (h * 31 + get (name, i))
+    | _ -> name_hash name (i + 1) (h * hash_multiplier + get (name, i))
 
 // There are more slots than steps, so even a miss finds an empty slot.
 let name_slot : schedule -> bytes -> u32 -> u32 :=
   | rows name h -> (
     let schedule (names := names, slots := slots, ..) := rows;
-    let at := h % (size slots / 4) * 4;
+    let at := h % (size slots / word_bytes) * word_bytes;
     match get4 (slots, at) with
       | 0 -> at
       | pos when same_name names (pos - 1) name -> at
@@ -412,22 +451,24 @@ let same_name : bytes -> u32 -> bytes -> bool :=
   | names start name -> match find.is_at name names start with
     | false -> false
     | true  -> match start + size name < size names with
-      | true  -> get (names, start + size name) = 9
+      | true  -> get (names, start + size name) = history.tab_byte
       | false -> false
 
 // The first observation supplies both numbers, even in an unsorted file.
 let index_history : schedule -> u32 -> u32 :=
   | rows at -> (
     let schedule (names := names, history := text, ..) := rows;
-    match true with
-      | _ when at = size text      -> 0
-      | _ when get (text, at) = 35 -> index_history rows (scan.next_line text at)
+    match size text - at with
+      | 0 -> 0
+      | _ when get (text, at) = history.comment_mark ->
+        index_history rows (scan.next_line text at)
       | _ -> (
-        let tab := scan.until 9 text at;
+        let tab := scan.until history.tab_byte text at;
         let _   := match numbers_for rows (slice at tab text) with
           | 0 -> 0
-          | pos when get4 (names, pos + 4) = 0 -> put4 (names, pos + 4, tab + 1)
-          | _                                  -> 0;
+          | pos when get4 (names, pos + word_bytes) = 0 ->
+            put4 (names, pos + word_bytes, tab + 1)
+          | _                                           -> 0;
         index_history rows (scan.next_line text tab)
       )
   )
@@ -446,7 +487,7 @@ let weigh : schedule -> [step] -> u32 -> bytes -> bytes -> u32 :=
     | [] -> 0
     | [last, ..before] -> (
       let step (name := name, works := works, waits_for := others) := last;
-      let at := 4 * (count - 1);
+      let at := word_bytes * (count - 1);
       let (time, rate) := match works with
         | true  -> estimate rows name
         | false -> (0, 0);
@@ -462,12 +503,13 @@ let estimate : schedule -> bytes -> (u32, u32) :=
   | rows name -> (
     let schedule (names := names, history := text, direct := direct, ..) := rows;
     // Preserve direct lookup for names that begin with the comment marker.
-    match true with
-      | _ when direct             -> history.known text name
-      | _ when get (name, 0) = 35 -> history.known text name
-      | _ -> match get4 (names, numbers_for rows name + 4) with
-        | 0  -> (history.unknown_time, history.unknown_rate)
-        | at -> numbers_at text at
+    match direct with
+      | true  -> history.known text name
+      | false -> match get (name, 0) with
+        | c when c = history.comment_mark -> history.known text name
+        | _ -> match get4 (names, numbers_for rows name + word_bytes) with
+          | 0  -> (history.unknown_time, history.unknown_rate)
+          | at -> numbers_at text at
   )
 
 let tell :
@@ -479,8 +521,9 @@ let tell :
       let _ := match earlier_step rows name before count with
         | 0 -> 0
         | n -> (
-          let _ := raise chain (4 * (n - 1));
-          raise chance (4 * (n - 1))
+          let at := word_bytes * (n - 1);
+          let _  := raise chain at;
+          raise chance at
         );
       tell rows rest before count chain chance
     )
@@ -516,8 +559,8 @@ let show_order : bytes -> bytes -> u32 -> u32 :=
     | true  -> 0
     | false -> (
       let _ := print.decimal (get4 (chains, at));
-      let _ := write 32;
+      let _ := write space;
       let _ := print.decimal (get4 (chances, at));
-      let _ := write 10;
-      show_order chains chances (at + 4)
+      let _ := write history.line_feed;
+      show_order chains chances (at + word_bytes)
     )

@@ -60,7 +60,13 @@ the name of a task, the milliseconds that it takes and how many of a million run
 fails, with tabs between them. A task without a line counts as one that takes five seconds
 and fails once in a hundred runs. Without the file all do, and `lyr ci` works as well.
 
-The scheduler validates the whole file. It indexes the names in the plan once
+The scheduler and learner validate the whole file before using any row.
+Both numeric fields require at least one decimal digit and a value below
+10,000,000. A final row may end without a line feed. If a field is empty
+or too large, both commands name the first invalid line and leave the file
+unchanged.
+
+The scheduler indexes the names in the plan once
 to find prerequisites and reads the history once to fill in their estimates.
 For fewer than four steps it looks up each estimate directly instead.
 For repeated names the first row supplies the initial numbers. Keep names in
