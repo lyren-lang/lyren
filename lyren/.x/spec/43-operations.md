@@ -87,7 +87,7 @@ See [pairs](46-library-laws.md#pairs) and [curried calls](02-language.md#curried
 | `function.on` | `A -> B / E`, `B -> B -> C / F`, `A`, `A` | `C / E union F` | `on part f x y = f (part x) (part y)` |
 | `function.tap` | `ref A -> () / F`, `A` | `A / F` | `tap look x = (look x; x)` |
 
-`compose` runs `f` before `g`; `on` evaluates `part x` before `part y`; `tap` lends `x` then returns it. Laws: `compose same f = f`, `compose f same = f`, `compose (compose h g) f = compose h (compose g f)`, `flip (flip f) = f`, `curry (uncurry f) = f`, `uncurry (curry f) = f`, `on same f = f`, `tap (constant ()) = same`; and for pure terminating functions: `compose (constant x) f = constant x`, `compose f (constant x) = constant (f x)`, `on (compose q p) f = on p (on q f)`. See [function laws](../../../tests/next/function_laws.lyr) and [module](../../std/next/README.md#functions).
+`compose` runs `f` before `g`; `on` evaluates `part x` before `part y`; `tap` lends `x` then returns it. Laws: `compose same f = f`, `compose f same = f`, `compose (compose h g) f = compose h (compose g f)`, `flip (flip f) = f`, `curry (uncurry f) = f`, `uncurry (curry f) = f`, `on same f = f`, `tap (constant ()) = same`; and for pure terminating functions: `compose (constant x) f = constant x`, `compose f (constant x) = constant (f x)`, `on (compose q p) f = on p (on q f)`. See [function laws](../../../tests/full/function_laws.lyr) and [module](../../std/next/README.md#functions).
 
 ## Optional values
 
@@ -103,7 +103,7 @@ Callbacks run at most once; unreturned inputs drop. `fold` takes `none` then `so
 | `option.or_value` | `A`, `option A` | `A` | `fold x same` |
 | `option.or_else` | `() -> option A / F`, `option A` | `option A / F` | `compose (or_else f) nothing = f`, `compose (or_else f) some = some` |
 
-With `nothing () = none`, all effectful laws hold: `map same = same`, `map (compose g f) = compose (map g) (map f)`, `compose (and_then f) some = f`, `and_then some = same`, `and_then (compose (and_then g) f) = compose (and_then g) (and_then f)`, `or_else nothing = same`, `or_else (compose (or_else g) f) = compose (or_else g) (or_else f)`. See [option laws](../../../tests/next/option_laws.lyr) and [module](../../std/next/README.md#optional-values).
+With `nothing () = none`, all effectful laws hold: `map same = same`, `map (compose g f) = compose (map g) (map f)`, `compose (and_then f) some = f`, `and_then some = same`, `and_then (compose (and_then g) f) = compose (and_then g) (and_then f)`, `or_else nothing = same`, `or_else (compose (or_else g) f) = compose (or_else g) (or_else f)`. See [option laws](../../../tests/full/option_laws.lyr) and [module](../../std/next/README.md#optional-values).
 
 ## Results
 
@@ -123,7 +123,7 @@ Callbacks run at most once; unreturned inputs drop (`X`, `Y` are error types). `
 | `result.from_option` | `X`, `option A` | `result A X` | `option.fold (err e) ok` |
 | `result.transpose` | `option (result A X)` | `result (option A) X` | `option.fold (ok none) (map some)` |
 
-Effectful laws: `map same = same`, `map (compose g f) = compose (map g) (map f)`, `compose (map g) (map_err f) = compose (map_err f) (map g)`, `compose (and_then f) ok = f`, `and_then ok = same`, `and_then (compose (and_then g) f) = compose (and_then g) (and_then f)`, `compose swap swap = same`, `compose swap (map_err f) = compose (map f) swap`, `compose swap (or_else f) = compose (and_then (compose swap f)) swap`, `compose to_option (from_option e) = same`, `compose (from_option e) to_option = map_err (constant e)`, `compose (fold (option.map ok) (compose some err)) transpose = same`. See [result laws](../../../tests/next/result_laws.lyr) and [module](../../std/next/README.md#results).
+Effectful laws: `map same = same`, `map (compose g f) = compose (map g) (map f)`, `compose (map g) (map_err f) = compose (map_err f) (map g)`, `compose (and_then f) ok = f`, `and_then ok = same`, `and_then (compose (and_then g) f) = compose (and_then g) (and_then f)`, `compose swap swap = same`, `compose swap (map_err f) = compose (map f) swap`, `compose swap (or_else f) = compose (and_then (compose swap f)) swap`, `compose to_option (from_option e) = same`, `compose (from_option e) to_option = map_err (constant e)`, `compose (fold (option.map ok) (compose some err)) transpose = same`. See [result laws](../../../tests/full/result_laws.lyr) and [module](../../std/next/README.md#results).
 
 ## Integers
 
@@ -138,7 +138,7 @@ For [`env.std.num.T`](15-numeric.md#one-module-for-each-type) (`T` in `u8..u64`,
 | `gcd`, `lcm` | `T, T` | `T` / `result T overflow` | unsigned (`gcd x 0 = x`, `gcd x y * lcm x y = x * y`) |
 | `root`, `digits` | `T` | `T` / `u32` | unsigned (`root x^2 <= x < (root x + 1)^2`; `digits x <= n+1 <=> x < 10^(n+1)`) |
 
-Also `least highest = same`, `greatest lowest = same`, `clamp a b x = greatest (least a b) (least (greatest a b) x)`, `clamp a b = clamp b a`, `least x y + distance x y = greatest x y`, and `gcd x y` is the greatest common divisor. Exhaustive [u8](../../../tests/next/num/unsigned_laws.lyr) and [i8](../../../tests/next/num/signed_laws.lyr) laws live under [numbers](../../std/next/README.md#numbers).
+Also `least highest = same`, `greatest lowest = same`, `clamp a b x = greatest (least a b) (least (greatest a b) x)`, `clamp a b = clamp b a`, `least x y + distance x y = greatest x y`, and `gcd x y` is the greatest common divisor. Exhaustive [u8](../../../tests/full/num/unsigned_laws.lyr) and [i8](../../../tests/full/num/signed_laws.lyr) laws live under [numbers](../../std/next/README.md#numbers).
 
 The pure [HTTP path extractor](../../std/next/http.md#requests)
 `http.segment_u32 : str -> option u32` gives `some n` exactly when
@@ -175,7 +175,7 @@ does no URL decoding.
 
 Keep resident keys on map replacement, returning old values; capacity failures return inputs intact; equal keys hash alike (no implicit NaN policy, entropy or allocator); fixed small vecs spill only if provider allows; failed sends transfer nothing; release requires original allocation identity; fallible async close stays explicit.
 
-**URL parts.** For [valid URLs/relative links](../../std/next/url.md), `net.url.parse` borrows all parts as written (escapes intact, no alloc/net); path is text; [optional parts](../../../tests/next/net/url/choices.lyr) are `none` if absent or `some` (even empty); failure gives kind + 0-based byte offset. [`net.query.parse (net.query.encode p) = p`](../../std/next/url.md#query-pairs); lookup returns first match or `none`, `values_of` returns all in order.
+**URL parts.** For [valid URLs/relative links](../../std/next/url.md), `net.url.parse` borrows all parts as written (escapes intact, no alloc/net); path is text; [optional parts](../../../tests/full/net/url/choices.lyr) are `none` if absent or `some` (even empty); failure gives kind + 0-based byte offset. [`net.query.parse (net.query.encode p) = p`](../../std/next/url.md#query-pairs); lookup returns first match or `none`, `values_of` returns all in order.
 
 **[Request cookies](../../std/next/http.md#request-cookies).**
 `http.cookie.parse_sent : str -> list (string, string) / alloc, fail oom`
@@ -363,7 +363,7 @@ Successful growth renews authority even at the same address; live slices/iterato
 
 ## Time of day
 
-[`clock.reading`](../../std/time/README.md#time-of-day) counts nanoseconds from midnight in `[0, 86,400,000,000,000)` (count determines order). `at` accepts unsigned fields `< (24, 60, 60, 1,000,000,000)`, with `at (parts t) = some t` and parsing `show t` giving `ok t`. [`later d t` / `earlier d t`](../../../tests/next/clock/midnight.lyr) add/subtract in exact integers mod `86,400,000,000,000`. For local time `l`, `on (time.date_of l) (of_local l) = some l`; `on` succeeds iff the combined count fits `i64`.
+[`clock.reading`](../../std/time/README.md#time-of-day) counts nanoseconds from midnight in `[0, 86,400,000,000,000)` (count determines order). `at` accepts unsigned fields `< (24, 60, 60, 1,000,000,000)`, with `at (parts t) = some t` and parsing `show t` giving `ok t`. [`later d t` / `earlier d t`](../../../tests/full/clock/midnight.lyr) add/subtract in exact integers mod `86,400,000,000,000`. For local time `l`, `on (time.date_of l) (of_local l) = some l`; `on` succeeds iff the combined count fits `i64`.
 
 ## Publishing an operation
 

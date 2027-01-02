@@ -110,7 +110,7 @@ filters. The other profiles for WebAssembly refuse such a target.
 | Other programs and channels | Refused with a message, and no file is written |
 | A program that does not end | Runs until its host stops it |
 
-All scopes of a WASI command use one worker. A [numbered scope](../../tests/next/commands/workers.lyr)
+All scopes of a WASI command use one worker. A [numbered scope](../../tests/full/commands/workers.lyr)
 evaluates its worker count once. This sets an upper bound, so its children can
 run on the parent's worker even when the bound exceeds one. Waiting tasks can
 still yield to one another. CPU work runs sequentially.
@@ -130,9 +130,9 @@ Hello, World!
 #### Files
 
 All three profiles support [`env.std.fs`](../std/fs/README.md) except for
-`set_permissions`. The [program](../../tests/next/commands/files.lyr) of the WASI
+`set_permissions`. The [program](../../tests/full/commands/files.lyr) of the WASI
 checks does the same things with files in all three and on the host, and gets the [same
-answers](../../tests/next/commands/files.txt).
+answers](../../tests/full/commands/files.txt).
 
 ```text
 $ lyr build //app:files --profile wasip3
@@ -183,7 +183,7 @@ no such part, since its host waits itself.
 
 A task that calls [`sleep`](../std/next/process.md) lets the others go on. Once all of them
 wait, the program sleeps in the host until the first time is over, and takes nothing of the
-processor. [timers.lyr](../../tests/next/commands/timers.lyr) joins two tasks, gives up one
+processor. [timers.lyr](../../tests/full/commands/timers.lyr) joins two tasks, gives up one
 that would wait for ten minutes and has three of six at once:
 
 ```text
@@ -199,19 +199,19 @@ won
 - **The clock never goes back.** It is the one of `now`, so a change of the date moves no
   deadline.
 - **The input can come later.** [`input.read_into`](../std/next/host.md) lets the other tasks go
-  on until there are bytes, as [hears.lyr](../../tests/next/commands/hears.lyr) shows. In all
+  on until there are bytes, as [hears.lyr](../../tests/full/commands/hears.lyr) shows. In all
   three profiles a read that is given up has taken nothing. The plain `read_input_into`
   holds up all tasks.
 - **A file comes in pieces.** A task that reads one with `async` takes 262,144 bytes or a few
   more in a turn, and the others have theirs in between, see
-  [pieces.lyr](../../tests/next/commands/pieces.lyr). With `wasip2` and `wasip3` they also go
+  [pieces.lyr](../../tests/full/commands/pieces.lyr). With `wasip2` and `wasip3` they also go
   on while the host has nothing of a slow file yet, as
-  [slow.lyr](../../tests/next/commands/slow.lyr) shows. Preview 1 has no such wait. There the
+  [slow.lyr](../../tests/full/commands/slow.lyr) shows. Preview 1 has no such wait. There the
   host reads each piece while nobody else runs, and a slow file holds up all tasks.
 - With no other task to run, [`next_coda`](../coda/command.md#timers) waits in the host
-  directly. A [single sleep](../../tests/next/commands/rest.lyr) takes 381 bytes for
+  directly. A [single sleep](../../tests/full/commands/rest.lyr) takes 381 bytes for
   `wasip1`, 1,229 for `wasip2` and 1,145 for `wasip3`.
-- [paired.lyr](../../tests/next/commands/paired.lyr) joins two timers and races two
+- [paired.lyr](../../tests/full/commands/paired.lyr) joins two timers and races two
   more. In the same profile order, it takes 1,134, 1,818 and 1,732 bytes through
   `next_coda`. The generator took 11,037, 11,582 and 11,521 bytes.
 - In the example with `spread` above, all six jobs sleep for the same duration.
@@ -231,9 +231,9 @@ itself. With Wasmtime use `-S inherit-network,allow-ip-name-lookup`.
 
 [`env.std.net.tcp`](../std/next/tcp.md) works in a command of WASI 0.2 or 0.3, and with it the server
 of [`env.std.http`](../std/next/http.md). Tasks wait for callers, for bytes, for room to send
-and for a time beside each other, as on the host. [talks.lyr](../../tests/next/commands/talks.lyr)
+and for a time beside each other, as on the host. [talks.lyr](../../tests/full/commands/talks.lyr)
 is a server with its clients in one program, and
-[sends.lyr](../../tests/next/commands/sends.lyr) sends a file:
+[sends.lyr](../../tests/full/commands/sends.lyr) sends a file:
 
 ```text
 $ lyr build //app:sends --profile wasip3
@@ -242,7 +242,7 @@ $ wasmtime run -S inherit-network --dir . .work/wasip3/app/sends.wasm app/pi.lyr
 ```
 
 - [`next_coda`](../coda/command.md#connections) lowers a single task that
-  listens, connects, reads and writes. [meeting.lyr](../../tests/next/commands/meeting.lyr)
+  listens, connects, reads and writes. [meeting.lyr](../../tests/full/commands/meeting.lyr)
   joins a listener and a caller and races an accept against a timer.
   Nested tasks, as in `talks` and `sends`, wait [in rounds](../coda/command.md#rounds).
 - **The host gives the network.** Wasmtime does it with `-S inherit-network`. Without that
@@ -263,13 +263,13 @@ $ wasmtime run -S inherit-network --dir . .work/wasip3/app/sends.wasm app/pi.lyr
 [Wado compares](https://github.com/wado-lang/wado/tree/main/wasm-size) the sizes of the same
 programs from several compilers. The last columns are its table of 2026-12-24, with the
 settings that it chose for each compiler. The first three are those of
-[tests/next/commands](../../tests/next/commands) here on 2027-01-01. Sizes are in bytes.
+[tests/full/commands](../../tests/full/commands) here on 2027-01-01. Sizes are in bytes.
 
 | Program | `wasip1` | `wasip2` | `wasip3` | Wado | C | MoonBit | Zig | Rust |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [hello](../../tests/next/commands/hello.lyr), a line of text | 289 | 780 | 985 | 3,426 | 5,939 | 9,313 | 31,421 | 37,429 |
-| [pi](../../tests/next/commands/pi.lyr), a sum of 1,000,000 floats and its text | 4,586 | 5,125 | 5,348 | 7,587 | 18,861 | 23,593 | 36,087 | 56,811 |
-| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 8,544 | 9,498 | 9,740 | 26,106 | 36,316 | | 47,393 | 91,141 |
+| [hello](../../tests/full/commands/hello.lyr), a line of text | 289 | 780 | 985 | 3,426 | 5,939 | 9,313 | 31,421 | 37,429 |
+| [pi](../../tests/full/commands/pi.lyr), a sum of 1,000,000 floats and its text | 4,586 | 5,125 | 5,348 | 7,587 | 18,861 | 23,593 | 36,087 | 56,811 |
+| [gunzip](../../tests/full/commands/gunzip.lyr), from the input to the output | 8,544 | 9,498 | 9,740 | 26,106 | 36,316 | | 47,393 | 91,141 |
 
 Its page says that Wado makes components of Preview 3, and that the C, Zig, Rust and MoonBit
 programs are modules for Preview 1. So `wasip3` stands beside the first and `wasip1` beside
@@ -283,7 +283,7 @@ the host, hold the output, the error output and the status of each together in W
 a size goes over a bound a little above the one here. `gunzip` spends 134 of its bytes on
 passing the name in a head [eight bytes at a time](../../coda/graph/reduction.md#a-byte-that-a-loop-looks-for).
 
-The [command fixtures](../../tests/next/commands) also measure the runtime
+The [command fixtures](../../tests/full/commands) also measure the runtime
 routines each program uses. The [paired UTF-8 loads](../coda/text_rt.lyr)
 increased the Preview 1 sizes of `pi` and `ends`. The [decimal digit
 count](../coda/dec_powers.lyr) costs bytes in `timers`. The
@@ -297,11 +297,11 @@ bounds on all three profiles. `timers` fits its existing bounds.
 
 | Program | `wasip1` | `wasip2` | `wasip3` |
 | --- | ---: | ---: | ---: |
-| [ends](../../tests/next/commands/ends.lyr) | 1,674 | 2,537 | 2,743 |
-| [clock](../../tests/next/commands/clock.lyr) | 2,731 | 3,720 | 3,952 |
-| [timers](../../tests/next/commands/timers.lyr) | 2,666 | 3,235 | 3,158 |
-| [files](../../tests/next/commands/files.lyr) | 15,003 | 21,368 | 19,808 |
-| [paired](../../tests/next/commands/paired.lyr) | 1,134 | 1,818 | 1,732 |
+| [ends](../../tests/full/commands/ends.lyr) | 1,674 | 2,537 | 2,743 |
+| [clock](../../tests/full/commands/clock.lyr) | 2,731 | 3,720 | 3,952 |
+| [timers](../../tests/full/commands/timers.lyr) | 2,666 | 3,235 | 3,158 |
+| [files](../../tests/full/commands/files.lyr) | 15,003 | 21,368 | 19,808 |
+| [paired](../../tests/full/commands/paired.lyr) | 1,134 | 1,818 | 1,732 |
 
 Every other component profile requires two listed `run` tasks that wait for none. For
 example, provide a compatible Preview 1 command adapter file for Preview 2

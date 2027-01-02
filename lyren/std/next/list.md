@@ -102,17 +102,17 @@ map (compose f g) = compose (map f) (map g)
 sort o (sort o xs) = sort o xs
 ```
 
-The [laws](../../../tests/next/list/laws.lyr) run on lists of every length from 0 to 6,
+The [laws](../../../tests/full/list/laws.lyr) run on lists of every length from 0 to 6,
 which finds a broken law and proves none. The lines of the
-[rows](../../../tests/next/list/rows.lyr) and of ten [sorted
-lists](../../../tests/next/list/sorted.lyr) come from Python's lists.
-[Stability](../../../tests/next/list/stable.lyr) checks that all the original
+[rows](../../../tests/full/list/rows.lyr) and of ten [sorted
+lists](../../../tests/full/list/sorted.lyr) come from Python's lists.
+[Stability](../../../tests/full/list/stable.lyr) checks that all the original
 indices survive in order within each key for lengths 0 to 100.
-[Steps](../../../tests/next/list/steps.lyr) shows what `sort`, `map` and `find` look at,
-[looks](../../../tests/next/list/looks.lyr) where `any` and `all` stop, and
-[tried](../../../tests/next/list/tried.lyr) where `try_map` does.
-The [transcript](../../../tests/next/list/transcript.txt) runs the longer cases
+[Steps](../../../tests/full/list/steps.lyr) shows what `sort`, `map` and `find` look at,
+[looks](../../../tests/full/list/looks.lyr) where `any` and `all` stop, and
+[tried](../../../tests/full/list/tried.lyr) where `try_map` does.
+The [transcript](../../../tests/full/list/transcript.txt) runs the longer cases
 as native programs because the evaluator reaches its depth limit building a
 list of 100 items. It also shows the errors for a list that is [used
-twice](../../../tests/next/list/moved.lyr) and for an order of [another
-type](../../../tests/next/list/mixed.lyr).
+twice](../../../tests/full/list/moved.lyr) and for an order of [another
+type](../../../tests/full/list/mixed.lyr).

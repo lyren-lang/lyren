@@ -87,7 +87,7 @@ function type says what it is, as in `let step : type := (u32 -> u32, option pai
 Where the type expected is a type that `new` makes of a number type, a numeral is the
 application of its constructor: after `let yen := new u32` the 1200 in
 `let price : yen := 1200` is `yen 1200`, as R124 asks. It has to fit the number type.
-[price.lyr](../../tests/next/rules/numbers/price.lyr) shows it in a constant and in
+[price.lyr](../../tests/full/rules/numbers/price.lyr) shows it in a constant and in
 arguments. A type with constructor clauses takes no numeral, and a name that is bound to
 a number stays one, both a type error. Request `E` names the declaration here, too.
 
@@ -281,7 +281,7 @@ A record, `ref` and `mut` lead to the product, and so does a path as `p.from`.
 Everything else stays an unsupported expression: a value that is no name and no path,
 as in `(..f (), x := 1)`, a pattern without a visible product, a generic value and a
 product without labels after a component that runs something.
-The programs in [tests/next/rules/products](../../tests/next/rules/products/filled.lyr)
+The programs in [tests/full/rules/products](../../tests/full/rules/products/filled.lyr)
 show each rule.
 
 ## Not yet

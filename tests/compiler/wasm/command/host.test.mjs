@@ -29,7 +29,7 @@ ${names.map(name => `  binary (name := "${name}", source := "${name}.lyr"),\n`).
 
 const built = Object.fromEntries(names.map(name => {
   const from = tasks.includes(name)
-    ? 'tests/next/commands' : 'tests/compiler/wasm/command'
+    ? 'tests/full/commands' : 'tests/compiler/wasm/command'
   copyFileSync(`${from}/${name}.lyr`, `${dir}/app/${name}.lyr`)
   const { status, stdout, stderr } = spawnSync(
     lyr, ['build', '//app:' + name, '--profile', 'one'], { cwd: dir, encoding: 'utf8' })

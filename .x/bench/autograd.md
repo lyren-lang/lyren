@@ -17,11 +17,11 @@ work=$(mktemp -d .work/autograd-bench.XXXXXXXX)
 "$work/pass"
 # value ok (3669501937, 1281078912, 1164935680)
 time "$work/pass"
-"$lyr" exec --native tests/next/linalg/products.lyr
+"$lyr" exec --native tests/full/linalg/products.lyr
 # value ok 0
 ```
 
-The [comparison](../../tests/next/linalg/products.lyr) checks every bit of
+The [comparison](../../tests/full/linalg/products.lyr) checks every bit of
 both Lyren kernels against a scalar dot product over 24,000 shapes, layouts
 and beta values.
 The first nonzero result identifies a failing case.
@@ -54,7 +54,7 @@ must meet their targets and the following checks for the milestone to pass.
   each for portable and SIMD, and 8 MiB for Accelerate. The reference peaks
   were 1.625 MiB and 6.875 MiB respectively, including loaded libraries.
 - **Accuracy.** Require zero bit mismatches against the scalar reference in
-  all 24,000 [product cases](../../tests/next/linalg/products.lyr) for
+  all 24,000 [product cases](../../tests/full/linalg/products.lyr) for
   portable and SIMD. Repeat with Accelerate in place of SIMD and require
   absolute error below `1e-6` per element. For the seven complete workloads,
   compare Accelerate to portable on separate tapes. Require maximum absolute
@@ -115,7 +115,7 @@ in a private copy. Keep the two seeds and the checksum code.
   Row bias uses a single row of W and sums `X * W + W`.
   SiLU and softplus each apply to `X * W` before summing. These four
   products multiply corresponding entries.
-- Fit a line uses [train.lyr](../../tests/next/autograd/train.lyr) with
+- Fit a line uses [train.lyr](../../tests/full/autograd/train.lyr) with
   `fit 600000 0 t` as its last call. For this table both versions used
   `sub`, `mul` and `sum` as shown below. The first two calls add 11 steps
   to both times. The result stays `value ok (0x1.cp+0, 2, 2)`.
@@ -166,7 +166,7 @@ during the backward pass.
 
 For the activation rows, take the sum of the named function on the elementwise
 product of X and W. These data lie within [−0.25, 0.25]. The
-[rounding check](../../tests/next/autograd/rounding.lyr) covers a wider range
+[rounding check](../../tests/full/autograd/rounding.lyr) covers a wider range
 by comparing values and slopes against the original `f64` formulas. Raising
 `sample 32768 3` to `sample 2000000 3` in a private copy also gave
 `value ok (0, 0)`. This is a sample of binary32 inputs.

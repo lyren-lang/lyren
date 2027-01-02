@@ -2,16 +2,23 @@
 
 Start new behavioral coverage with [structured Lyren cases](../lyren/.x/tests/README.md).
 
+The [Lyren CLI cases](full/) use the full language inside the bootstrap
+workspace. The four Accelerate and Metal programs still live under
+`tests/next` because the [macOS workflow](../.github/workflows/mac.yml)
+selects and builds them by path. Keep their checks in the
+[autograd](full/autograd/transcript.txt) and [linalg](full/linalg/transcript.txt)
+transcripts until the workflow moves with them.
+
 ## Which dialect to use
 
 [Current work and handoff](../.github/START_HERE.md) ·
 [Binding rules](../lyren/.x/spec/02-language.md#declarations-and-scope) ·
 [Literal rules](../lyren/.x/spec/03-syntax.md#literals)
 
-For new conformance work use the next dialect. Use `:=` for bindings
+For new conformance work use Lyren. Use `:=` for bindings
 and `=` for Path. The target specification takes precedence over older
 fixtures. Keep bootstrap S0 and dependent-fragment tests in their own
-recorded grammars. Do not make the next checker accept a legacy spelling
+recorded grammars. Do not make the Lyren checker accept a legacy spelling
 to improve corpus coverage.
 
 | Inputs | Contract |
@@ -20,7 +27,7 @@ to improve corpus coverage.
 | X000–X255 | Every `bytes "\xHH"` yields the exact octet, including 80 through ff. |
 | N | Typed integer bindings use `:=`. Keep their range expectations. |
 | U, I, C, F | Expression observations retain their existing spellings. |
-| R, P | Historical rule examples and pairs. Review individually before using as next-dialect acceptance evidence. |
+| R, P | Historical rule examples and pairs. Review individually before using as Lyren acceptance evidence. |
 
 Use `"\0"` or `"\u{0}"` for text NUL. The first 128 T cases used to
 accept ASCII escapes. That split applies to decoding a single actual
@@ -61,12 +68,12 @@ The [compiler adapter](corpus/README.md#compiler-adapter) checks expression
 and module fragments with `lyr check --dependent`. Other observations remain
 unsupported.
 
-See [next](next/) for the sources that `lyr check`,
+See [Lyren CLI cases](full/) for the sources that `lyr check`,
 `lyr exec` and `lyr build` take in the CLI harness, with a
-[transcript](next/transcript.txt) of their output and exit statuses.
-[next/rules](next/rules/) holds the ones that show a rule of the specification. Such
+[transcript](full/transcript.txt) of their output and exit statuses.
+[full/rules](full/rules/) holds the ones that show a rule of the specification. Such
 a file starts with `// R101: ` and says what the rule makes of it. List a new
-directory in [groups.txt](next/rules/groups.txt), and the CLI harness replays it and
+directory in [groups.txt](full/rules/groups.txt), and the CLI harness replays it and
 the [report](../.x/coverage.md#rules-and-their-evidence) counts it.
 
 Keep ordinary full-dialect programs with a known result in
@@ -76,7 +83,7 @@ native program to give that result.
 See [soundness](soundness/README.md) for programs that try to get something wrong past a
 checker. Add one there for each hole that is found.
 
-See [elaboration cases](elaboration/) for the separate next-dialect suite
+See [elaboration cases](elaboration/) for the separate Lyren suite
 and its executable dependent-checker controls.
 
 ## Bootstrap and compiler checks

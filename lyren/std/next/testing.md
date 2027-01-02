@@ -61,14 +61,14 @@ ok goes up before it comes down
   within it, and the operations of the host. A failure that no case answers with
   `attempt` leaves the program, which names it and ends there with status 1.
 - **Other reports.** `missed` and `ended` are open to every program, so a handler of its own
-  can write the report in another form. [marks.lyr](../../../tests/next/testing/marks.lyr)
+  can write the report in another form. [marks.lyr](../../../tests/full/testing/marks.lyr)
   gives a mark for each case.
 - **Cost.** `suite` keeps two numbers and `it` one. An expectation builds its two texts.
 
-[wrong.lyr](../../../tests/next/testing/wrong.lyr) has a wrong case between two right
-ones, [none.lyr](../../../tests/next/testing/none.lyr) has no case, and
-[effects.lyr](../../../tests/next/testing/effects.lyr) has a state and a failure. The
-[transcript](../../../tests/next/testing/transcript.txt) shows what they print.
+[wrong.lyr](../../../tests/full/testing/wrong.lyr) has a wrong case between two right
+ones, [none.lyr](../../../tests/full/testing/none.lyr) has no case, and
+[effects.lyr](../../../tests/full/testing/effects.lyr) has a state and a failure. The
+[transcript](../../../tests/full/testing/transcript.txt) shows what they print.
 
 `lyr test --coverage` shows which [branches](../../test/coverage.md#the-full-dialect) of
 the code under test no case takes, and `lyr test --mutate` which

@@ -4,9 +4,9 @@
 
 ## import の先にあるモジュールを探す {#dialect}
 
-[read.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/encoding/hex/read.lyr) を開いてください．`let env.std.encoding.hex` とあります．`hex.encode` の定義は，呼び出し元のファイルの dialect によって違います．
+[read.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/read.lyr) を開いてください．`let env.std.encoding.hex` とあります．`hex.encode` の定義は，呼び出し元のファイルの dialect によって違います．
 
-dialect は，ファイルを置いたディレクトリで決まります．[tests/next の設定](https://github.com/lyren-lang/lyren/blob/main/tests/next/.config.lyr) は dialect に `full` を指定しています．[full の hex](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/encoding/hex.lyr) では大文字か小文字かを選んでからバイト列を渡します．S0 のプログラムが同じ import を書くと，ライブラリの移行が済むまでは[別のモジュール](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/hex.lyr)が選ばれます．
+dialect は，ファイルを置いたディレクトリで決まります．[tests/full の設定](https://github.com/lyren-lang/lyren/blob/main/tests/full/.config.lyr) は dialect に `full` を指定しています．[full の hex](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/encoding/hex.lyr) では大文字か小文字かを選んでからバイト列を渡します．S0 のプログラムが同じ import を書くと，ライブラリの移行が済むまでは[別のモジュール](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/hex.lyr)が選ばれます．
 
 移行が済んだモジュールにはバージョンが一つしかありません．`env.std.compress.deflate` は[その例](https://github.com/lyren-lang/lyren/blob/main/lyren/std/compress/deflate.lyr)で，[設定](https://github.com/lyren-lang/lyren/blob/main/lyren/std/compress/.config.lyr)に `dialect := full` とあります．
 
@@ -20,11 +20,11 @@ dialect は，ファイルを置いたディレクトリで決まります．[te
 
 ```text
 lyr=$(cat .work/boot-path)
-"$lyr" run tests/next/encoding/hex/read.lyr
-"$lyr" run --interpret tests/next/encoding/hex/read.lyr
+"$lyr" run tests/full/encoding/hex/read.lyr
+"$lyr" run --interpret tests/full/encoding/hex/read.lyr
 ```
 
-先頭の 4 行を[実行記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/encoding/hex/transcript.txt)と比べてみましょう．評価器でもネイティブ実行でも同じ 4 行が出力されます．
+先頭の 4 行を[実行記録](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/transcript.txt)と比べてみましょう．評価器でもネイティブ実行でも同じ 4 行が出力されます．
 
 ```text
 48c3a9
@@ -78,14 +78,14 @@ let read : str -> string / alloc :=
 
 `hex.text` の型には `alloc` と `fail problem` が並んでいます．`with attempt hex.problem` で失敗を受け止めると，`match` で `ok` と `err` に分けて扱えます．両方の分岐で文字列を返すので，`read` の型に残るエフェクトは `alloc` だけです．
 
-入力の先頭を 0 として数えます．`48c3a` の最後の `a` は位置 4 にあり，対になる桁が位置 5 に必要です．`48 c3 a9` では次の桁が来るはずの位置 2 に空白があります．[テスト](https://github.com/lyren-lang/lyren/blob/main/tests/next/encoding/hex/cases.lyr)には `0x66` も登場します．先頭の 0 は読めますが，位置 1 の `x` で止まります．
+入力の先頭を 0 として数えます．`48c3a` の最後の `a` は位置 4 にあり，対になる桁が位置 5 に必要です．`48 c3 a9` では次の桁が来るはずの位置 2 に空白があります．[テスト](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/cases.lyr)には `0x66` も登場します．先頭の 0 は読めますが，位置 1 の `x` で止まります．
 
 ## 型の取り違えを再現する {#check}
 
-同じシェルで，わざと型を間違えた [text.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/encoding/hex/text.lyr) を検査します．
+同じシェルで，わざと型を間違えた [text.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/text.lyr) を検査します．
 
 ```text
-"$lyr" check tests/next/encoding/hex/text.lyr
+"$lyr" check tests/full/encoding/hex/text.lyr
 ```
 
 診断は N30，終了状態は 1 です．この例では引数 `text : str` をそのまま `hex.encode hex.lower` に渡しています．式を `hex.encode hex.lower (str.bytes text)` とすれば，必要なバイト列を渡せます．実行前の検査で見つかる間違いなので，文字列の中身をいくら変えても診断は消えません．
@@ -97,10 +97,10 @@ let read : str -> string / alloc :=
 次の例は，圧縮された文字列を三つ持っています．
 
 ```text
-"$lyr" run tests/next/compress/page.lyr
+"$lyr" run tests/full/compress/page.lyr
 ```
 
-[page.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/compress/page.lyr) は，その一つ一つを次の関数に渡します．
+[page.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/compress/page.lyr) は，その一つ一つを次の関数に渡します．
 
 ```lyren full
 let env.core.(
@@ -129,7 +129,7 @@ let text_of : bytes -> string / alloc, fail oom :=
     | err at  -> "no text from byte ${at} on"
 ```
 
-最初の文字列は `a rose is a rose is a rose` です．二つ目は同じものから末尾の数バイトを除いたもので，三つ目はそもそも圧縮されたデータではありません．プログラムはそれぞれの理由を出力して先へ進みます．[実行記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/compress/transcript.txt)の行と見比べてください．
+最初の文字列は `a rose is a rose is a rose` です．二つ目は同じものから末尾の数バイトを除いたもので，三つ目はそもそも圧縮されたデータではありません．プログラムはそれぞれの理由を出力して先へ進みます．[実行記録](https://github.com/lyren-lang/lyren/blob/main/tests/full/compress/transcript.txt)の行と見比べてください．
 
 `deflate.into 1000` の数は，プログラムが受け取るバイト数の上限です．圧縮された 1000 バイトは 100 万バイトに展開されることもあるので，この関数は上限を必ず求めます．データが上限より長ければ，エラーは `too_large` になります．
 
@@ -143,7 +143,7 @@ let text_of : bytes -> string / alloc, fail oom :=
 
 最初の 2 桁で `0b` が加わります．最後の 0 と対になる桁が必要なのは，今回の入力の位置 3 です．ベクタには 2 バイトが残り，出力は `0a0b` になります．入力を直して先頭から同じベクタに追記すると，空きがあれば `0b` が重複します．
 
-[cases.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/encoding/hex/cases.lyr) の `vecs` を読むか，`"$lyr" run tests/next/encoding/hex/cases.lyr` で確かめてください．[読み取りの仕様](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/encoding.md)には失敗後に残る変更が書かれています．全体を読めたときだけ結果を使いたい場合は，新しいベクタに読み込んで成功時にだけ採用します．
+[cases.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/full/encoding/hex/cases.lyr) の `vecs` を読むか，`"$lyr" run tests/full/encoding/hex/cases.lyr` で確かめてください．[読み取りの仕様](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/encoding.md)には失敗後に残る変更が書かれています．全体を読めたときだけ結果を使いたい場合は，新しいベクタに読み込んで成功時にだけ採用します．
 
 ## 次の行で 1 バイトを完成させる {#fragments}
 

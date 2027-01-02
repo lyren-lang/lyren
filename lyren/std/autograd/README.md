@@ -8,7 +8,7 @@ matrix. A scalar is a 1 × 1 matrix.
 
 For samples 1, 2 and 3, the squared error of predicting `wx` instead of `2x` sums to
 `14(w - 2)²`. At zero weight the loss is 56 and its derivative is −56.
-[linear.lyr](../../../tests/next/autograd/linear.lyr) computes both.
+[linear.lyr](../../../tests/full/autograd/linear.lyr) computes both.
 
 ```lyren full
 let env.core.(
@@ -44,12 +44,12 @@ Run the example and the [suite](spec.lyr) from the repository root after `./x bo
 
 ```sh
 lyr=$(cat .work/boot-path)
-"$lyr" exec tests/next/autograd/linear.lyr
+"$lyr" exec tests/full/autograd/linear.lyr
 # value ok (56, -56)
 "$lyr" test //std/autograd:spec
 ```
 
-[train.lyr](../../../tests/next/autograd/train.lyr) uses positive targets and
+[train.lyr](../../../tests/full/autograd/train.lyr) uses positive targets and
 `autograd.squared_error prediction target t` to compute the same loss in one
 step. It reads the gradient, updates the weight with learning rate 1/32, calls
 `autograd.clear t` and records the calculation again.
@@ -139,14 +139,14 @@ rounds to `f32` and can give infinities or NaNs. The
 in `f64`. For inputs in [−80, 80] they use short series after range
 reduction. Close to an `f32` rounding midpoint they retry with the full
 [math](../next/math.md) functions. Arguments outside that interval also take
-the full path. The [rounding test](../../../tests/next/autograd/rounding.lyr)
+the full path. The [rounding test](../../../tests/full/autograd/rounding.lyr)
 compares both values and gradients with those formulas.
 
 Cross entropy takes one zero-based `u32` label per row and subtracts the
 largest score before exponentiation. When the target has the largest score,
-`log1p` keeps [small losses and their gradients](../../../tests/next/autograd/confident.lyr).
-[The classifier](../../../tests/next/autograd/classifier.lyr) checks a tie at
-10,000. [The other examples](../../../tests/next/autograd/transcript.txt) check
+`log1p` keeps [small losses and their gradients](../../../tests/full/autograd/confident.lyr).
+[The classifier](../../../tests/full/autograd/classifier.lyr) checks a tie at
+10,000. [The other examples](../../../tests/full/autograd/transcript.txt) check
 unequal scores, rejected labels and activation derivatives in both execution modes.
 The CLI transcript runs them independently of the package suite.
 

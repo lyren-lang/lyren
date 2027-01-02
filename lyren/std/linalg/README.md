@@ -30,7 +30,7 @@ The portable kernel selects strides once and accumulates two rows by four
 columns at a time. One row uses four sums, and a single column can be computed
 as a row of the transposed product. It preserves the order of the dot product
 and rounds the multiplication and addition separately. The
-[scalar comparison](../../../tests/next/linalg/products.lyr) checks the
+[scalar comparison](../../../tests/full/linalg/products.lyr) checks the
 portable and SIMD kernels on 24,000 cases. These cover dimensions from 0 to
 9, additional output widths from 14 to 23, all four transpose pairs and three
 beta values.

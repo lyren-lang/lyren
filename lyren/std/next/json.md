@@ -143,13 +143,13 @@ member n (members (put n x fields)) = some x
 find "" x = some x
 ```
 
-The [cases](../../../tests/next/encoding/json/cases.lyr) have each kind of damage with
-its place, the [numbers](../../../tests/next/encoding/json/numbers.lyr) agree with Node,
-and [find.lyr](../../../tests/next/encoding/json/find.lyr) follows the pointers of the
-RFC. [long.lyr](../../../tests/next/encoding/json/long.lyr) has an object of 20,000
+The [cases](../../../tests/full/encoding/json/cases.lyr) have each kind of damage with
+its place, the [numbers](../../../tests/full/encoding/json/numbers.lyr) agree with Node,
+and [find.lyr](../../../tests/full/encoding/json/find.lyr) follows the pointers of the
+RFC. [long.lyr](../../../tests/full/encoding/json/long.lyr) has an object of 20,000
 names and one whose names all want the same place.
-[put.lyr](../../../tests/next/encoding/json/put.lyr) builds objects and changes them.
-[ends.lyr](../../../tests/next/encoding/json/ends.lyr) damages lists of up to 200 items
-at their ends, and [full.lyr](../../../tests/next/encoding/json/full.lyr) reads one that
+[put.lyr](../../../tests/full/encoding/json/put.lyr) builds objects and changes them.
+[ends.lyr](../../../tests/full/encoding/json/ends.lyr) damages lists of up to 200 items
+at their ends, and [full.lyr](../../../tests/full/encoding/json/full.lyr) reads one that
 the heap has no room for. The
-[transcript](../../../tests/next/encoding/json/transcript.txt) runs them.
+[transcript](../../../tests/full/encoding/json/transcript.txt) runs them.

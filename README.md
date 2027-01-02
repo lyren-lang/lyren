@@ -200,8 +200,8 @@ let gray : u32 -> u32 :=
 
 ```sh
 "$lyr" run --dialect full tests/compiler/judgments/cases/lanes_alias.lyr
-"$lyr" run tests/next/gpu/ordinary.lyr
-"$lyr" check tests/next/gpu/total.lyr
+"$lyr" run tests/full/gpu/ordinary.lyr
+"$lyr" check tests/full/gpu/total.lyr
 ```
 
 The [first program](tests/compiler/judgments/cases/lanes_alias.lyr) adds two
@@ -210,10 +210,10 @@ vectors of four bytes and checks that every lane holds 7. It prints `value true`
 on Apple silicon and Linux x86-64. The [evaluator](lyren/elaborate/lanes.md#where-vectors-run)
 works lane by lane and accepts some forms that native builds refuse.
 
-The [second program](tests/next/gpu/ordinary.lyr) uses `gpu.offload` to describe
+The [second program](tests/full/gpu/ordinary.lyr) uses `gpu.offload` to describe
 a kernel. An ordinary call sums 1 through 129 on the CPU and adds the seed 1,
 printing `value 8386`. The last command checks [a call to
-`gpu.dispatch`](tests/next/gpu/total.lyr) without running it.
+`gpu.dispatch`](tests/full/gpu/total.lyr) without running it.
 
 [Build `compile_spirv`](coda/spirv/README.md#try-it) to emit SPIR-V for
 [recognized loops](coda/spirv/teams.md#recognizing-a-loop). The

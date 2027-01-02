@@ -61,9 +61,9 @@ natural h (s + "x") = err (stray (str.len s)), if s is a number
 whole n n "n" = ok n
 ```
 
-Here `"n"` is the text of the hole `${n}`. The [programs](../../../tests/next/parse/) try
+Here `"n"` is the text of the hole `${n}`. The [programs](../../../tests/full/parse/) try
 these laws on a thousand numbers from all over `u64` and `i64`. Python's `int` gives the
-lines of their [transcript](../../../tests/next/parse/transcript.txt), which has both
+lines of their [transcript](../../../tests/full/parse/transcript.txt), which has both
 sides of each bound.
 
 ## The numbers of a type
@@ -109,9 +109,9 @@ value ok 0x1.47ae147ae147bp-9
   lies very close to halfway between two numbers needs whole numbers of many words.
 
 The programs try both ends of the types
-[without](../../../tests/next/parse/parse_unsigned.lyr) and
-[with a sign](../../../tests/next/parse/parse_signed.lyr), the
-[edges of f64](../../../tests/next/parse/parse_f64.lyr) and two
-[ties](../../../tests/next/parse/parse_ties.lyr) that need more than 300 and 700 digits.
+[without](../../../tests/full/parse/parse_unsigned.lyr) and
+[with a sign](../../../tests/full/parse/parse_signed.lyr), the
+[edges of f64](../../../tests/full/parse/parse_f64.lyr) and two
+[ties](../../../tests/full/parse/parse_ties.lyr) that need more than 300 and 700 digits.
 The evaluator stops at its limit on steps in the last one, so the
-[transcript](../../../tests/next/parse/transcript.txt) runs it natively.
+[transcript](../../../tests/full/parse/transcript.txt) runs it natively.

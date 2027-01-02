@@ -36,7 +36,7 @@ Compare the resulting keys with `text.equal`.
 The first decomposition matters. For a Greek alpha followed by U+0345 and
 U+0301, it moves the acute accent before U+0345. Folding U+0345 first would
 turn it into a separate iota and leave the accent on that letter.
-The [label search](../../../tests/next/text/case/labels.lyr) finds the original
+The [label search](../../../tests/full/text/case/labels.lyr) finds the original
 display spelling for either input order.
 
 ## Rebuilding the tables
@@ -46,7 +46,7 @@ The [source](../text/unicode/tables/cases.lyr) and its
 From the workspace root, run the full generator and compare its output.
 
 ```sh
-lyr exec --native tests/next/text/case/make_cases.lyr > .work/case-tables.lyr
+lyr exec --native tests/full/text/case/make_cases.lyr > .work/case-tables.lyr
 cmp .work/case-tables.lyr lyren/std/next/text/case/tables.lyr
 ```
 
@@ -55,6 +55,6 @@ selected block. The keys, runs, five fact pages and 102 expansions take
 10,800 bytes of literals. This lets the native label search include the
 normalization tables within the generator's 32,768-byte limit.
 
-The [replay](../../../tests/next/text/case/transcript.txt) checks the text
+The [replay](../../../tests/full/text/case/transcript.txt) checks the text
 pairs and simple mapping sums from the [S0 suite](../text/unicode/case_spec.lyr).
 The [case rules](../text/rules/case_rules.lyr) are shared by both dialects.
