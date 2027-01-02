@@ -90,6 +90,14 @@ third call the same constraint reaches the lambda parameter through
 its expected domain. No callback annotation or explicit instantiation
 is required.
 
+When the callback candidates share an input prefix, use the
+[distinguishing input](../tests/inference/application/later_inputs.lyr)
+of the expected arrow. For example, if the callback type is
+`u32 -> a -> b` and the candidates differ at the second input, the
+argument that fixes `a` can settle the choice. The candidate must still
+accept the common prefix. Neither `b` alone nor the range of a numeric
+literal selects a candidate.
+
 1. Open the known telescope in order. Collect independently available
    equations even when an earlier argument is blocked. Substitute only
    checked arguments into dependent positions. Suspend a dependent
