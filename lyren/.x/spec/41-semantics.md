@@ -74,11 +74,22 @@ steps from values. The proof of `safety` carries the sort and progress through
 every finite run. In particular, 255 + 1 steps to 0, while a literal 256
 invalidates a choice even in the arm that does not run.
 
+The measure `cost` counts additions and choices, including both arms.
+The proof of `decreases` shows that every step strictly lowers this
+natural number, even on raw terms. By induction on a bound for the cost,
+`evaluates` constructs a finite run from any typed term to a value of
+the same sort. At cost zero, progress can only yield a value.
+
+The function `inspect` computes one action on the raw syntax. By
+induction on steps, `follows` shows that a step to r forces that action
+to be `advance r`. Addition uses uniqueness of the remainder. Projecting
+the successor gives `deterministic` for any two steps from the same term.
+
 Replay with `lyr check --dependent tests/dependent/theorems/octets.lyr`.
 [Suite 92](../../../tests/compiler/evidence/theorems.md) also checks the
 rejection of a derivation for 0 used at 256. Reconstruction after erasure,
-determinism, termination, correspondence with the implementation and
-independent certification remain open.
+correspondence with the implementation and independent certification
+remain open.
 
 ## Certification
 
