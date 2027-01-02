@@ -24,7 +24,13 @@ let never_given : bytes -> u32 -> bool :=
     match true with
       | _ when opposite (is_open e t) -> false
       | _ when 0 < fraction_asked e t -> false
-      | _ -> get (e, t + held_open) % of_local = by_table + of_table + as_input
+      | _ -> (
+        let own := get (e, t + held_open);
+        let tie := own % of_local;
+        match mask_has own of_local with
+          | true  -> tie / by_table = (by_table + of_table + as_input) / by_table
+          | false -> tie = by_table + of_table + as_input
+      )
   )
 
 // The width that computations ask of an open number, or zero if none of them runs.
@@ -38,7 +44,8 @@ let width_asked : bytes -> u32 -> u32 :=
 let mark_table : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e value ty -> (
     let _ := mark_numbers e ty (general_tie e by_table + of_table) 0 0 0;
-    mark_supplies b e value 0 ty
+    let _ := mark_supplies b e value 0 ty;
+    mark_unguarded b e value 0 ty (earliest_open e ty 0) (load_word e 12)
   )
 
 // The same for a local that holds clause values: only open numbers created from since
@@ -47,7 +54,8 @@ let mark_local_table : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e value since ty -> (
     let _ := mark_numbers e ty (general_tie e by_table + of_table + of_local)
       since 0 0;
-    mark_supplies b e value 0 ty
+    let _ := mark_supplies b e value 0 ty;
+    mark_unguarded b e value 0 ty (earliest_open e ty 0) (load_word e 12)
   )
 
 let escaped_local := of_local + once_given
@@ -123,8 +131,10 @@ let takes_open : bytes -> u32 -> u32 -> u32 -> bool :=
     )
 
 // Which numbers the values from node on have without a call. A constructor, a product,
-// an array and () only hold their parts. What anything else computes with is unknown,
-// so it has all numbers of the whole type.
+// an array and () only hold their parts. A computed sibling or a clause that does not
+// take an open number as an explicit input can still touch that number through a shared
+// metavariable, as in let m := none; [m, some 4294967295][1]: mark_unguarded catches
+// every numeral of a table open number that stands outside all clauses taking it.
 let mark_supplies : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e node later whole -> (
     let inner := unwrapped b (component_value b node);
@@ -139,8 +149,9 @@ let mark_supplies : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _     := match true with
       | _ when 0 < parts -> mark_supplies b e parts 1 whole
       | _ when kind = tree_group -> match first with
-        | 0 -> 0
-        | _ -> mark_given e whole
+        | 0                -> 0
+        | _ when noted = 0 -> mark_given e whole
+        | _                -> mark_given e noted
       | _ when kind = tree_array -> 0
       | _ when kind = tree_text  -> mark_text b e first whole
       | _ when noted = 0           -> mark_given e whole
@@ -149,7 +160,7 @@ let mark_supplies : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | true  -> 0
         | false -> mark_given e noted
       | _ when numeral_node b inner -> mark_given e noted
-      | _                           -> mark_given e whole;
+      | _                           -> mark_given e noted;
     match later * next_sibling b node with
       | 0    -> 0
       | next -> mark_supplies b e next 1 whole
@@ -169,6 +180,109 @@ let mark_clause : bytes -> bytes -> u32 -> u32 -> u32 :=
       mark_numbers e ty once_given 0 ty (explicit_count b (explicit_from b first) 0)
     )
     | _ -> mark_given e ty
+
+// Any numeral of an open table number in whole that stands outside every single-clause
+// value taking that number as an explicit input can evaluate without a call giving it.
+let mark_unguarded : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e node later whole t last -> match true with
+    | _ when t = 0               -> 0
+    | _ when opposite (t < last) -> 0
+    | _ when opposite (elaborate_step e 0) -> 0
+    | _ -> (
+      let stop := match last - t < 128 with
+        | true  -> last
+        | false -> t + 128;
+      let next := next_numeral e t stop;
+      match next = stop with
+        | true  -> mark_unguarded b e node later whole stop last
+        | false -> (
+          let _ := check_unguarded b e node later whole next;
+          mark_unguarded b e node later whole (next + 16) last
+        )
+    )
+
+let check_unguarded : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e node later whole next -> match type_kind e next = type_numeral with
+    | false -> 0
+    | true  -> (
+      let root := resolve e next;
+      let own  := get (e, root + held_open);
+      let bad  := match true with
+        | _ when opposite (is_open e root)        -> false
+        | _ when opposite (mask_has own of_table) -> false
+        | _ when mask_has own once_given          -> false
+        | _ when opposite (holds e whole root)    -> false
+        | _ -> opposite (guarded_in b e node later (type_effects e next) root);
+      match bad with
+        | true  -> put (e, root + held_open, mask_union own once_given 1)
+        | false -> 0
+    )
+
+// The earliest open table number reachable from ty, or found if none is earlier.
+let earliest_open : bytes -> u32 -> u32 -> u32 :=
+  | e ty found -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when t = 0 -> found
+      | _ when kind = type_numeral -> match mask_has (get (e, t + held_open)) of_table
+        with
+        | false -> found
+        | true  -> match true with
+          | _ when found = 0 -> t
+          | _ when t < found -> t
+          | _                -> found
+      | _ when opposite (holds_part kind) -> found
+      | _ when opposite (branch e 0)      -> found
+      | _ -> (
+        let first := ascend e (earliest_open e (type_first e t) found);
+        match holds_second kind with
+          | true  -> earliest_open e (type_second e t) first
+          | false -> first
+      )
+  )
+
+// Whether a single-clause value in the passive structure of node encloses origin and
+// takes number as an explicit input.
+let guarded_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e node later origin number -> match elaborate_step e 0 with
+    | false -> false
+    | true  -> (
+      let inner := unwrapped b (component_value b node);
+      let kind  := node_kind b inner;
+      let first := first_child b inner;
+      let parts := match kind with
+        | 9  -> first
+        | 29 -> first
+        | 7 when only_holds b e first -> next_sibling b first
+        | _                           -> 0;
+      let hit := match true with
+        | _ when 0 < parts           -> guarded_in b e parts 1 origin number
+        | _ when kind = tree_clauses -> clause_guards_open b e inner first origin number
+        | _                          -> false;
+      match hit with
+        | true  -> true
+        | false -> match later * next_sibling b node with
+          | 0    -> false
+          | next -> guarded_in b e next 1 origin number
+    )
+
+let clause_guards_open : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e clauses clause origin number -> (
+    let at    := node_start b origin;
+    let noted := noted_type e clauses;
+    match true with
+      | _ when origin = 0                -> false
+      | _ when 0 < next_sibling b clause -> false
+      | _ when noted = 0                 -> false
+      | _ when at < node_start b clauses -> false
+      | _ when opposite (at < node_end b clauses)     -> false
+      | _ when node_end b clauses < node_end b origin -> false
+      | _ -> (
+        let first := first_child b (first_child b clause);
+        takes_open e noted (explicit_count b (explicit_from b first) 0) number
+      )
+  )
 
 // Whether a call of this head only holds its argument: some, ok, err, inl, inr, a
 // scalar constructor or an alternative of a declared sum.
