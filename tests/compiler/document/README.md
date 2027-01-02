@@ -16,9 +16,12 @@ or `syntax` for the rest. The suite fails if a
 file of cases stands in no list of shards.
 
 The unit of a case is its source behind the modules of [the
-library](../../../lyren/std/src/README.md) that it imports, as
+library](../../../lyren/std/README.md) that it imports, as
 [library.lyr](../../../lyren/.x/runner/library.lyr) finds them and the code of the
-driver joins them. Only the names in use survive the join. When a module precedes
+driver joins them. The runner and Playground packer read the same
+[package field](../../../lyren/build/package_language.lyr). Spacing around `:=`
+does not affect the choice. A package that omits the field inherits its parent's
+dialect. Only the names in use survive the join. When a module precedes
 the source, the joiner replaces a leading UTF-8 byte order mark with three spaces to
 keep all offsets. Every other source byte stays unchanged. The suite skips one such
 mark at byte zero when looking for a line that starts with `let env.std.`
