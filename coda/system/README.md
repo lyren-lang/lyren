@@ -366,8 +366,10 @@ the bytes of a `send`, the answer is -1. Nothing turns a line feed into two byte
 
 An import `c "symbol"` is a function of a library that [library.lyr](windows/library.lyr)
 knows. The table there says which library has it, since the module does not. So far a module can call
-`GetLastError`, `GetStdHandle`, `ReadFile` and `WriteFile`. The
-[bridge](../arch/x64/win64.lyr) tests the ranges and writes the output that waits
+`GetLastError`, `GetStdHandle`, `ReadFile` and `WriteFile`. The lookup
+reuses the spelling of each runtime function. Other names such as
+`ExitProcess` [remain unavailable to modules](../../tests/compiler/coda/windows/refused.txt).
+The [bridge](../arch/x64/win64.lyr) tests the ranges and writes the output that waits
 [as for a system call](#imports). It passes the inputs as the convention of Windows wants them, and
 the rules for types are those of a [function of C](#functions-of-c). `GetLastError` right behind
 another import says why that one failed.
