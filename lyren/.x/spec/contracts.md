@@ -55,6 +55,12 @@ require [generation](../../generate/) or [separate compilation](../../cli/separa
 The evaluator requires a joined unit. These are implementation boundaries
 under [one checked program](33-build.md#one-checked-program).
 
+Every `comptime` expression must have a value before `main` starts,
+even when no call from `main` reaches it. The evaluator checks this as
+part of a run. [Lowering](../../cli/stages.lyr) checks it while writing
+the valued tree. Both must report [the same failure](../../build/tests/separate_declarations.lyr)
+at its original location. A check alone still evaluates these expressions.
+
 Wasm Core and [WIT components](../../cli/world.lyr) lower the marked tree
 with the same checked `comptime` values. The [component replay](../../../tests/full/world/transcript.txt)
 checks that failed evaluation reports N34 before world matching. A missing

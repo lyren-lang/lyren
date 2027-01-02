@@ -439,9 +439,18 @@ let main :=
       expect "${count "one\ntwo"}" "2"
 ```
 
-Accepted units evaluate [`comptime`](../elaborate/stages.md) expressions (failure -> `N34`,
-[stage.lyr](../../tests/full/stage.lyr); value without [literal](../interpret/stages.md) ->
-`N38`).
+The [driver](../cli/stages.lyr) uses the evaluator's first pass over
+[`comptime`](../elaborate/stages.md) expressions, including unreachable ones.
+For a joined unit, `next_run P` evaluates them before entering `main`.
+A native or Wasm build asks `K` for the tree with those values in place,
+just as it does for a separate cut. A successful run or build needs no
+preliminary `S` request. A check, a debugger launch or a suite inspection
+can finish without running the program, so it checks stages explicitly.
+
+If `K` fails, `S` distinguishes an evaluation failure
+([`N34`](../../tests/full/stage.lyr)) from a value without a
+[literal](../interpret/stages.md) (`N38`). The [driver test](tests/separate_declarations.lyr)
+checks both the requests and the diagnostics.
 
 ### Exit codes
 
