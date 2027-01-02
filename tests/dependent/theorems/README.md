@@ -451,18 +451,17 @@ fails, the log shows the first line of the reply of the checker below its name.
   another. `fits_of_apart` turns `apart` into it, and `apart_of_fits` back, which needs
   each interval to start no later than it finishes. `picks` decides with `changed`,
   which is opaque, so `requests` counts the picks by `picks_count` and not by
-  computation. The example has six requests with finishes up to 7, since `le` costs
-  more than the arena of the checker from about 18 on, and the eleven activities of
-  Cormen, Leiserson, Rivest and Stein stop at E39
-  ([#10864](https://github.com/lyren-lang/lyren/issues/10864)).
+  computation. The example has six requests with finishes up to 7. The checker also
+  computes the eleven activities of Cormen, Leiserson, Rivest and Stein in a tenth of a
+  second since [#10864](https://github.com/lyren-lang/lyren/issues/10864) was fixed,
+  but the soundness recheck reaches its limit on them.
 - **Rooms.** partitioning.lyr has interval i run at the times x with s i ≤ x < f i, so
   two intervals that touch do not overlap. Each interval that runs at some time
   overlaps itself, so `proper` of colouring.lyr, which asks all pairs, fits no
   colouring of them. `separated` asks the pairs u < v, as `coloured` does. The lower
   bound counts the intervals that run at time x with `count_apart`, a form of
-  `count_into` of hall.lyr that keeps only the members apart. The examples keep their
-  numbers small ([#10864](https://github.com/lyren-lang/lyren/issues/10864)), and the
-  soundness recheck reaches its limit on five lectures, so the example has four.
+  `count_into` of hall.lyr that keeps only the members apart. The soundness recheck
+  reaches its limit on five lectures, so the example has four.
 - **Simple walks.** paths.lyr has the walks of sets.lyr, whose rows need not be
   symmetric, so the theorems hold for directed graphs, where Mathlib has
   `SimpleGraph.Walk.bypass` only for simple graphs. `cut i d p` leaves out the d steps
