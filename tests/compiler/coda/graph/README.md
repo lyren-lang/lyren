@@ -126,7 +126,7 @@ checks literals/decisions/quotients at 0, 2, 13, 14, last 3 words, `k * n`, and 
 
 [Suite 52](passes.lyr) runs [passes.txt](passes.txt), [bounds.txt](bounds.txt),
 [remaining.txt](remaining.txt), [forwarding.txt](forwarding.txt),
-[frame_accesses.txt](frame_accesses.txt), [result_paths.txt](result_paths.txt)
+[store_passes.txt](store_passes.txt), [frame_accesses.txt](frame_accesses.txt), [result_paths.txt](result_paths.txt)
 and [subranges.txt](subranges.txt) on the
 [optimizer](../../../../coda/graph/README.md#optimize-a-module) ([runs.lyr](runs.lyr)
 reuses action rows; `NAME | MODULE | EDIT | REQUEST | ANSWER`; for `stretched`, `d` =
