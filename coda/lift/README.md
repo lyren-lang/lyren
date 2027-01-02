@@ -300,7 +300,7 @@ On error, the lifter prints no partial module, ends with the line below, and exi
 | `malformed image` | Bad prefix order, `P` page count outside `1..65536` or missing LF, invalid header, truncated/unknown record, or out-of-image branch |
 | `unsupported import N` | Reached LRPE import `N` (LRP5 workers mapped to `41+`) has no lowering for [macOS](#on-macos), [Windows](#on-windows), or [WASI](#in-a-command-of-wasi) (printed as first line) |
 | `unsupported record N` | Unexpected/unsupported record `N` (e.g., 1,025th stack word, 129th join word; `N = 0` means the first 246 records do not match C0) |
-| `unsupported size` | Over 557,056 records, 8,190 image functions, [8,192 module names](#wire-v2), 56 imports, or per-function limits: 4,000 joins, 4,095 blocks, 16,000 segments, 60,000 values |
+| `unsupported size` | Over 655,360 records, 8,190 image functions, [8,192 module names](#wire-v2), 56 imports, or per-function limits: 4,000 joins, 4,095 blocks, 16,000 segments, 60,000 values |
 
 ## Files
 

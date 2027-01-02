@@ -204,13 +204,13 @@ trap, so a program whose fuel ends in them exits without that message. The
 status is 1 each time, and what the program wrote before is the same.
 
 These lowerers take the [longest image](../../../bootstrap/b0/README.md#length),
-557,056 records. The generator is a B0 program with a budget of its own. A
+655,360 records. The generator is a B0 program with a budget of its own. A
 program of C0 takes about 35,000 instructions for each record, and some images
 take more. The most expensive one that a search found calls the routine for
 indexes in two of three records, and other calls enter between them. At full
-length the process linker needs 72 billion for it if it has the imports for
-workers. So `linux_process.lyr` asks for 15 MiB of memory, which pay for 75 billion. The
-lowerers need up to 64 and ask for 13, so the [interpreter](../../../../coda/graph/README.md)
+length the process linker needs 84 billion for it if it has the imports for
+workers. So `linux_process.lyr` asks for 32 MiB of memory, which pay for 160 billion. The
+lowerers need up to 75 and ask for 16, so the [interpreter](../../../../coda/graph/README.md)
 of Coda has room for them too.
 
 The process linker checks every branch of the image before it replaces

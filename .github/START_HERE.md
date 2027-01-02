@@ -274,7 +274,7 @@ Made without asking the owner first; reopen in the linked place if needed.
 | Decision | Reference |
 | --- | --- |
 | [Retire S0 in stages](../lyren/.x/spec/32-toolchain.md#retiring-s0). [Sources default to Full](../lyren/build/next.md#dialects). The repository root still selects S0 for bootstrap. Track remaining S0 packages, forms, the guide, readers, units, directories and the seed | [No S0 is left](GOALS.md#no-s0-is-left) |
-| No further speed work on the generator: its B0 image cannot exceed 557,056 instructions without a faster process linker | [Limits](../lyren/generate/limits.md#room-for-the-generator-itself) |
+| No further speed work on the generator: its B0 image cannot exceed 655,360 instructions, and each tool of the boot pays for a longer one | [Limits](../lyren/generate/limits.md#room-for-the-generator-itself) |
 | `println`, `print` and `debug` come from `env.std.io`; effect stays `log` | [Output](../lyren/.x/spec/30-execution.md#output) |
 | Every `env.core` word needs an import (`N42`; `lyr fix --write` adds it). Lower filters still know them; editor reports missing imports only in files with other imports | [Missing imports](../lyren/build/next.md#missing-imports) |
 | One function form, `let f : a -> b -> c := \| x y -> …`, omitting inferable types | [Contributing](CONTRIBUTING.md) |

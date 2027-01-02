@@ -109,7 +109,7 @@ bytes.
 | `2,883,583` bytes of these in the joined unit, comments too | `E1` |
 | `505,982` tokens | `E5` |
 | `16,384` distinct names (including locals and labels) | `E3` |
-| `555,000` instructions before unreachable-code removal | `E6` |
+| `653,000` instructions before unreachable-code removal | `E6` |
 | `65,536` image instructions (LLVM, Wasm, `lyr profile`) | Error showing instruction count |
 
 `lyr check` and `lyr types` read [one-file units](packages.md#one-file) up to `2,883,583`

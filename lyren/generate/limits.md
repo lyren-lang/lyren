@@ -280,7 +280,7 @@ small functions gives 98 KB of code. One that reads and writes JSON gives 203 an
 as well gives 315 and takes 500. On 28 December 2026 the generator's
 joined unit had 54 % of the 2,883,583 input bytes and 60 % of the 505,982 tokens that the
 [wide compiler](../bootstrap/c0/core/README.md#units-with-more-tokens) reads and gave
-76 % of its 555,000 instructions. The collect filter's had 15 % of the bytes and of the
+65 % of its 653,000 instructions. The collect filter's had 15 % of the bytes and of the
 tokens, with the text and fragment decoders. In one unit, before the
 collect filter took the declarations, generation had 81,152 bytes and 21,964 tokens, so
 the next feature had no room. The parser's node builders, which took 1,626 bytes and 525
@@ -301,11 +301,11 @@ C0 compiles the filter `next_generate` as one unit, so its own source has limits
 | --- | ---: | ---: | ---: |
 | Bytes | 1,571,509 | 2,883,583 | 54 % |
 | Tokens | 305,341 | 505,982 | 60 % |
-| Instructions | 423,201 | 555,000 | 76 % |
+| Instructions | 423,201 | 653,000 | 65 % |
 
-The unit grew by 14 % in one day. An image of B0 ends at 557,056 instructions, for which
-the process linker for Linux may spend nearly its whole budget, so C0 cannot be given
-more. Therefore work on the speed of programs goes into
+The unit grew by 14 % in one day. An image of B0 ends at 655,360 instructions, and each
+tool that reads one needs memory and steps for all of them, so C0 gets more only for what
+the language needs. Therefore work on the speed of programs goes into
 [next_coda](../coda/README.md) and the passes of [Coda](../../coda/graph/README.md), and
 the generator takes repairs and what the language needs in both. A larger change says in
 its pull request what it adds to the rows `C0 wide next_generate` of the job `report`.

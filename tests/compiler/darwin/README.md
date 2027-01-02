@@ -139,8 +139,8 @@ of the program stay empty.
 | G, H | Runtime exit 1 | Argument underflow or full stack before clock |
 | I, J, K | Runtime exit 1 | Wrapped or out-of-arena scratch slice |
 | L | Runtime exit 0 | One byte at the last legal offset |
-| M | Runtime exit 0 | Exactly 557056 records |
-| N | Reject | 557057 records |
+| M | Runtime exit 0 | Exactly 655360 records |
+| N | Reject | 655361 records |
 | O, P | Runtime exit 0, 1 | Fused and plain calls return before Halt or an empty Return |
 | Q | Runtime exit 0 | Return over a MiB of Halts to the first Halt |
 

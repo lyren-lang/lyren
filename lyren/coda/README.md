@@ -121,15 +121,15 @@ Output matches `//coda/graph:optimize` [Wire v2](../../coda/graph/wire.md#the-wa
 
 ## Room for next_coda
 
-C0 compiles each of the four filters as one unit, for which it emits at most [555,000 instructions](../bootstrap/c0/core/README.md#units-with-more-tokens). Past that the unit ends with `E6@0`. An image cannot hold [many more](../bootstrap/b0/README.md#length). See what is left before you merge, on a tree that holds the newest main, since two changes that each fit can pass the limit together:
+C0 compiles each of the four filters as one unit, for which it emits at most [653,000 instructions](../bootstrap/c0/core/README.md#units-with-more-tokens). Past that the unit ends with `E6@0`. An image cannot hold [many more](../bootstrap/b0/README.md#length). See what is left before you merge, on a tree that holds the newest main, since two changes that each fit can pass the limit together:
 
 ```bash
 ./x room
-# next_coda: 174300 of 555000 instructions, 380700 free
+# next_coda: 174300 of 653000 instructions, 478700 free
 # next_coda: 1758 of 8190 functions, 6432 free
-# coda_lower: 472045 of 555000 instructions, 82955 free
+# coda_lower: 472045 of 653000 instructions, 180955 free
 # coda_lower: 4048 of 8190 functions, 4142 free
-# optimize: 421488 of 555000 instructions, 133512 free
+# optimize: 421488 of 653000 instructions, 231512 free
 # optimize: 4075 of 8190 functions, 4115 free
 ```
 

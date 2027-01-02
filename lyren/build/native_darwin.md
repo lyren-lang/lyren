@@ -100,7 +100,7 @@ on stderr; `bad_arg`, `bad_index`, or `bad_fd` alone must trap with exit `1`.
 
 [darwin_process.lyr](../compiler/backends/native/darwin_process.lyr) consumes the same
 trusted images as Linux (`4`-byte tag, LE `u32` instruction indices in declaration order,
-executable B0 payload up to [557,056 instructions](../bootstrap/b0/README.md#length) using
+executable B0 payload up to [655,360 instructions](../bootstrap/b0/README.md#length) using
 [memory.lyr](../compiler/backends/native/memory.lyr)). After full B0 validation, it
 redirects distinct entries (each a function's opening negative-frame `Const`; see
 [frames](../bootstrap/c0/core/calling-convention.md#frames)) to private offsets beyond the

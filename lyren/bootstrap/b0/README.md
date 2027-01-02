@@ -1,7 +1,7 @@
 # B0 draft 1
 
 An image starts with the bytes 4c 42 30, then the [memory](#memory) of its
-program in MiB and 1 to [557,056](#length) instructions.
+program in MiB and 1 to [655,360](#length) instructions.
 Each instruction has one opcode byte and a little-endian u32 operand. Only
 Const and the three branch instructions use the operand. All other operands
 must be zero. Targets are absolute, zero-based instruction indices.
@@ -54,14 +54,14 @@ of 1, 4, 15, 16, 256 and 1,024 MiB.
 
 ## Length
 
-An image holds at most 557,056 instructions. A tool may take fewer. The
+An image holds at most 655,360 instructions. A tool may take fewer. The
 WebAssembly lowerer, constant folding and the inspector refuse a longer image
 with the line `image limit`. The others refuse it as any malformed image.
 
 | Tools | Most instructions |
 | --- | --- |
-| The [compact lowerers and the process linker](../../compiler/backends/native/README.md#compact-linux-programs) for Linux, the [lowerer](../../compiler/backends/native/darwin_arm64.md) and the [process linker](../../build/native_darwin.md#process-boundary) for Apple silicon | 557,056 |
-| [C0 with the wide limits](../c0/core/README.md#units-with-more-tokens), as output | 555,000 |
+| The [compact lowerers and the process linker](../../compiler/backends/native/README.md#compact-linux-programs) for Linux, the [lowerer](../../compiler/backends/native/darwin_arm64.md) and the [process linker](../../build/native_darwin.md#process-boundary) for Apple silicon | 655,360 |
+| [C0 with the wide limits](../c0/core/README.md#units-with-more-tokens), as output | 653,000 |
 | The plain [Linux lowerer](../../compiler/backends/native/README.md#linux-x86-64-lowering) | 131,072 |
 | The seeds, [constant folding](../../compiler/README.md#optional-constant-folding), the [inspector](../../compiler/inspect/README.md#limits-and-cost) and the [playground](../../playground/) | 65,536 |
 | The [WebAssembly lowerer](../../compiler/backends/wasm/), which also makes the module of the [goal reporter](../../compiler/dependent/goals.md) | 81,920 |
@@ -72,8 +72,8 @@ as the wide C0 reads comes close to this limit or passes it. Four things depend
 on the length, so check them before you raise a number of the table.
 
 * **Memory of the tool.** It keeps five bytes and one or two table entries for
-  each instruction. 557,056 of them need 5.6 MB in the compact lowerers and
-  8.3 MB in the two tools for Apple silicon. A tool that the seed lowers has
+  each instruction. 655,360 of them need 6.6 MB in the compact lowerers and
+  9.8 MB in the two tools for Apple silicon. A tool that the seed lowers has
   only one MiB.
 * **Budget of the tool.** For each instruction that it reads, the plain lowerer
   spends 20,000 to 36,000, a tool for Apple silicon up to 74,000, a compact
