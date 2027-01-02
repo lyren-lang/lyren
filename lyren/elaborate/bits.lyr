@@ -40,68 +40,59 @@ let unbound_head : bytes -> bytes -> u32 -> bool :=
 // takes the same check against the width of one lane.
 let synth_shift : bytes -> bytes -> u32 -> u32 :=
   | b e node -> (
-    let left  := first_child b node;
-    let ty    := resolve e (lent_operand b e left use_consume);
-    let at    := inner_start b left;
-    let count := next_sibling b left;
-    match true with
-      | _ when elaborate_failed e         -> 0
-      | _ when type_kind e ty = type_mask -> reject_rule e rule_type at
-      | _ when is_lanes e ty              -> lane_shift b e node ty at count
-      | _ when scalar_bits e ty at = 0    -> 0
-      | _ when count_ready b e node count (integer_form e ty % integer_signed) -> ty
-      | _                                                                      -> 0
+    let left := first_child b node;
+    let ty   := resolve e (lent_operand b e left use_consume);
+    let at   := inner_start b left;
+    let word := match type_kind e ty with
+      | _ when elaborate_failed e -> 0
+      | k when k = type_mask      -> reject_rule e rule_type at
+      | _ when is_lanes e ty -> match integer_lanes e ty at with
+        | 0 -> 0
+        | _ -> type_second e ty
+      | _                    -> scalar_bits e ty at;
+    match word with
+      | 0 -> 0
+      | _ -> shift_result b e node left word ty
   )
 
-// Whether a node shifts a bare numeral where an integer of a known width is expected, as
-// 1 << n under a result u32. The expected type then is that of the numeral, as it is for
-// the numeral of 1 + n. A character keeps its own type.
+// Only an expected fixed-width integer can give a shifted numeral its width.
 let shifts_numeral : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e node target -> (
-    let left := unwrapped b (first_child b node);
-    match node_kind b node = tree_infix with
-      | false -> false
-      | true  -> match operation_of (node_detail b node) with
-        | shifting -> match true with
-          | _ when is_char b left                 -> false
-          | _ when opposite (numeral_node b left) -> false
-          | _ when opposite (integer_type e target) -> false
-          | _ -> has_width e target (width_rank fixed_width)
-        | _        -> false
-  )
+  | b e node target -> match node_kind b node = tree_infix with
+    | false -> false
+    | true  -> match operation_of (node_detail b node) with
+      | shifting -> match has_width e target (width_rank fixed_width) with
+        | true  -> counting_node b (unwrapped b (first_child b node))
+        | false -> false
+      | _        -> false
 
 // Check such a numeral at the expected type, and then the count against its width.
-let shift_numeral : bytes -> bytes -> u32 -> u32 -> bool :=
+let shift_numeral : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node target -> (
     let left := first_child b node;
     match check_against b e left target use_consume with
-      | false -> false
-      | true  -> (
-        let width := integer_form e target % integer_signed;
-        count_ready b e node (next_sibling b left) width
-      )
+      | false -> 0
+      | true  -> shift_result b e node left target target
   )
 
-let lane_shift : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e node ty at count -> (
-    let width := integer_form e (type_second e ty) % integer_signed;
-    match true with
-      | _ when integer_lanes e ty at = 0        -> 0
-      | _ when count_ready b e node count width -> ty
-      | _                                       -> 0
-  )
+let shift_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e node left word ty -> match count_ready b e node left word with
+    | true  -> ty
+    | false -> 0
 
 // Whether a count is a numeral that fits or an integer or a fin that is left to the
 // prover, or a verdict.
 let count_ready : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e node count width -> match numeral_node b (unwrapped b count) with
+  | b e node left word -> (
+    let count := next_sibling b left;
+    let width := integer_form e word % integer_signed;
+    match numeral_node b (unwrapped b count) with
       | true  -> count_fits b e count width
       | false -> (
         let ty     := resolve e (lent_operand b e count use_consume);
         let counts := match type_kind e ty = type_fin with
           | true  -> true
           | false -> integer_type e ty;
-        match true with
+        match ty with
           | _ when elaborate_failed e -> false
           | _ when counts -> (
             let _ := count_ahead b e count ty width
@@ -111,6 +102,7 @@ let count_ready : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
           | _ when is_lanes e ty -> 0 < reject_rule e rule_type (inner_start b count)
           | _ -> 0 < unsupported e missing_expression (inner_start b count)
       )
+  )
 
 // No proof can follow for a name that may hold any value of a type which has the width
 // too, see prove_bounds.
