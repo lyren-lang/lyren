@@ -57,11 +57,13 @@ groups. Malformed reports and tool failures still fail the task.
 
 A rule can [import](../build/packages.md#one-file) from the members of the
 workspace. [tabs.lyr](../build/tests/rules/tabs.lyr) reports every TAB byte. One
-that is not for all files looks at the path first, as the three rules of this
+that is not for all files looks at the path first, as the rules of this
 repository do: the [line rule](../../.x/lint/core/lines.lyr) reports L7, the
 [width rule](../../.x/lint/core/code_width.lyr) L8 and the
-[order rule](../../.x/lint/core/order.lyr) L9. The tasks `lint_file_length`,
-`lint_code_width` and `lint_file_order` run under `lyr run check`. Try a rule
+[order rule](../../.x/lint/core/order.lyr) L9. The
+[style rule](../../.x/lint/core/style.lyr) reports L10 and L11. The tasks
+`lint_file_length`, `lint_code_width`, `lint_file_order` and `lint_style`
+run under `lyr run check`. Try a rule
 on one file like this:
 
 ~~~console
@@ -262,6 +264,49 @@ stay as well: each explains a name before it uses it.
 
 The [tooling suite](../../tests/compiler/tooling/layout.lyr) runs the rule on
 [one file](../../tests/tooling/order.input) with each of these cases.
+
+### Conditions and numbers in this repository
+
+Run `./x lint_style` alone or as part of `./x check`. The rule reports the first
+occurrence of each kind in each `.lyr` file up to the L5 size limit. A file with
+both findings gets L10 first. It uses the [order rule's reader](#file-order-in-this-repository)
+for comments, quoted text and interpolation. Locations count bytes from one,
+with each LF starting a line.
+
+**L10** prohibits branching on constant `true`. Put ordered conditions on
+[function clauses](../.x/spec/06-guards.md) or match the value being inspected.
+For a local Boolean condition, match its result and handle both values. In S0,
+keep each read after the check that permits it. See the
+[directive and multiline scans](lint.lyr). The rule checks the complete
+`match true with` token sequence, allowing comments, line breaks and one
+pair of parentheses around the subject. A longer Boolean expression is distinct.
+
+L10 blocks new roots, `lyren/lint/` and `.x/lint/`. In directories still
+[being converted](../../.x/lint/core/conditions.lyr) it warns. Move each
+directory to the blocking set when its last occurrence is gone.
+
+**L11** warns about unnamed numeric literals, including patterns, bounds,
+offsets and call arguments. Give the value a name that explains its purpose.
+Use a sum when the numbers distinguish cases. For example, `let capacity := 64`
+names the value, while the coefficient of `let bytes := 64 * rows` still needs
+a name. The check works on tokens and cannot infer intent from a type.
+
+- Plain `0` and `1`, digits in names and tuple projections are exempt.
+  The upper end of `0..32` is a number. A fraction starts at its integral part.
+- A literal directly after `:=` and followed by a line end, comment, comma,
+  semicolon, closing parenthesis or end of source is a named value or field.
+- Test expectations and exact inputs keep their bytes. L11 skips a `tests/`
+  component, `spec.lyr`, `*_spec.lyr`, `.x/` test programs named `check_*.lyr`,
+  `qy/error/cases/` and `site/guide/examples/`. L10 still checks these sources.
+
+Run `lyr exec --dialect full .x/lint/core/check_conditions.lyr` to replay
+[token and path boundaries](../../.x/lint/core/check_conditions.lyr).
+Inspect one file through the same rule with its repository path.
+
+~~~console
+{ printf 'lyren/lint/lint.lyr\0'; cat lyren/lint/lint.lyr; printf '\0'; } |
+  lyr exec --native .x/lint/core/style.lyr
+~~~
 
 ### Width feedback
 

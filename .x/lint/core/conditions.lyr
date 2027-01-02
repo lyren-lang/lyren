@@ -1,0 +1,184 @@
+// The order rule and these checks read the same masked source. A missing
+// finding has the offset just past the last byte. Offset zero is valid.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  mem.(ref),
+  num.(u8, u32),
+  text.(str),
+)
+let env.paths.(prefix)
+let env.tokens.(token, is_word, path_suffix)
+let env.std.text.rules.substrings.(first, found, missing, is_at, is_slice, last)
+
+// New roots start clean. Remove each legacy prefix as its last child
+// migrates. A completed child can already enforce the rule.
+let {pub} migrated : ref (slice u8) -> bool :=
+  | name -> (
+    let n := slice.len name;
+    match prefix name n (str.bytes "lyren/") with
+      | true  -> prefix name n (str.bytes "lyren/lint/")
+      | false -> match prefix name n (str.bytes ".x/") with
+        | true  -> prefix name n (str.bytes ".x/lint/")
+        | false ->
+          ¬prefix name n (str.bytes "tests/")
+            ∧ ¬prefix name n (str.bytes "coda/")
+            ∧ ¬prefix name n (str.bytes "qy/")
+            ∧ ¬prefix name n (str.bytes "site/")
+            ∧ ¬prefix name n (str.bytes "tono/")
+  )
+
+let {pub} check_numbers : ref (slice u8) -> bool :=
+  | name -> (
+    let n    := slice.len name;
+    let base := match last (str.bytes "/") name with
+      | found at -> at + 1
+      | missing  -> 0;
+    match first (str.bytes "/tests/") name with
+      | found _ -> false
+      | missing ->
+        ¬prefix name n (str.bytes "tests/")
+          ∧ ¬prefix name n (str.bytes "qy/error/cases/")
+          ∧ ¬prefix name n (str.bytes "site/guide/examples/")
+          ∧ ¬(prefix name n (str.bytes ".x/") ∧ is_at (str.bytes "check_") name base)
+          ∧ ¬is_slice (str.bytes "spec.lyr") name base n
+          ∧ ¬path_suffix name n (str.bytes "_spec.lyr")
+  )
+
+let {pub} findings : ref (slice u8) -> bool -> (u32, u32) :=
+  | data numbers -> (
+    let end  := slice.len data;
+    let mark := str.bytes "\u{feff}";
+    let at   := match is_at mark data 0 with
+      | true  -> slice.len mark
+      | false -> 0;
+    search end data at end end numbers
+  )
+
+// A run of legacy code can have hundreds of findings. Show the first
+// place to fix for each rule, even when one precedes every use of the other.
+let search : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
+  | left data at subject number numbers when 0 < left ∧ at < slice.len data -> (
+    let end := slice.len data;
+    let (kind, start, stop) := token data at end;
+    let branch := match kind with
+      | _
+        when decide_bool (subject = end)
+          ∧ is_word kind
+          ∧ is_slice (str.bytes "match") data start stop
+          ∧ constant_match data stop -> start
+      | _ -> subject;
+    let value := match kind with
+      | _
+        when numbers
+          ∧ decide_bool (number = end)
+          ∧ is_word kind
+          ∧ unexplained data start stop -> start
+      | _ -> number;
+    match branch < end ∧ (¬numbers ∨ value < end) with
+      | true  -> (branch, value)
+      | false -> search (left - 1) data stop branch value numbers
+  )
+  | _ _ _ subject number _ -> (subject, number)
+
+// Require the whole subject. In particular, true followed by a Boolean
+// operator or a comma is only the beginning of the expression.
+let constant_match : ref (slice u8) -> u32 -> bool :=
+  | data at -> (
+    let end := slice.len data;
+    let (_, start, stop) := token data at end;
+    match is_slice (str.bytes "(") data start stop with
+      | false -> is_slice (str.bytes "true") data start stop ∧ with_after data stop
+      | true  -> (
+        let (_, value, past) := token data stop end;
+        let (_, close, next) := token data past end;
+        is_slice (str.bytes "true") data value past
+          ∧ is_slice (str.bytes ")") data close next
+          ∧ with_after data next
+      )
+  )
+
+let with_after : ref (slice u8) -> u32 -> bool :=
+  | data at -> (
+    let (_, start, stop) := token data at (slice.len data);
+    is_slice (str.bytes "with") data start stop
+  )
+
+let dot  := 46
+
+let zero := 48
+
+let one  := 49
+
+let nine := 57
+
+// A tuple projection is not a literal. The upper endpoint in a..b is.
+// Count a fractional literal once, at the start of the integral part.
+let unexplained : ref (slice u8) -> u32 -> u32 -> bool :=
+  | data start stop when start < slice.len data ∧ digit data[start] -> (
+    let first   := u32 data[start];
+    let trivial := decide_bool ((stop = start + 1) ∧ ((first = zero) ∨ (first = one)));
+    ¬projection data start
+      ∧ (¬trivial ∨ fraction data stop)
+      ∧ ¬named data (before data start) stop
+  )
+  | _ _ _ -> false
+
+let digit : u8 -> bool :=
+  | x -> zero ≤ u32 x ∧ u32 x ≤ nine
+
+let projection : ref (slice u8) -> u32 -> bool :=
+  | data start when 0 < start ∧ start ≤ slice.len data -> (
+    let prev := start - 1;
+    decide_bool (u32 data[prev] = dot) ∧ ¬another_dot data prev
+  )
+  | _ _ -> false
+
+let another_dot : ref (slice u8) -> u32 -> bool :=
+  | data at when 0 < at ∧ at ≤ slice.len data -> decide_bool (u32 data[at - 1] = dot)
+  | _ _ -> false
+
+let fraction : ref (slice u8) -> u32 -> bool :=
+  | data stop when stop < slice.len data ∧ stop + 1 < slice.len data ->
+    decide_bool (u32 data[stop] = dot) ∧ digit data[stop + 1]
+  | _ _ -> false
+
+let space := 32
+
+let before : ref (slice u8) -> u32 -> u32 :=
+  | data at when 0 < at ∧ at ≤ slice.len data ∧ u32 data[at - 1] ≤ space ->
+    before data (at - 1)
+  | _ at -> at
+
+// A binding names the whole initializer. In "let x := 64 * y" the
+// coefficient still needs a name, as does a number after an arrow.
+let named : ref (slice u8) -> u32 -> u32 -> bool :=
+  | data at stop -> (
+    let assign := str.bytes ":=";
+    let width  := slice.len assign;
+    width ≤ at ∧ is_at assign data (at - width) ∧ ends_number data stop
+  )
+
+let ends_number : ref (slice u8) -> u32 -> bool :=
+  | data stop when fraction data stop -> (
+    let (_, _, end) := token data (stop + 1) (slice.len data);
+    ends_value data end
+  )
+  | data stop -> ends_value data stop
+
+let tab := 9
+
+let ends_value : ref (slice u8) -> u32 -> bool :=
+  | data at when at < slice.len data -> (
+    let x := u32 data[at];
+    match x with
+      | _ when x = tab   -> ends_value data (at + 1)
+      | _ when x = space -> ends_value data (at + 1)
+      | _ ->
+        x < space
+          ∨ is_at (str.bytes ";") data at
+          ∨ is_at (str.bytes ",") data at
+          ∨ is_at (str.bytes ")") data at
+          ∨ is_at (str.bytes "//") data at
+  )
+  | _ _ -> true
