@@ -220,10 +220,12 @@ both orders of the [coefficient difference](../../../../coda/graph/shorter.md#co
 The [comparison chains](../../../../coda/graph/chains.lyr) in `line` also
 combine the two ways out of [literal](modules/either.coda) as an unsigned
 test of the distance from 7. The result is zero only at 7. Where the two
-comparisons have different signs or inputs, both results are kept and
-joined with a bitwise OR. The same rule applies to `nonzero` in
-[signed_bounds](modules/signed_bounds.coda) and the guard in `bypassed`
-after `ranges` in [later_tests](modules/later_tests.coda).
+comparisons have different signs or inputs, both tests stay, as in
+[guard_chains](modules/guard_chains.coda). Later passes read a bound from
+each of them, and a bitwise OR of the two results would hide both. The
+same rule applies to `nonzero` in [signed_bounds](modules/signed_bounds.coda)
+and the guard in `bypassed` after `ranges` in
+[later_tests](modules/later_tests.coda).
 
 In [floats.txt](floats.txt), `scale_four` adds `2 × √9 / 2` four times (`/-0` -> `-Inf`,
 `0/0` -> canonical NaN); in `checked`, `-1` traps after 2 units, `2^32` spends 5 units,
