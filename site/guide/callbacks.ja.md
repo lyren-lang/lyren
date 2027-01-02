@@ -66,8 +66,6 @@ let main :=
     four + nothing
 ```
 
-各段の先頭に `|>` を書きます．上の例で `or 0` の前を改行だけにすると，`or` と `0` は `map` の引数になります．
-
 [パイプラインの規則](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/rules.md)では，左から来た値を最後の引数に入れます．最初の受け渡しを普通の呼び出しに直すと `map grow (some 4)` です．その結果を次に渡すと `or 0 (some 41)` になります．`map (some 4) grow` と書くと，関数を渡す位置に `option` が来てしまいます．
 
 下のパイプラインも追ってみましょう．こちらでは一度も `grow` を呼ばず，既定値の 7 を取り出します．`four` と `nothing` という名前からは意外に思えるかもしれませんが，足し算の時点で入っている数は 41 と 7 です．
