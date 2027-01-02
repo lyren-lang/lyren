@@ -14,6 +14,7 @@ let env.package.dependent.monomials.(
 )
 let env.package.dependent.products.(prepended, without_factor)
 let env.package.dependent.substitution.(convertible, opened)
+let env.package.dependent.syntax.(compare_nat)
 let env.package.dependent.terms.(fresh)
 
 // Consume each occurrence once, independent of factor order.
@@ -70,45 +71,56 @@ let restore_terms : bytes -> u32 -> u32 -> u32 -> u32 :=
       restore_terms b env (third b links) next
     )
 
-// Every left product consumes one right slot. Check this before naming
-// factors, even when there is no room for an index or a shorter sum.
+// Check the counts and constants before naming any factors, even when
+// there is no room for an index or a shorter sum.
 let {super} compare_calls : bytes -> u32 -> u32 -> u32 -> bool :=
   | b x y bound -> (
-    let (m, n) := term_counts b x y;
-    match bound with
-      | _ when n < m -> false
-      | 1 when m < n -> false
-      | _ when can_name b m n -> (
-        let start := load32 b 20;
-        let (xs, ys) := indexed_sums b x y m n false;
-        let answer := match xs with
-          | _ when arena.failed b -> false
-          | 0 -> false
-          | _ -> compare_variables b xs ys bound m n;
-        let _ := release_scratch b start;
-        match xs with
-          | 0 -> by_search b x y bound
-          | _ -> answer
-      )
-      | _                     -> by_search b x y bound
+    let (m, n, room) := named_sizes b x y;
+    match incompatible b x y bound m n with
+      | true  -> false
+      | false -> match room with
+        | false -> by_search b x y bound
+        | true  -> (
+          let start := load32 b 20;
+          let (xs, ys) := indexed_sums b x y m n false;
+          let answer := match xs with
+            | _ when arena.failed b -> false
+            | 0 -> false
+            | _ -> compare_variables b xs ys bound n;
+          let _ := release_scratch b start;
+          match xs with
+            | 0 -> by_search b x y bound
+            | _ -> answer
+        )
   )
 
-// A damaged link on either side leaves both counts unknown.
-let term_counts : bytes -> u32 -> u32 -> (u32, u32) :=
+// Two zeroes denote unknown lengths. Walk to the constants only after
+// checking both chains. Naming factors cannot change their constants.
+let {super} incompatible : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x y bound m n -> match bound with
+    | _ when m = 0 -> false
+    | _ when n < m -> true
+    | 1 when m < n -> true
+    | _            -> bound < 1 + compare_nat b (constant b x) (constant b y) 0
+
+// Report both counts and whether to name the factors. A damaged link
+// on either side leaves both counts unknown. Otherwise keep the counts
+// even below the threshold or without room for the links and output.
+let {super} named_sizes : bytes -> u32 -> u32 -> (u32, u32, bool) :=
   | b x y -> (
     let (m, _) := dimensions b x 0 1;
     let (n, _) := dimensions b y 0 1;
     match m with
-      | 0            -> (0, 0)
-      | _ when n = 0 -> (0, 0)
-      | _            -> (m, n)
+      | 0            -> (0, 0, false)
+      | _ when n = 0 -> (0, 0, false)
+      | _ -> (
+        let room := match true with
+          | _ when m + n < 12 -> false
+          | _ when key_limit b m n < load32 b 20 + 20 * (m + n) -> false
+          | _                                                   -> true;
+        (m, n, room)
+      )
   )
-
-let can_name : bytes -> u32 -> u32 -> bool :=
-  | b m n -> match true with
-    | _ when m + n < 12 -> false
-    | _ when key_limit b m n < load32 b 20 + 20 * (m + n) -> false
-    | _                                                   -> true
 
 // Each private sum cell reuses its coefficient. Reserve one record
 // per term, two per final numeral and the comparison slots.
@@ -171,11 +183,11 @@ let sum_links : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
 // private link holds the product used to probe the table.
 let {super} match_calls : bytes -> u32 -> u32 -> u32 :=
   | b x y -> (
-    let (m, n) := named_sizes b x y;
+    let (m, n, room) := named_sizes b x y;
     match n with
       | _ when n < 4 -> 0
       | _ when arena.blocks b < load32 b 20 + 80 * (m + n + 1) -> 0
-      | _ -> (
+      | _ when room -> (
         let base  := load32 b 20;
         let left  := reversed b x 0;
         let both  := reversed b y left;
@@ -190,15 +202,7 @@ let {super} match_calls : bytes -> u32 -> u32 -> u32 :=
             links
           )
       )
-  )
-
-// Reserve the links and the output before naming any factors.
-let {super} named_sizes : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b x y -> (
-    let (m, n) := term_counts b x y;
-    match can_name b m n with
-      | true  -> (m, n)
-      | false -> (0, 0)
+      | _           -> 0
   )
 
 // Check space for one product at a time. A factor can need a key,
