@@ -12,7 +12,9 @@ Join sources in order with [join.sh](../../.x/join.sh) and append [main.lyr](mai
 6. [kinds.lyr](kinds.lyr), [expressions.lyr](expressions.lyr), [groups.lyr](groups.lyr), [clauses.lyr](clauses.lyr), [loops.lyr](loops.lyr): node kinds/builders/budgets, operands, groups, effect rows, clauses, matches, loops, declarations.
 7. [output.lyr](output.lyr), [observe.lyr](observe.lyr) (optional; S-expression printer), [layout.lyr](layout.lyr), [writer.lyr](writer.lyr), [declarations.lyr](declarations.lyr) (preserves unparsed decls). [reread.lyr](reread.md) maintains trees across edits.
 
-[One clause without its bar](../.x/spec/05-bars.md#one-clause-without-its-bar) describes where an arrow starts a clause in a value.
+Every clause starts with a bar, including a single callback or match arm.
+[Missing bars](missing_bars.lyr) leave a zero-width error at the first pattern.
+Only recovery builds such a list. Arrows in types keep their ordinary meaning.
 
 Standalone arena-only readers: [text.lyr](text.lyr) (string [contents](#literal-contents)), [fragments.lyr](fragments.lyr) (text between holes), [origins.lyr](origins.lyr) (byte origins), [integers.lyr](integers.lyr) (integer values), [numerals.lyr](numerals.lyr) ([IEEE bits](numerals.md#ieee-bits)), [decimal.lyr](decimal.lyr) (fixed-decimal coefficients).
 
@@ -41,7 +43,7 @@ scope       = "{" name {"." name} "}"
 selection   = name ("." (name | number | group))+
 signature   = expression             -- rows after /, rule 18
 expression  = clauses | arrow
-clauses     = clause+ | atom+ "->" body  -- one alone, where lone.lyr allows it
+clauses     = clause+
 clause      = "|" atom* [":" result] ["when" slot] "->" body
 slot        = infix                  -- | is infix, -> ends slot
 result      = infix                  -- bare | or -> ends it, rows too

@@ -139,7 +139,10 @@ filter](../elaborate/README.md#recursive-groups) (e.g. `N31` for `let {friends}`
 LSP, missing `)`/`]`/`}` attach `relatedInformation` pointing back to the opener when
 client capability is enabled and document URI `<= 4,096` bytes.
 
-N7 also reports the missing bar of a clause that needs one.
+N7 marks the start of a [clause missing its bar](../.x/spec/05-bars.md#leading-clause-bars),
+even in a function, callback or match with just one clause. The `Insert |` action adds
+the bar and a space before the first pattern. A declaration like `let step := u32 -> u32`
+can also mean a type alias, so the diagnostic shows where to add `: type`.
 
 ### Types that a pattern leaves out
 
@@ -181,7 +184,7 @@ types (`| (n : nat) : n = n -> refl`) resolve to clause inputs.
     to 4,096; [s0_folds.lyr](s0_folds.lyr) for S0), `selectionRange` (up to 64
     positions, growing through enclosing nodes; skips stray `:` in `:b`).
   - `codeAction` (filtered by [`context.only`](pattern_types.md#choosing-code-actions),
-    up to 64 fixes): inserts missing `->`, `:=`, `,`, `;`, closers (`])`); fixes
+    up to 64 fixes): inserts missing `|`, `->`, `:=`, `,`, `;`, closers (`])`); fixes
     mismatched closers, `=` -> `:=`, step `,` -> `;` (`N13`), lone closers/trailing `;`,
     prefix quantities (`(0 x : a)` -> `(x @ 0 : a)`); string fixes (double `\`, `\uXXXX`
     -> `\u{XXXX}`, char `'\q'` -> `'q'`, close hole `}`, `"""abc"""` -> `"abc"`);

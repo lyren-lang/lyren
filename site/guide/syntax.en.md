@@ -1,6 +1,6 @@
 # Syntax and clauses
 
-The bar `|` introduces a possible value in a sum, a clause in a function and an arm in a match. The declaration around the line decides which of these it is.
+The bar `|` introduces a possible value in a sum, a clause in a function and an arm in a match. The declaration around the line decides which of these it is. Write the bar even when a function has only one clause or a match has only one arm.
 
 ## Declarations and signatures {#declarations}
 

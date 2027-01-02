@@ -301,6 +301,10 @@ is unchanged.
 
 ### Clause inputs
 
+The formatter keeps the [leading bar](../.x/spec/05-bars.md) on every
+clause, including a single match arm or callback. Only a clause introduces
+a body at its arrow. Arrows in a grouped type follow the [width rules](width.md).
+
 Per [canonical input spelling](../.x/spec/04-typed-clauses.md#canonical-input-spelling),
 redundant parentheses around a single bare name are dropped in clause inputs, match
 arms, callbacks, product components/annotations/labeled values inside inputs, and

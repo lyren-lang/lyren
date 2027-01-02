@@ -15,7 +15,7 @@ let id_path : ∀ (n : nat) -> path (id n) n := | n -> refl
 
 Every definition binds one expression; clauses are first-class values. Plain bindings evaluate once, while nullary clauses `| -> e` delay evaluation until each call (preserving value restriction, usage, and effect checks from [elaboration](09-types.md)). A `:` inside a binder checks that input; a `:` after the last binder checks **every** branch's result (parenthesize arrow result types). Names resolve lexically (the explicit checker requires declared binders; Lyren inserts [eligible signature binders](10-elaboration.md#which-names-can-be-omitted)).
 
-[One clause without its bar](05-bars.md#one-clause-without-its-bar) describes where an arrow starts a clause in a value.
+Even a nullary clause keeps its [leading bar](05-bars.md#leading-clause-bars).
 
 Clauses open fresh scopes with left-to-right dependent checking (`n` is in scope for `xs : array u8 n` and the result). `id_path` checks by kernel conversion (`id n` reduces to `n` in the total fragment; runtime equality provides no proof). Indent bars one level below the binding and [align related lines](02-language.md#source-and-formatting); whitespace never selects a parse ([clause boundaries](05-bars.md)).
 
@@ -209,7 +209,9 @@ let id : (u : level) -> (a : type u) -> a -> a :=
 
 let number   := convert (u32 42)
 
-let selected := id 0 (bool -> u32) convert
+let flag_to_word : type 0 := bool -> u32
+
+let selected := id 0 flag_to_word convert
 
 let flag     := selected false
 ```

@@ -1,28 +1,15 @@
-// One clause without its bar. The first bar of a list may go if the list has one clause:
-//
-//   let inc : u32 -> u32 := n -> n + 1
-//   xs |> list.map (x -> x + 1)
-//   match split 47 with (tens, ones) -> ones * 10 + tens
-//
-// So an arrow behind a row of patterns starts the body of a clause where a value stands:
-// behind a :=, in parentheses and behind the with of a list. Everywhere else it is the
-// arrow of a function type: behind a colon, in braces and brackets, in the head of a
-// clause, behind the arrow of a clause and in a value that says it is a type. An arrow
-// behind a quantifier or behind braces alone is that of a type in each place.
-//
-// The tree is the one that the bar gives, and the list has the detail lone_list. A second
-// clause needs all bars, so the bar behind a lone clause goes to a list around it.
-//
-// The first part of this file tells blocks.lyr where an arrow has a body behind it. The
-// second part reads the clause for the parser.
+// Recover a missing clause bar only where a pattern row can introduce a value.
+// Keep the would-be body together for the diagnostic, even across a line break.
+// In a type, the arrow continues its type instead. On a speculative parse, restore
+// the repair count along with the cursor before rereading the operands as types.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
 // What an arrow would be at the next token of an entry, in the byte of its head. Without
-// a mark it is no body of a lone clause and says nothing of the groups inside.
+// a mark it is no body of a possible clause and says nothing of the groups inside.
 //
-//   mark_row    behind the patterns of a lone clause
+//   mark_row    behind the patterns of a possible clause
 //   mark_type   in a type, up to the next := or the end of the element
 //   mark_value  in the value of this step, which is a type
 //   mark_types  in each step, since the entry stands in a type
@@ -149,8 +136,8 @@ let depth_before : u32 -> u32 -> u32 :=
     | 123 -> depth - 1
     | _   -> depth
 
-// Whether the arrow behind token i has a body behind it, as that of a lone clause.
-let block_lone : bytes -> bool :=
+// Whether the arrow behind token i has a body behind it, as that of a possible clause.
+let block_row_body : bytes -> bool :=
   | b -> opposite (braces_alone b (token_count b - 1))
 
 let braces_alone : bytes -> u32 -> bool :=
@@ -173,9 +160,6 @@ let block_other : bytes -> u32 -> u32 -> u32 :=
     | 46 -> 0
     | _ when block_expects_row b entry -> block_expect b entry expect_none
     | _                                -> 0
-
-// The detail of a clause list whose clause has no bar.
-let lone_list := 1
 
 // What an arrow means to the parser. This register of blocks.lyr is free by then.
 let type_place : u32 := block_armed
@@ -219,8 +203,8 @@ let parse_type_arrow : bytes -> u32 -> (u32, u32, u32, u32, u32) -> u32 -> u32 :
     leave_types b around arrow
   )
 
-// Only a group or an application can hold a clause without its bar. The state of a left
-// side that the caller had read before is that of the arrow.
+// An apparent missing bar inside the left operand may be part of a type.
+// Reread the group or application in type context before reporting any repair.
 let arrow_input : bytes -> u32 -> (u32, u32, u32, u32, u32) -> u32 -> u32 :=
   | b mode before left -> (
     let (token, _, _, _, _) := before;
@@ -248,7 +232,7 @@ let value_mode : bytes -> u32 :=
     | true  -> mode_arrows
     | false -> mode_value
 
-let reads_clauses : u32 -> bool :=
+let recovers_bars : u32 -> bool :=
   | mode -> mode / 16 % 2 = 1
 
 // The value of a binding, which is a type if its signature says so.
@@ -290,9 +274,9 @@ let holds_clause : bytes -> u32 -> bool :=
     | 12 -> true
     | _  -> false
 
-// Whether an arrow at the cursor starts the body of a lone clause behind this row.
-let starts_lone : bytes -> u32 -> u32 -> bool :=
-  | b mode left -> match reads_clauses mode with
+// Whether an arrow at the cursor starts the body of a possible clause behind this row.
+let missing_row_bar : bytes -> u32 -> u32 -> bool :=
+  | b mode left -> match recovers_bars mode with
     | false -> false
     | true  -> match node_kind b left with
       | 7 -> all_patterns b (first_child b left) false
@@ -340,7 +324,7 @@ let path_pattern : bytes -> u32 -> bool :=
     | _ when node_kind b node = tree_select -> path_pattern b (first_child b node)
     | _                                     -> false
 
-let parse_lone : bytes -> u32 -> u32 -> u32 :=
+let recover_row : bytes -> u32 -> u32 -> u32 :=
   | b mode left -> (
     let start := node_start b left;
     let row   := match node_kind b left with
@@ -349,12 +333,12 @@ let parse_lone : bytes -> u32 -> u32 -> u32 :=
         left
       )
       | _ -> adopt b (new_node b tree_patterns 0 start (node_end b left)) left;
-    lone_clause b mode start row
+    recover_clause b mode start row
   )
 
 // The clause behind a with that has no bar. Without an arrow, as in f with h (x), nothing
 // starts an arm, and the row stays for whoever reads on.
-let parse_lone_arm : bytes -> u32 -> u32 :=
+let recover_arm : bytes -> u32 -> u32 :=
   | b mode -> match enter b (cursor_start b) with
     | no_deeper -> 0
     | entered   -> (
@@ -362,7 +346,7 @@ let parse_lone_arm : bytes -> u32 -> u32 :=
       let start  := cursor_start b;
       let row    := parse_header b;
       let arms   := match header_follows b (cursor_kind b) with
-        | true  -> lone_clause b mode start row
+        | true  -> recover_clause b mode start row
         | false -> (
           let _ := parse_resume b before;
           parse_missing b missing_arms
@@ -370,25 +354,17 @@ let parse_lone_arm : bytes -> u32 -> u32 :=
       leave b arms
     )
 
-// A guard and a result type need the bar, and so does a second clause. A bar that a list
-// around this one takes is none.
-let lone_clause : bytes -> u32 -> u32 -> u32 -> u32 :=
+// Recover the whole list so an insert before the first pattern repairs it.
+// An enclosing list still owns its own bars.
+let recover_clause : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b mode start row -> (
     let result := parse_result b;
-    let guard  := cursor_kind b = token_when;
     let first  := parse_clause_rest b start row result;
-    let more   := match cursor_kind b with
-      | 124 -> opposite (stops_at_bar mode)
-      | _   -> false;
-    let _ := match more with
-      | true  -> parse_more_clauses b first
-      | false -> first;
-    let child := match true with
-      | _ when more       -> lacking_bar b start first
-      | _ when guard      -> lacking_bar b start first
-      | _ when 0 < result -> lacking_bar b start first
-      | _                 -> first;
-    adopt b (new_node b tree_clauses lone_list start (cursor_after b)) child
+    let _      := match cursor_kind b with
+      | 124 when opposite (stops_at_bar mode) -> parse_more_clauses b first
+      | _                                     -> first;
+    let child := lacking_bar b start first;
+    adopt b (new_node b tree_clauses 0 start (cursor_after b)) child
   )
 
 let lacking_bar : bytes -> u32 -> u32 -> u32 :=

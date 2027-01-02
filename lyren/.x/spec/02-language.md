@@ -25,8 +25,7 @@ let read :=
 ```
 
 Anonymous functions, named functions, matches, and callbacks all use `| patterns -> body` (`| -> body` for zero patterns; patterns in application order; comma forms one product argument). Sum constructors are alternatives, not executable arms. At clause depth a bare `|` starts a sibling; parenthesize infix bitwise OR as `| n -> (n | 1)` ([clause boundaries](05-bars.md)).
-
-[One clause without its bar](05-bars.md#one-clause-without-its-bar) describes where an arrow starts a clause in a value.
+The [leading bar](05-bars.md#leading-clause-bars) is required even for a single clause.
 
 ## Declarations and scope
 

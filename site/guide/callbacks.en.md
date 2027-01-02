@@ -14,7 +14,7 @@ let main :=
     let grow := compose (| (n : u32) -> n + 1) (| (n : u32) -> n * 10)
 ```
 
-Each pair of outer parentheses encloses a function written as a single clause. The inner parentheses give its input a name and a type. Read the two functions separately with 4 in place of `n`. The first would give 5 and the second would give 40. Neither receives 4 on this line. Both are arguments to `compose`.
+Each pair of outer parentheses encloses a function. Its single clause must start with `|`. The inner parentheses give its input a name and a type. Read the two functions separately with 4 in place of `n`. The first would give 5 and the second would give 40. Neither receives 4 on this line. Both are arguments to `compose`.
 
 ## Find the function that runs first {#compose}
 

@@ -42,10 +42,9 @@ A fifth run reads [scopes.txt](scopes.txt), whose handlers have their
 The sources marked `broken` have a handler with no deeper line below it. Each keeps
 `(missing body)` behind the handler, and the next line is a step of its own.
 
-A run of its own reads [lone.txt](lone.txt), whose sources have
-[one clause without its bar](../../../lyren/.x/spec/05-bars.md#one-clause-without-its-bar).
-Each stands beside the same source with the bar and gives its tree. The sources marked
-`read` keep the arrow of a type, and those marked `broken` need the bar.
+[lone.txt](lone.txt) checks [leading clause bars](../../../lyren/.x/spec/05-bars.md#leading-clause-bars).
+Even a single clause with no bar must recover at the first pattern. Check that
+its body and siblings survive. The controls keep the arrows of types intact.
 
 The `b` mode of [drawn.lyr](drawn.lyr) draws 120 programs and writes each twice
 from the same draws, once with signs and once with columns, comments and line

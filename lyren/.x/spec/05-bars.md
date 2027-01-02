@@ -59,53 +59,37 @@ let select :=
     | none   -> 0
 ```
 
-## One clause without its bar
+## Leading clause bars
 
-A list of one clause can leave out its bar:
+Every clause starts with `|`, including the only clause of a function, a callback
+or a match. The bar comes before the first pattern, or immediately before `->`
+for a nullary clause.
 
 ```lyren
 let env.core.(num.(u32), option.(option))
 let env.std.option.(map)
 
 let inc : u32 -> u32 :=
-  n -> n + 1
+  | n -> n + 1
 
 let doubled : option u32 -> option u32 :=
-  x -> map (n -> n * 2) x
+  | x -> map (| n -> n * 2) x
 
 let sum : (u32, u32) -> u32 :=
-  pair -> match pair with
-    (a, b) -> a + b
+  | pair -> match pair with
+    | (a, b) -> a + b
 ```
 
-It is another spelling of the same list. The tree, the types and the machine code are
-those of the clause with its bar.
+In a value after `:=`, in parentheses or after `with`, a row of patterns
+followed by `->` alone cannot introduce a clause. Report a missing bar at
+the start of the first pattern and suggest inserting `| ` there. For example,
+change `let id := x -> x` to `let id := | x -> x`. The names in scope have
+no bearing on this decision.
 
-1. The bar can go where a value stands: behind a `:=`, in parentheses and behind the
-   `with` of a list. There an arrow behind a row of patterns starts the body of a clause.
-   The row is what the head of a clause can be, `x`, `(a, b)` or `some x`, without a
-   result type and without a guard. `| -> body` has no row and keeps its bar. No pattern
-   has an arrow, so `(u32 -> u32) -> u32` is a type.
-2. Everywhere else an arrow is that of a function type: behind a colon, in braces and
-   brackets, in the head of a clause, behind the arrow of a clause and in a value whose
-   signature ends in `type`. So `| a -> a -> a` still gives the type `a -> a`. Both sides
-   of such an arrow are types, also in parentheses, as in
-   `| a -> ∀ {e : effect} -> (a -> a / e) -> a`.
-3. In parentheses a type says what it is. Write `new (u32 -> u32 : type)`, and
-   `let step : type := u32 -> u32` for an alias.
-4. An arrow behind a quantifier or behind braces alone is that of a type in each place, as
-   in `{a : type} -> a -> a`.
-5. A second clause needs the bars of all. A bar behind a clause without one belongs to a
-   list around it, and if there is none, the first clause lacks its bar. Such a list is an
-   error and never an operator in the body.
-6. No name of a clause without a bar is that of a type that can be seen there. So
-   `let step := u32 -> u32` is an error, which shows the alias with its `: type`. The
-   rule holds for an arm of a `match` too, and for the type parameters of a function:
-   in the body of one with `{item : type}`, `item -> item` needs its bar or another name.
-
-A clause without its bar opens a [block](03-syntax.md#layout-of-sequences) as any other one.
-S0 and the explicit dependent dialect need the bar of every clause, so there
-`(bool -> u32)` is always a type.
+A function type has no clause bar. In a signature, `u32 -> u32` describes
+a type. In a value position, mark the type explicitly. For example,
+write `let step : type := u32 -> u32` to name it. An arrow in a clause
+body can still form a type, as in `| a -> a -> a`.
 
 ## Editor contract
 
@@ -117,10 +101,11 @@ at a sibling bar, enclosing delimiter, semicolon or declaration boundary.
 Never consume a complete next declaration to repair an earlier arm.
 Inside a grouped infix expression keep an unfinished right operand local.
 
-The formatter must preserve grouping needed for the same tree, including
-around an inner match before outer siblings. Indent sibling bars one level
-under their owner. Formatting, changing line endings and renaming operands
-must preserve association. A recovered tree never counts as acceptance.
+The formatter prints the leading bar of every clause. It preserves grouping
+needed for the same tree, including around an inner match before outer
+siblings. Indent sibling bars one level under their owner. Formatting,
+changing line endings and renaming operands must preserve association.
+A recovered tree never counts as acceptance.
 
 The [parser suite](../../../tests/compiler/syntax/) replays the syntax cases of
 [infix bars](../tests/syntax/bars/infix.lyr), [clause bars](../tests/syntax/bars/clauses.lyr)

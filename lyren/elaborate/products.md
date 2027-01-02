@@ -77,9 +77,10 @@ all its arguments are types. `meter (u32 3)` has a value there and stays a call.
 holds itself through such a name, as `node (u32, forest)` with `let forest := list tree`, is
 unsupported recursion, so write `list tree` there. A block has no names for types. See
 [TYP.IDENT.065–086](../.x/tests/types/identity/applied_names.lyr). A part can be a
-function type, an applied type or another such name. An arrow in a value
-[starts a function](../.x/spec/05-bars.md#one-clause-without-its-bar), so a product with a
-function type says what it is, as in `let step : type := (u32 -> u32, option pair)`. See
+function type, an applied type or another such name. Give a product that contains a
+function type a [type annotation](../.x/spec/05-bars.md#leading-clause-bars), as in
+`let step : type := (u32 -> u32, option pair)`. A function value in a product starts
+with a bar, as in `(| n -> n * 10, some (4, 2))`. See
 [TYP.PROD.260 to 269](../.x/tests/types/products/aliases.lyr).
 
 ## Expected numbers
