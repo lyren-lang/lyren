@@ -252,6 +252,8 @@ The table for AVX2 takes this module, too.
 In [pairs_over_call](../graph/modules/pairs_over_call.coda) two pairs live across a call of a
 function that touches no wide register. The caller clears the upper halves in front of the
 call itself, so the pairs cannot stay in `ymm` registers.
+In [pair_upper](../graph/modules/pair_upper.coda) only the upper input survives.
+The lower input still decides the spot for both halves and must see this restriction.
 
 [loose_bytes](../graph/modules/loose_bytes.coda) has orders that need single bytes, pairs and
 runs of eight.
