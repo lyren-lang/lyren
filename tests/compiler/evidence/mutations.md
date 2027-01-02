@@ -113,6 +113,9 @@ Case `135` repeats `129` with two lambdas. With 256 arrows over the same
   - With two limbs, `28` gives `K` for low words 1000000007 and 7 with high
     digit 2. Changing the low or high digit (`29–30`) gives `E38@4`. A
     reference inside a record or to address zero (`31–32`) gives `E38@0`.
+  - Both endpoints share a square. A factor bound at `nat` (`33`) gives
+    `K`. A factor bound at `bool` (`34`) or a fresh key with no binder
+    (`35`) gives `E38@4`.
 - **Orders** ([cases.orders.lyr](../../../lyren/compiler/dependent/tests/cases.orders.lyr),
   [proofs of orders](../../../lyren/.x/spec/12-kernel.md#proofs-of-orders))
   - `0`, `9`, `12` give `K` for `w*p + q`, refuting `n+1 ≤ 0` and `1*refl`.

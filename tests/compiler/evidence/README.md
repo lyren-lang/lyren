@@ -162,7 +162,9 @@ compile both. After the [native build](../native/README.md#run-chosen-suites),
 run `./replay LOWER0 DIR --only "35 46 92" 1` to include the acceptance rows too.
 
 With `S` the sum of 24 variables, apply `back m = prev (prev m)` 22 times
-to `S^4 + 46`. The 17,550 products stay unchanged. The result must check
+to `S^4 + 46`, then check the same case with 44 written calls to `prev`.
+Each written call records an argument for the kernel to check.
+The 17,550 products stay unchanged. The result must check
 against `S^4 + 2`. For `S^4 + 3`, the mismatch (`E38`) must name both constants.
 
 For [implicit inputs](../../../lyren/compiler/dependent/implicits.md) of the form

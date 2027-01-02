@@ -207,6 +207,14 @@ It also checks `limits.lyr` with thirty more uses of `product_kept` under one
 fuel budget and rejects a wrong second projection
 ([#8785](https://github.com/lyren-lang/lyren/issues/8785)).
 
+When checking a [number](numbers.md), `verify_number` can read two types
+directly. A variable's exact key must have domain `nat` in the kernel's
+own scope. A numeral must carry the `nat` mark. These are the same types
+that `derive_other` would return, and conversion equates two primitive
+`nat` types. All other inputs take the full check. [Number cases 4 and
+33–35](../../../tests/compiler/evidence/mutations.md) cover an unmarked
+coefficient, a bound natural, a boolean and a key with no binder.
+
 For a call with checked inputs, [the kernel](kernel.lyr) derives each
 argument's type in the caller's scope. It compares that type with the
 domain under the bindings of the earlier inputs. A pair domain (46)
