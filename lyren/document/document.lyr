@@ -3,7 +3,11 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put, size)
 let env.package.recovery.(parse_line)
 let env.package.snapshot
-let env.package.snapshot.(heads, line_record, rows)
+let env.package.snapshot.(
+  bucket_bytes, earlier_field, heads, holes_field, id_field, last_id_field,
+  later_field, line_record, lines_field, name_length_field, origin_field, rows,
+  unit_field, version_field,
+)
 let env.std.cmp
 let env.std.encoding.little
 let env.std.text.copy
@@ -46,11 +50,15 @@ let load_text : revision -> bytes -> u32 :=
       )
   )
 
+let max_offset  := 65535
+
+let max_version := 4294967295
+
 // Offsets take two bytes, and the text has to fit the slot.
 let exceeds_slot : revision -> u32 -> bool :=
   | doc n -> match n with
-    | _ when 65535 < n -> true
-    | _                -> size (source doc) < n
+    | _ when max_offset < n -> true
+    | _                     -> size (source doc) < n
 
 // Until the build succeeds, the destination reads as an empty revision at
 // the last version, with no adoption cost, from which every edit fails. A
@@ -62,13 +70,13 @@ let build_index :
     let (kept, resume, from) := window;
     let index  := rows doc;
     let _      := copy.fill (heads doc) 0 (size (heads doc)) 0;
-    let _      := little.store index 4294967295 0;
-    let _      := little.store index last 4;
-    let _      := little.store_half index 0 8;
+    let _      := little.store index max_version version_field;
+    let _      := little.store index last last_id_field;
+    let _      := little.store_half index 0 lines_field;
     let _      := little.store index 0 snapshot.cost_field;
     let status := index_lines old doc kept resume from limit 0 0 end 0 0;
     let _      := match status with
-      | _ when status = accepted -> little.store index number 0
+      | _ when status = accepted -> little.store index number version_field
       | _                        -> 0;
     status
   )
@@ -84,14 +92,14 @@ let index_lines :
     let index := rows doc;
     let p     := line_record line;
     let _     := little.store_half index start p;
-    let _     := little.store_half index units (p + 2);
+    let _     := little.store_half index units (p + unit_field);
     match start with
       | _ when start = end -> (
-        let _ := little.store_half index line 8;
+        let _ := little.store_half index line lines_field;
         let _ := little.store index cost snapshot.cost_field;
         accepted
       )
-      | _ when line * 2 = size (heads doc) -> full
+      | _ when line * bucket_bytes = size (heads doc) -> full
       | _ -> (
         let (stop, next, hash) := scan_line (source doc) start end units 0;
         let after_change := from < start + 1;
@@ -117,6 +125,8 @@ let index_lines :
       )
   )
 
+let hash_multiplier := 16777619
+
 // Fold the terminator into both the line hash and its UTF-16 length.
 // There is no synthetic line node after a trailing newline.
 let scan_line : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
@@ -125,12 +135,12 @@ let scan_line : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
     | _ -> (
       let x     := get (text, i);
       let next  := i + 1;
-      let value := hash * 16777619 + x;
+      let value := hash * hash_multiplier + x;
       let width := units + snapshot.unit_width x;
       match x with
         | 10 -> (next, width, value)
         | 13 when snapshot.between_crlf text next end ->
-          (i + 2, width + 1, value * 16777619 + 10)
+          (i + 2, width + 1, value * hash_multiplier + 10)
         | 13 -> (next, width, value)
         | _  -> scan_line text next end width value
     )
@@ -162,7 +172,7 @@ let bucket : revision -> u32 -> u32 :=
 
 // The byte offset of the hash's bucket in a table of two-byte heads.
 let slot_of : bytes -> u32 -> u32 :=
-  | chain hash -> 2 * (hash % (size chain / 2))
+  | chain hash -> bucket_bytes * (hash % (size chain / bucket_bytes))
 
 // What a comparison found, each with the units that it cost.
 let compared := (
@@ -206,11 +216,11 @@ let compare_line : (revision, u32, bytes, u32, u32) -> compared :=
 // Links are one-based and zero ends a walk. A bucket holds its latest line.
 // Each line links to the previous and the next line in its bucket.
 let earlier : revision -> u32 -> u32 :=
-  | doc line -> snapshot.field_of doc line 8
+  | doc line -> snapshot.field_of doc line earlier_field
 
 // The old line whose node a line reuses, or zero for a fresh line.
 let origin : (revision, u32) -> u32 :=
-  | (doc, line) -> snapshot.field_of doc line 12
+  | (doc, line) -> snapshot.field_of doc line origin_field
 
 // Walk down a bucket to its earliest line at or after kept.
 let lowest : revision -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -220,7 +230,7 @@ let lowest : revision -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     | _ -> lowest old (earlier old (link - 1)) kept link (cost + 1) limit
 
 let later : revision -> u32 -> u32 :=
-  | doc line -> snapshot.field_of doc line 10
+  | doc line -> snapshot.field_of doc line later_field
 
 // Walk up a bucket from link to the first old line before resume with the
 // same bytes.
@@ -243,15 +253,13 @@ let next_equal :
 let fresh_line : revision -> u32 -> u32 -> (u32, u32, u32) :=
   | doc start end -> (
     let index := rows doc;
-    let id    := little.load index 4 + 1;
-    let _     := little.store index id 4;
+    let id    := little.load index last_id_field + 1;
+    let _     := little.store index id last_id_field;
     let (length, count) := parse_line (doc, start, end);
     (id, length, count)
   )
 
 // Copy an old line's marks, binding bytes and holes to byte start of doc.
-// The row offsets are those save_line writes: the ID at 4, the name length
-// at 14 and the hole count at 16.
 let reuse_line : (revision, revision, u32, u32) -> (u32, u32, u32) :=
   | (
       revision (_, rows_old, _, marks_old, holes_old, names_old),
@@ -260,12 +268,12 @@ let reuse_line : (revision, revision, u32, u32) -> (u32, u32, u32) :=
     let p      := line_record line;
     let at     := little.load_half rows_old p;
     let end    := little.load_half rows_old (line_record (line + 1));
-    let length := little.load_half rows_old (p + 14);
-    let count  := little.load_half rows_old (p + 16);
+    let length := little.load_half rows_old (p + name_length_field);
+    let count  := little.load_half rows_old (p + holes_field);
     let _      := copy.part_into marks_new marks_old at end start;
     let _      := copy.part_into names_new names_old at (at + length) start;
     let _      := copy.part_into holes_new holes_old at (at + count)  start;
-    (little.load rows_old (p + 4), length, count)
+    (little.load rows_old (p + id_field), length, count)
   )
 
 // Push the line onto its bucket and link the previous latest line forward
@@ -279,13 +287,14 @@ let save_line : (revision, u32, u32, u32, (u32, u32, u32)) -> u32 :=
 
     let _ := match previous with
       | 0 -> 0
-      | _ -> little.store_half index (line + 1) (line_record (previous - 1) + 10);
-    let _ := little.store      index id       (p + 4);
-    let _ := little.store_half index previous (p + 8);
-    let _ := little.store_half index 0        (p + 10);
-    let _ := little.store_half index link     (p + 12);
-    let _ := little.store_half index length   (p + 14);
-    let _ := little.store_half index count    (p + 16);
+      | _ ->
+        little.store_half index (line + 1) (line_record (previous - 1) + later_field);
+    let _ := little.store      index id       (p + id_field);
+    let _ := little.store_half index previous (p + earlier_field);
+    let _ := little.store_half index 0        (p + later_field);
+    let _ := little.store_half index link     (p + origin_field);
+    let _ := little.store_half index length   (p + name_length_field);
+    let _ := little.store_half index count    (p + holes_field);
     little.store_half chain (line + 1) place
   )
 
@@ -375,22 +384,24 @@ let line_starts : bytes -> u32 -> u32 -> bool :=
     | _ when snapshot.between_crlf text p end -> false
     | _                                       -> snapshot.line_break (get (text, p - 1))
 
+let adoption_units_per_byte := 4
+
 // A build may spend four units per byte of the old and the new text on
 // adoption. Replacing m blank lines with themselves, where each unit buys
 // the least text, costs 5 * m - 2 of the 8 * m allowed. Many distinct lines
 // in one bucket would need quadratically many units, so later replaced
 // lines are parsed afresh instead. The whole edit stays linear.
 let adoption_limit : revision -> u32 -> u32 :=
-  | old length -> 4 * (byte_count old + length)
+  | old length -> adoption_units_per_byte * (byte_count old + length)
 
 let {pub} edit : revision -> revision -> u32 -> u32 -> u32 -> bytes -> u32 :=
-  | old doc number start end replacement -> match number with
-    | _ when number = version old -> match number with
-      | 4294967295               -> exhausted_version
-      | _ when end < start       -> reversed_range
-      | _ when same_slot old doc -> aliased
-      | _                        -> edit_range old doc start end replacement
-    | _                           -> stale_version
+  | old doc number start end replacement -> match number = version old with
+    | false -> stale_version
+    | true  -> match number with
+      | _ when number = max_version -> exhausted_version
+      | _ when end < start          -> reversed_range
+      | _ when same_slot old doc    -> aliased
+      | _                           -> edit_range old doc start end replacement
 
 // Report the start's status before the end's. An empty range has only one.
 let edit_range : revision -> revision -> u32 -> u32 -> bytes -> u32 :=

@@ -155,6 +155,10 @@ negative, fractional and out-of-domain protocol numbers before conversion.
 ## Cost and limits
 
 A slot reserves `19 + 4 * byte_capacity + 20 * line_capacity` arena bytes.
+The [index layout](snapshot.lyr) accounts for the 15-byte header, 4-byte
+EOF record and, per line, an 18-byte row and a 2-byte bucket head.
+The other four buffers hold text, token marks, holes and binding bytes.
+
 Choose capacities at most 65,535 that fit together in the seed's 983,040-byte
 allocation area. For example, two 65,535-byte, 4,096-line slots use 688,158
 bytes. Opening, reloading and editing reuse this space. Allow additional
