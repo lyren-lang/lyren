@@ -159,6 +159,14 @@ input remains distinct from missing coverage. Exit successfully only
 when every requested pair passes. A conditional proof never counts as
 unconditional evidence for removing a runtime check.
 
+The [row model](../../../tests/dependent/library/law_reports.lyr)
+checks this table for any list of declarations already classified
+by qualification and proof dependencies. It relates the status to
+independent counts and proves that a grant needed by the claim makes
+every qualifying proof conditional. A missing proof stays missing.
+The model assumes correct classification and dependency tracking.
+It does not implement the package gate.
+
 ### What the gate does not say
 
 - **That a law says what you mean.** `∀ (n : nat) -> n = n` is a law too. The
