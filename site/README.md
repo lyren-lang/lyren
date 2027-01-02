@@ -171,9 +171,10 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
 ### Reader state, type notes, cards, and catalog
 
 - [Frame text](core/frame_text.lyr) checks NUL-free UTF-8 in Full for the
-  shell title, child HTML, articles and search queries. [wire.lyr](ui/wire.lyr)
-  reads the S0 stream and rejects malformed frames before rendering. The
-  bytes reserved for search results precede the validated range.
+  shell title, child HTML, articles and search queries. The renderers require
+  valid text before emitting any output. [wire.lyr](ui/wire.lyr) bounds the
+  byte stream, including binary card frames. The bytes reserved for search
+  results precede the validated range.
 - [navigation.lyr](core/navigation.lyr) decodes little-endian geometry and
   encodes navigation replies in Full. An empty reply leaves the page alone.
   A decimal zero scrolls to the start. [reader.lyr](tools/reader.lyr) checks
@@ -202,7 +203,9 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
   choices and effects. It keeps arrows inside brackets and commas inside
   effect arguments with their enclosing part.
   The [lookup](core/card_lookup.lyr) reads declarations, imports and table
-  fields for the cards and finds comments for the word generator. Its
+  fields for the cards and finds comments for the word generator. A page
+  declaration shadows a standard word. An inferred type overrides the table
+  type and can also explain a local name. Unexplained names emit no card. The
   [row scanner](core/word_rows.lyr) selects syntax and public declarations
   and takes the first nonempty translation matching both module and name.
   Join all three programs with `--full` so the resolver checks and lowers

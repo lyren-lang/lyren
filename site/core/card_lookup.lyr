@@ -9,10 +9,42 @@ let env.core.(
 )
 let env.site.core.card_text.(find, letter, line_end, name_end, same, starts)
 
+let {pub} binding := (
+  | page_line    u32
+  | standard_row u32
+  | local_name
+)
+
+let {pub} card := (
+  | unexplained
+  | explained (binding, u32, u32)
+)
+
+// Page declarations hide the word table. A type supplied by the reader
+// takes precedence over the table and can explain a local name on its own.
+let {pub} lookup : ref (slice u8) -> u32 -> u32 -> (u32, u32, u32, u32) -> card :=
+  | b name ty (words, last, source, stop) -> (
+    let from := name + 1;
+    match declaration b source stop name (stop - source) with
+      | 0    -> (
+        match row_of b (words, last, source, stop) 0 name with
+          | 0 when from = ty -> unexplained
+          | 0                -> explained (local_name, from, ty)
+          | row when from = ty -> (
+            let (at, end) := field b row type_column;
+            explained (standard_row row, at, end)
+          )
+          | row -> explained (standard_row row, from, ty)
+      )
+      | line -> explained (page_line line, from, ty)
+  )
+
+let type_column : u32 := 2
+
 // An explicit import wins immediately. Remember the first row and the
 // first S0 row in the same pass. Only inspect the source for the S0
 // fallback when the two candidates differ.
-let {pub} row_of : ref (slice u8) -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
+let row_of : ref (slice u8) -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
   | b (words, last, source, stop) at end ->
     search b words last source stop at end (last - words) 0 0
 
@@ -84,6 +116,7 @@ let brings : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
       | _                                 -> false
   )
 
+// Both import lists and preceding type parts require a whole name.
 let listed : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b i stop at end left when i < stop ∧ i < slice.len b ∧ 0 < left -> (
     match letter (u32 b[i]) with
@@ -119,7 +152,7 @@ let {pub} description :
   | b ja page first at end -> (
     let start := head b at end (end - at);
     let stop  := name_end b start end;
-    match said b first at start stop (at - first) with
+    match decide_bool (start = stop) ∨ listed b first at start stop (at - first) with
       | true  -> (0, 0)
       | false -> (
         match row_of b page start stop with
@@ -141,20 +174,6 @@ let head : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
       | _                                            -> at
   )
   | _ _ end _ -> end
-
-let said : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | _ _ _ start stop _ when start = stop -> true
-  | b i at start stop left when i < at ∧ i < slice.len b ∧ 0 < left -> (
-    match letter (u32 b[i]) with
-      | false -> said b (i + 1) at start stop (left - 1)
-      | true  -> (
-        match name_end b i at with
-          | past when decide_bool (past - i = stop - start) ∧ same b start stop i ->
-            true
-          | past -> said b past at start stop (left - 1)
-      )
-  )
-  | _ _ _ _ _ _ -> false
 
 // Use a nonempty translation when requested, otherwise the English text.
 let {pub} told : ref (slice u8) -> bool -> u32 -> (u32, u32) :=
@@ -178,27 +197,24 @@ let sentence : ref (slice u8) -> u32 -> u32 -> u32 :=
   )
 
 // Find the top-level declaration, with or without a public marker.
-let {pub} declared : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b line stop at end -> declaration b line stop at end (stop - line)
-
-let declaration : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b line stop at end left when line < stop ∧ 0 < left -> (
-    match declares b line stop at end with
+let declaration : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b line stop name left when line < stop ∧ 0 < left -> (
+    match declares b line stop name with
       | true  -> line
-      | false -> declaration b (line_end b line stop + 1) stop at end (left - 1)
+      | false -> declaration b (line_end b line stop + 1) stop name (left - 1)
   )
-  | _ _ _ _ _ _ -> 0
+  | _ _ _ _ _ -> 0
 
-let declares : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b line stop at end when starts b line stop (str.bytes "let ") -> (
+let declares : ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
+  | b line stop name when starts b line stop (str.bytes "let ") -> (
     let start := match starts b (line + 4) stop (str.bytes "{pub} ") with
       | true  -> line + 10
       | false -> line + 4;
     match name_end b start stop - start with
-      | width when width = end - at -> same b at end start
-      | _                           -> false
+      | width when width = name -> same b 0 name start
+      | _                       -> false
   )
-  | _ _ _ _ _ -> false
+  | _ _ _ _ -> false
 
 // First line of the comment directly above a declaration, or the line itself.
 let {pub} comment : ref (slice u8) -> u32 -> u32 -> u32 :=
