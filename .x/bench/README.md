@@ -76,15 +76,10 @@ a plan with a late opening works for either kind. Only a plan without an
 opening still needs the search. Compare `plain` and `before_branch` in the
 [frame tests](../../tests/compiler/coda/graph/modules/framing.coda).
 
-On an Apple M2 Max, macOS arm64, the table gives millions of instructions
-retired by the lowerer. Each cell is the median and range of five sums over
-the [twelve programs](awfy/programs.tsv). The machine was busy, so this
-measures compiler work only. All 24 output objects matched byte for byte.
-
-| Target | Base `5710dddd6e` | With the change |
-| --- | ---: | ---: |
-| `aarch64_macos` | 428.11 (427.35–431.85) | 421.25 (420.22–421.84) |
-| `x64_linux` | 519.94 (518.93–525.87) | 513.35 (512.84–516.45) |
+On an Apple M2 Max we compared the lowerers at `5710dddd6e` and with
+the change for `aarch64_macos` and `x64_linux`. All 24 objects for the
+[twelve programs](awfy/programs.tsv) matched byte for byte. The host was
+busy. Repeat the measurements only when its load average is below 20.
 
 To repeat, save stdin to `aarch64_macos` in a private copy of the boot of
 `c518f9195e` during `lyr build .x/bench/awfy/NAME.lyr --out PROGRAM`.
@@ -107,14 +102,8 @@ and boot pipeline as in [planning frames](#planning-frames), building
 and again after `wide all`. Prefix each with `wide write thread` and LF.
 Compare output bytes after warmup and on each of seven alternating pairs.
 
-| Input bytes | Base instructions (millions) | With the change (millions) |
-| ---: | ---: | ---: |
-| 1,162,128 | 675.43 (673.19–676.35) | 670.70 (670.01–673.77) |
-| 852,004 | 521.96 (520.66–523.28) | 518.02 (516.65–520.90) |
-
-Both outputs matched their respective baseline. Each cell gives the median
-and range for the optimizer process. Cycle ranges overlapped on the busy
-host. Repeat elapsed times on a quiet machine.
+Both outputs matched their respective baseline. As with frame planning,
+repeat the measurements on a quiet host before reporting performance.
 
 ## Timing the library and Are We Fast Yet
 

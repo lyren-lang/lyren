@@ -30,9 +30,9 @@ On 31 December 2026 Lyren was ahead of both g++ and rustc in `json`, `cd`, `havl
 behind the faster of the two in `nbody` (1.9 times its time), `bounce` (1.7), `sieve`
 (1.6) and `list` (1.5). Those four come next.
 
-On 2 January 2027, [instruction counts on an M2 Max][counts]
-put `nbody` at 2.03 times Rust's count, `bounce` at 1.42, `list` at 1.04
-and `sieve` at 0.64. Repeat the timing comparison on a quiet host.
+On 2 January 2027 all three implementations passed the
+[twelve program checks](../.x/bench/awfy/README.md#checking-the-three-builds).
+Repeat the performance comparison on a quiet host.
 
 The [order of the steps](../coda/optimizations/order.md) lists the gaps. A float
 that is stored has its NaN put right, even if only floats read
@@ -41,17 +41,12 @@ it back, which needs to know [which loads can see a store](../coda/optimizations
 [defer their frames](../coda/machine/framing.lyr). A loop that returns to a
 block with saved registers still requires the saves on the first visit.
 
-[counts]: ../.x/bench/awfy/README.md#instruction-counts-on-2-january-2027
-
 ## The compiler repeats less work
 
-On 2 January 2027 [planning frames](../.x/bench/README.md#planning-frames)
-took fewer scans. Across twelve AWFY inputs the lowerers retired 1.60% fewer
-instructions for macOS arm64 and 1.27% fewer for Linux x86-64 on an M2 Max.
-All 24 objects stayed identical. In two runs of
-[thread on the optimizer](../.x/bench/README.md#surveying-edges) that day,
-skipping unnecessary edge walks cut median instruction counts by 0.70%
-and 0.75% with identical output. Repeat wall times on a quiet host.
+On 2 January 2027 [frame planning](../.x/bench/README.md#planning-frames)
+and [edge threading](../.x/bench/README.md#surveying-edges) began skipping
+redundant scans. Their outputs matched the originals byte for byte on the
+inputs listed there. The performance comparison awaits a quiet host.
 
 The example from [#6847](https://github.com/lyren-lang/lyren/issues/6847) now fits
 the retry table. In the [recorded runs](../.x/bench/retries.md#baseline), 17 matches
