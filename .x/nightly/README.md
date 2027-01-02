@@ -164,9 +164,10 @@ The [offline tests](spec.lyr) cover collisions, both orders of a retry,
 the largest possible serial and failures after a match.
 
 The [state machine](flow/steps.lyr) has an [executable matrix](flow/matrix.lyr)
-and a [dependent model](flow/laws.lyr). The [offline adapter](steps_spec.lyr)
-traps on the first difference across eight stages, four observations and
-three retry budgets. The suite also checks when another reservation must
+and a [dependent model](flow/laws.lyr). The [offline suite](spec.lyr)
+checks the matrix directly and reports a failure at `publication transitions`
+for a mismatch across eight stages, four observations and three retry budgets.
+The suite also checks when another reservation must
 advance the serial and when the caller receives a smaller retry budget.
 Check the matrix with the same module name that
 [the join script](../join.sh) gives it in the offline suite.
