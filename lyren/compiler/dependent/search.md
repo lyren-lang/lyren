@@ -112,6 +112,14 @@ limit ended the search:
 error[E72] simp cannot prove this goal. The goal that remains is (g (g x) = x).
 ```
 
+A fact that `omega` gets and cannot read has a name there. Bare numerals are numbers of
+`u32`, so `1 = 3` says nothing about `nat`. With `let one : nat := 1` the fact `one = 3`
+does:
+
+```text
+error[E71] omega cannot prove this goal. The goal that remains is (1 ≤ 0). The fact (1 = 3) is about u32 and not about nat.
+```
+
 Neither reads integers, words (`u32`), subtraction, division or "or", and there is no
 set of rules that a library can offer for `simp`. [Tono](../../../tono/README.md) has
 integers and cases, but its certificates are not proofs of the kernel yet
