@@ -95,7 +95,10 @@ before users. It follows grouped `env.std`, `env.deps` and
 `env.site` paths in source order while
 passing the original import lists to the Full checker. Files after the separator
 share the last module. [Emission](tools/source.lyr) puts the memory declaration
-first and preserves comments in multiline strings. A list can request
+first and preserves comments in multiline strings. Like the workspace join,
+it leaves blank lines for imports of C0 primitives in modular S0 sources.
+This keeps the optimizer within the token limit without shifting diagnostics.
+A list can request
 [`--called`](tools/reads.lyr) and [`--used`](tools/used.lyr). They run in list order
 on the joined S0 text, matching the workspace [call](../.x/called.awk) and
 [reachability](../.x/used.awk) filters. Keep filtered units under 3 MiB before and
