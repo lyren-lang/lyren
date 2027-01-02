@@ -236,7 +236,7 @@ has it would get two such clauses and fail assembly before either path runs.
 
 [long_lanes](../graph/modules/long_lanes.coda) multiplies and compares lanes of 64 bits whose
 halves are at their ends, where a carry, a sign or an upper half that is left out shows.
-[long_lanes_new](../graph/modules/long_lanes_new.coda) has the same in both forms.
+The table for AVX2 takes this module, too.
 [loose_bytes](../graph/modules/loose_bytes.coda) has orders that need single bytes, pairs and
 runs of eight.
 
