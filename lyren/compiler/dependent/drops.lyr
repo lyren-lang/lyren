@@ -2,14 +2,18 @@
 // so an argument normally costs its whole computation before a function gets it.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, slack)
+let env.s0.mem.(bytes, get, slack)
 let env.package.dependent.arena
-let env.package.dependent.arena.(first, second, tag_of, third)
+let env.package.dependent.arena.(first, load32, node, second, shared, store32)
+let env.package.dependent.arena.(tag_of, third)
 let env.package.dependent.arithmetic.(numeral, parts, plus, times, times_nat)
+let env.package.dependent.kernel
 let env.package.dependent.kernel_ends.(older)
+let env.package.dependent.memos
 let env.package.dependent.monomials.(copy_sum)
 let env.package.dependent.substitution
-let env.package.dependent.syntax.(finish_nat, one_less, pending_limb, split_nat)
+let env.package.dependent.substitution.(apply)
+let env.package.dependent.syntax.(finish_nat, limb, one_less, pending_limb, split_nat)
 
 // Whether a method drops the result at a component. Without a motive there is none.
 let {super} drops_result : bytes -> u32 -> u32 -> bool :=
@@ -24,12 +28,120 @@ let {super} last_step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 12 when 1 < count -> match drops_input b (third b step) with
       | true  -> (
         let at := copy_sum b number (numeral b (one_less b count)) n;
-        match substitution.apply b step at with
+        match apply b step at with
           | 0  -> 0
           | fn -> third b fn
       )
       | false -> 0
     | _                 -> 0
+
+// The result after count steps that begin with value at rest.
+let {super} climb : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b step rest count value -> steps b step rest 0 rest count value (load32 b 20)
+
+// Each step leaves records, and only its result and the next number matter to the steps
+// behind it. So keep these two and give back what was written from base on, once that
+// takes a part of the free room. at is rest + done. The rounds end long before done
+// needs a second digit.
+let steps : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b step rest done at count value base -> match count with
+    | _ when arena.failed b -> 0
+    | 0 -> value
+    | 1 -> apply b (apply b step at) value
+    | _ -> (
+      let next := apply b (apply b step at) value;
+      let left := one_less b count;
+      let used := load32 b 20 - base;
+      match (arena.blocks b - base) / 32 < used with
+        | false -> steps b step rest (done + 1) (plus b at (numeral b 1)) left next base
+        | true  -> (
+          let (kept, number) := released b next left base;
+          let after := plus b rest (numeral b (done + 1));
+          match kept with
+            | 0 -> steps b step rest (done + 1) after left next (load32 b 20)
+            | _ -> steps b step rest (done + 1) after number kept base
+        )
+    )
+
+// Move a result and the number of steps that are left to base, or answer zero and leave
+// everything in place. Copy them behind all records first and then down, so that no copy
+// covers a record that is still to be read. Nobody else knows a record from base on, but
+// for what applications keep, and a new round makes that void.
+let released : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b value count base -> (
+    let end := load32 b 20;
+    let (above, left) := carried b value base most_carried;
+    let (number, room) := carried_nat b count base left;
+    let size := load32 b 20 - end;
+    match true with
+      | _ when arena.failed b    -> (0, 0)
+      | _ when room = 0          -> taken_back b end
+      | _ when end - base < size -> taken_back b end
+      | _ when load32 b 52 = arena.last_round -> taken_back b end
+      | _ -> (
+        let _ := match load32 b 52 with
+          | 0 -> (
+            let _ := store32 b 52 arena.first_round;
+            memos.memo_begin b
+          )
+          | _ -> kernel.next_round b;
+        let _ := store32 b 20 base;
+        let (kept, rest)    := carried     b above  base most_carried;
+        let (steps_left, _) := carried_nat b number base rest;
+        (kept, steps_left)
+      )
+  )
+
+let taken_back : bytes -> u32 -> (u32, u32) :=
+  | b end -> (
+    let _ := store32 b 20 end;
+    (0, 0)
+  )
+
+let most_carried := 64
+
+// A copy of a value without the records from base on, and how many of `left` records
+// remain. Only numerals, pairs, applications and words without parts have one. Zero
+// records remain if the value has another part or is too large.
+let carried : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b term base left -> match tag_of b term with
+    | _ when left = 0    -> (0, 0)
+    | _ when term < base -> (term, left)
+    | _ when slack () < arena.walk_reserve -> (0, 0)
+    | _ when 0 < get (b, term + 2)         -> (0, 0)
+    | 10 -> carried_parts b term 0 base left
+    | _ when 0 < load32 b (term + 4) -> (0, 0)
+    | 2 when third b term = 0 -> (
+      let (ty, more)   := carried     b (second b term) base (left - 1);
+      let (n,  remain) := carried_nat b (first  b term) base more;
+      (shared b 2 n ty 0, remain)
+    )
+    | 47 -> carried_parts b term (third b term) base left
+    | kind when kind - 5 < 4 -> carried_parts b term (third b term) base left
+    | 34 -> carried_parts b term (third b term) base left
+    | _  -> (0, 0)
+
+// The third word of an application is the key of what it keeps, so its copy has none.
+let carried_parts : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b term last base left -> (
+    let (x, more)   := carried b (first  b term) base (left - 1);
+    let (y, fewer)  := carried b (second b term) base more;
+    let (z, remain) := carried b last base fewer;
+    (node b (tag_of b term) 0 x y z, remain)
+  )
+
+// The same for the digits of a number. Its limbs can lie behind the cursor here, where
+// split_nat refuses them.
+let carried_nat : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n base left -> match true with
+    | _ when left = 0              -> (0, 0)
+    | _ when n < 1000000000 + base -> (n, left)
+    | _ when slack () < arena.walk_reserve -> (0, 0)
+    | _ -> (
+      let cell := n - 1000000000;
+      let (high, remain) := carried_nat b (second b cell) base (left - 1);
+      (limb b (first b cell) high, remain)
+    )
 
 // Return zero to take the usual steps. With an unknown prefix, start is
 // the induction at that prefix. Only count is available for computation.

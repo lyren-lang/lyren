@@ -140,6 +140,26 @@ nine records and the lookup in 56 allocates ten. Releasing these smaller
 batches in both walks leaves room to recheck all imports of
 [certificates](../../../tests/dependent/theorems/certificates.lyr) in one arena.
 
+### Steps of an induction
+
+An induction at a numeral works out one step after the other, and each leaves about ten
+records. [`climb`](drops.lyr) needs none of them for the next step but the result and the
+number of steps that are left. Once the records of its steps take a 32nd of the free
+room, it copies these two to the place where its first step began, goes back there and
+starts a new round, as `fits` does above. The kernel does the same when it works out the
+steps again.
+
+A result can move if it consists of numerals, pairs and applications, with at most 64
+records, and of any term from before the induction. Another one, such as a new function,
+stays where it is, and the next steps begin behind it. So do all steps once the last
+round is used.
+
+[many_steps.lyr](../../../tests/dependent/many_steps.lyr) has 150,000 steps with a number
+and 60,001 with a pair. The steps together run into the budget of 320 billion
+instructions of `lyr check`, which pays for some 600,000 of the first kind, and its
+message names the declaration. So several small examples can share a file. Calls that the
+source itself makes keep their records until the kernel has seen them.
+
 ### Keeping a binder
 
 For a list of bindings (25), the elaborator can keep a function, lambda or

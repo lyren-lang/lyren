@@ -10,7 +10,7 @@ All rejections exit `1` with `<CODE>@<OFFSET>` + LF; accepted cases exit `0` wit
 | --- | --- | --- |
 | `0–2`, `13`, `15`, `20`, `23`, `25` | `0, K` | Identity, 2 symbolic levels, indexed witness (`0–2`); subst exposes family redex (`13`); 512 6-param fns ×2 (`15`); ignored arg locally bound (`20`); enclosing level arg (`23`); 5,800 const-`u32` calls (`25`). |
 | `3–11`, `16`, `18–19`, `21–22` | `1, E38@4` | Free var/reused binder (`3–4`), bad result index/arg (`5–6`), bad 2nd arm/escaped level/universe (`7–9`), syntax node/cyclic binder (`10–11`), invalid main+unused (`16`), bad ignored arg/free level/free param (`18–19`, `21`), wrong input after `u32` domain (`22`). |
-| `12` / `14` / `17`, `24` | `E39@37` / `E38@39` / `E38@18` | Self-headed app (`12`); app outside head scope (`14`); invalid later unused decl (`17`) or input (`24`). |
+| `12` / `14` / `17`, `24` | `E39` / `E38@39` / `E38@18` | Self-headed app (`12`); app outside head scope (`14`); invalid later unused decl (`17`) or input (`24`). |
 | `28`, `30`, `33`, `37–38`, `40`, `43` | `0, K` | Partial 2-level app (`28`), fn subst in head (`30`), reuse binder under pending subst (`33`), rename type/level prefixes (`37–38`), 320 overloads × 5 inputs (`40`), local family witness at 0 (`43`). |
 | `26–27`, `29`, `31–32`, `34–36`, `39`, `41–42`, `44–48` | `1, E38@4` | Id arg `0->1` (`26`), changed discarded result (`27`), const -> id (`29`), lost level var (`31`), wrong remaining param (`32`), 2nd arm fields copied (`34`), bad split index (`35–36`, `39`), num as bool (`41`), partial level schema as num (`42`), result index `-> 1` (`44`), bool domain (`45`), num result type (`46`), 100/2,000-input sig mismatch (`47–48`). |
 | `49`, `54`, `56`, `59`, `64` | `0, K` | `u32 -> type 0 : type 1` (`49`), distinct shadow id (`54`), const fn at 0 (`56`), `type (u+1)` fn at `type u` (`59`), distinct entries for equal results (`64`). |
@@ -25,7 +25,7 @@ All rejections exit `1` with `<CODE>@<OFFSET>` + LF; accepted cases exit `0` wit
 | `142`, `149`, `151`, `154`, `156`, `158`, `160–161` | `0, K` | Vec family (`142`), `cons` `num -> main a n` (`149`), `type 1` family on `type 0` index (`151`), implicit elem (`154`), vec ind (`156`), unused level (`158`), level family/ctor values (`160–161`). |
 | `143–148`, `150` / `152–153`, `163–164` / `155`, `157`, `159`, `162`, `165` | `E38@46` / `E38@4` / various | Bad `nil`/`cons`/0 params (`143–148`, `150`); lowered universe (`152`), later-sum param (`153`), undeclared family/ctor (`163–164`); stuck family index (`155`: `E38@41`), zero-len motive (`157`: `E38@163`), unbound level (`159`: `E38@60`), pair-sum/pre-marked unlisted ctor (`162`, `165`: `E38@33`). |
 | `166`, `172`, `174`, `177`, `179` / `167–171`, `173`, `175–176`, `178`, `180` | `0, K` / `E38@{30,93,63,131}` | Mutual sums/families & 1/2-motive inds (`166`, `172`, `174`, `177`, `179`); bad mutual payload/order/group (`167–168`, `170–171`: `@30`), 0 params (`169`: `@93`), cross-sum index (`173`: `@63`), bad methods/motives (`175–176`, `178`, `180`: `@131`). |
-| `181`, `185`, `187`, `189` / `182–184`, `186`, `188`, `190` | `0, K` / `E38@{4,56,156}`, `E39@13` | Seq sum (`181`), elem-hyp ind (`185`), computed ind (`187`), 3-sum ring filling arena (`189`, 62 steps); non-strict-pos (`182–184`: `E38@4`), whole-elem hyp (`186`: `E38@56`), 1st-elem result (`188`: `E38@156`), 4,096 domains (`190`: `E39@13`). |
+| `181`, `185`, `187`, `189` / `182–184`, `186`, `188`, `190` | `0, K` / `E38@{4,56,156}`, `E39` | Seq sum (`181`), elem-hyp ind (`185`), computed ind (`187`), 3-sum ring filling arena (`189`, 62 steps); non-strict-pos (`182–184`: `E38@4`), whole-elem hyp (`186`: `E38@56`), 1st-elem result (`188`: `E38@156`), 4,096 domains (`190`: `E39`). |
 | `220` / `221–222` | `0, K` / `1, E38@4` | Give three unused usage inputs their keys in reverse order. Reuse the largest key (`221`) or the middle one (`222`) at the third input. |
 | `223` / `224–225` | `0, K` / `1, E38@4` | Look up the second of eight usage keys. Reuse the first or second key for the final input. |
 | `226` / `227` | `0, K` / `1, E38@4` | Swap the third and fourth keys before looking up the second. In 227 repeat the new third key at the final input. |
@@ -67,7 +67,7 @@ status `1` and print
 | `31`–`37` | Opaque defs: valid (`31`: `0, K`), self-value (`32`), older->younger (`33`), `true : u32` (`34`), cleared obligation (`35`), captures `main` input `x` (`36`), pre-marked self-value (`37`). |
 | `38`–`47` | 3-input call prefixes valid (`38`: `0, K`), bad type/val/unused inputs (`39–41`), self-headed prefix (`42`), prior lambda as next (`43`), wrong result (`44`), `.2` projection (`45–46`: fails `prepare_term`/`derive_projection`), `(true, false)` as domain (`47`). |
 | `48`–`56` | Shared type in `t -> t` key (`48–49`, `55` fail; `50`, `56` `0, K`); inferred id-on-`true` (`51`: `0, K`; bad level/type/result `52–54`). |
-| `57`–`63` | `g := f` open `| x -> f x` full arena (`57`: `K`; `f := g` `58`: `E39@49`; with room `g x` `59`: `K`); labeled tail full arena (`60`: `K`; `61` fails; `62–63`: `p.0` specialization `K`). |
+| `57`–`63` | `g := f` open `| x -> f x` full arena (`57`: `K`; `f := g` `58`: `E39`; with room `g x` `59`: `K`); labeled tail full arena (`60`: `K`; `61` fails; `62–63`: `p.0` specialization `K`). |
 | `64`–`112` | [Repeated type parameters](usages.md#repeated-type-parameters) (`0, K`). |
 | `113`–`121` | [Comparing open pairs](../../../lyren/compiler/dependent/tests/pairs.lyr) with one or two spare records. |
 | `122`–`125` | Compare an argument with a pair type under a pending substitution. |
@@ -79,7 +79,7 @@ Each field needs one scratch record. Case `113` expects equality. Cases
 `114–116` change the argument in the type, first or second component
 respectively and expect inequality. With two slots, `117–118` reopen `f x`
 after `h y` has overwritten the record for `f y`. It must still equal `f y`
-and differ from `h y`. With one slot, `119–121` expect `E39@91` outside kernel
+and differ from `h y`. With one slot, `119–121` expect `E39` outside kernel
 replay, with no active round or in the last round, respectively.
 
 In a full arena, `122` checks a variable of type `(nat, nat)` against
@@ -90,17 +90,17 @@ With three records left, `126` derives `type 0 -> type 0` for the identity
 and checks the returned key and both occurrences of the domain.
 Cases `127–128` put a free variable in the domain or body and expect
 `E38@4`. Before releasing the scratch used to check the domain, `126`
-ran out of records. Opening the whole pair type did the same in `122` (`E39@91`).
+ran out of records. Opening the whole pair type did the same in `122` (`E39`).
 
 Case `129` substitutes `p := (nat, bool)` into `a -> a -> bool` in a full arena.
 Both occurrences of `a` point to the same 64 applications of `f` to `nat`.
 Scanning each takes 129 visits. Repeating that walk used to exceed the
-256 visits and force a fresh arrow (`E39@91`). Cases `130–133` check the
+256 visits and force a fresh arrow (`E39`). Cases `130–133` check the
 exact types after reducing `p.0` to `nat` in both domains, in only the first or
 second domain, and in the result. Case `134` substitutes `p := 1` in the usage
 of the inner binder even though both domains are the same `bool`.
 Case `135` repeats `129` with two lambdas. With 256 arrows over the same
-`bool`, case `136` still reaches the visit limit and gives `E39@91`.
+`bool`, case `136` still reaches the visit limit and gives `E39`.
 
 ## Paths, numbers, orders, transports, compositions, and higher sums
 
@@ -141,7 +141,7 @@ Case `135` repeats `129` with two lambdas. With 256 arrows over the same
   - `30` gives `K` for `h * 1 * 2 + h` with `h : x ≤ y`. Drop the proof of the
     first product (`31`) or add a number in place of the last proof (`32`)
     and expect `E38@4`. Point the second product back at the outer bound
-    (`33`) and expect `E39@72` from the depth check.
+    (`33`) and expect `E39` from the depth check.
   - `64–127` and `128–191` repeat cases `0` and `1` with 0 through 504 records
     in steps of eight. Expect `E39` until the case fits, then its usual result.
 - **Transports (`cases.transports.lyr`, [transport](../../../lyren/.x/spec/12-kernel.md#transport))**: `0`, `9`, `15`, `17–18`, `23` (`0, K`); `3`, `22` (`E38@0`: link as face); `1–2`, `4–8`, `10–14`, `16`, `19–21`, `24` (`E38@90`: false const/face/line/end/value/unbound dim).

@@ -162,7 +162,7 @@ The [scope probes](../../../lyren/compiler/dependent/tests/assigned.lyr)
 substitute a new domain and inspect the body under the fresh key.
 Each must give `K`. Cases 221–224 leave room for only two records, the key
 and its binder. Then open the original binder at a fresh argument with
-no room left. A redundant binding in either operation gives `E39@94`.
+no room left. A redundant binding in either operation gives `E39`.
 Cases 225–228 also check that opening replaces the input in the proper
 field, including when its projection comes first.
 
@@ -187,7 +187,7 @@ then an input `x`, and returns `x`.
 | 230 | `(a, a)` | `nat` | `y` with room for two bindings |
 | 231 | `a` | `0 <= 0` | A proof of that order with evidence `y` |
 
-All three must reply `K`. Opening both wide domains gave `E39@94` in
+All three must reply `K`. Opening both wide domains gave `E39` in
 229 and 230. Delaying every domain loses the proof in 231.
 
 [Suite 35](usages.lyr) defines `fn a` with 128 arrows and `pr a` with
@@ -229,7 +229,7 @@ substitutions in 234–237. Excluding the key at the bound loses 234 and
 seven levels of `f t t` over `nat`, sharing the two occurrences of `t`.
 The key comes after this domain and before the arrow. Visiting each copy
 separately exhausts the 256 visits of the binder scan. With no free
-record, rebuilding the arrow then gives `E39@94`. Counting the older
+record, rebuilding the arrow then gives `E39`. Counting the older
 domain once keeps the arrow and gives `K`.
 
 Case 255 changes the last argument of `f nat nat` to the newer key and
@@ -250,7 +250,7 @@ key equal to the bound.
 | 245–247 | Rebuild a record with a position, a flag or a nonzero third field. |
 | 248 | Replacing `p` with `(nat, (nat, usage))` reduces `p.1.0` to `nat`. |
 
-Before reuse, cases 240 and 241 gave `E39@94`. Returning every unchanged
+Before reuse, cases 240 and 241 gave `E39`. Returning every unchanged
 projection would keep the extra data in 245–247. The [theorem
 replay](path_theorems.lyr) also checks thirty extra uses of `product_kept`
 under one budget and rejects a copy with the wrong second projection.
@@ -316,13 +316,13 @@ In [cases.scopes.lyr](../../../lyren/compiler/dependent/tests/cases.scopes.lyr),
 | 122–125 | Save call with `0` for `r` (122–123); save next lambda as head (124–125) |
 | 126–131 | Fill result slot before substitution (126–127); mark call as binding (128–129); drop delayed-call prefix (130–131) |
 
-Bytes 132–134 leave zero arena space when opening a function type with `q` and argument `r`: results `nat` and `usage` preserve identity (`K`), while `forall (v @ q : nat) -> nat` needs a binding (`E39@94`).
+Bytes 132–134 leave zero arena space when opening a function type with `q` and argument `r`: results `nat` and `usage` preserve identity (`K`), while `forall (v @ q : nat) -> nat` needs a binding (`E39`).
 
 Fault build (`kernel_calls.bind_argument`: for domain tag 35, write `node b 2 0 0 0 0` into tag-25 cell while verifying original `arg`): on `let main := | (q : usage) (f : forall (p : usage) (v @ p : nat) -> nat) (x @ 0 : nat) -> f q x`, healthy gives `E49@73` and accepts `x @ q`, while faulty gives `E38@0` for `x @ 0`, `x @ q`, and unused `v @ 0`.
 
 ## Renaming under a binder
 
-In [cases.scopes.lyr](../../../lyren/compiler/dependent/tests/cases.scopes.lyr), opening `forall (r q : usage) (v @ q : nat) -> nat` at `0`: byte 135 leaves room only for `r`'s binding and `q`'s fresh key (`E39@94`); byte 136 leaves 6 records (2 bindings, 2 fresh keys, 2 function types) and requires `v`'s usage to be the new `q` (`K`).
+In [cases.scopes.lyr](../../../lyren/compiler/dependent/tests/cases.scopes.lyr), opening `forall (r q : usage) (v @ q : nat) -> nat` at `0`: byte 135 leaves room only for `r`'s binding and `q`'s fresh key (`E39`); byte 136 leaves 6 records (2 bindings, 2 fresh keys, 2 function types) and requires `v`'s usage to be the new `q` (`K`).
 
 Bytes 137–149 check [the replacement for `q`](../../../lyren/compiler/dependent/trusted.md#renaming-under-a-binder) (even = `K`, odd = `E38@0`):
 
@@ -335,7 +335,7 @@ Fault build (`substitution.rebind`: pass `node b 2 0 0 0 0` instead of `paramete
 
 ## Comparing two binders
 
-In [cases.scopes.lyr](../../../lyren/compiler/dependent/tests/cases.scopes.lyr), renaming `q` (left) and `r` (right) to one fresh key when each side already maps the other to `0`: byte 150 leaves 2 records (`K`), byte 152 leaves room only for left (`E39@94`), and bytes 151/153 pass `0` or a distinct fresh key (`E38@0`).
+In [cases.scopes.lyr](../../../lyren/compiler/dependent/tests/cases.scopes.lyr), renaming `q` (left) and `r` (right) to one fresh key when each side already maps the other to `0`: byte 150 leaves 2 records (`K`), byte 152 leaves room only for left (`E39`), and bytes 151/153 pass `0` or a distinct fresh key (`E38@0`).
 
 Source check (single line, no trailing LF):
 `let main := | (f : forall (p : usage) (v @ p : nat) -> nat) (g : (forall (q : usage) (w @ 0 : nat) -> nat) -> nat) -> g f`
@@ -350,7 +350,7 @@ Expect `E37@132` at `f`; changing `w @ r` to `w @ q` or `v @ p` to `v @ r` passe
 
 ### Comparing with a full arena
 
-Bytes 180–187 leave no room for a key (`K` when comparison matches expected, except allocation failure): `180` each returns own input (equal); `181–182` separate records for `nat`/`usage` (equal); `183` `x` bound left, free right (`E39@94`); `184–185` `nat` vs. `usage` either order (unequal); `186–187` same result, differing usages or domains (unequal). Byte `202` compares two `nat`-input functions sharing earlier `nat -> nat` (`K`); `203` sets unordered-graph flag (`E39@30`); `204` reverses `183` with space (`K` only if distinguished).
+Bytes 180–187 leave no room for a key (`K` when comparison matches expected, except allocation failure): `180` each returns own input (equal); `181–182` separate records for `nat`/`usage` (equal); `183` `x` bound left, free right (`E39`); `184–185` `nat` vs. `usage` either order (unequal); `186–187` same result, differing usages or domains (unequal). Byte `202` compares two `nat`-input functions sharing earlier `nat -> nat` (`K`); `203` sets unordered-graph flag (`E39@30`); `204` reverses `183` with space (`K` only if distinguished).
 
 ### Repeated type parameters
 
@@ -510,7 +510,7 @@ Preparing lint titles before calling
 
 ### Nested function types
 
-Bytes 188–191 leave 3 records (common var + 2 bindings): `188–189` use outer input as next usage; `190–191` as next domain; odd bytes refer to a free var on the right (`K` on all four, equality on even only). Byte `192` repeats `188` with 2 records (`E39@94`).
+Bytes 188–191 leave 3 records (common var + 2 bindings): `188–189` use outer input as next usage; `190–191` as next domain; odd bytes refer to a free var on the right (`K` on all four, equality on even only). Byte `192` repeats `188` with 2 records (`E39`).
 
 Longer check (single line, no trailing LF, extend `p0`..`p127` and `q0`..`q127` with single spaces):
 `let main := | (r : usage) (f : forall (p0 p1 : usage) (v @ p0 : nat) -> nat) (g : (forall (q0 q1 : usage) (w @ q0 : nat) -> nat) -> nat) -> g f`
@@ -526,7 +526,7 @@ Checks cleanly; changing only `z : a` to `z : t` gives `E37` at `v`. Count alloc
 
 ## Function eta
 
-In [cases.scopes.lyr](../../../lyren/compiler/dependent/tests/cases.scopes.lyr) with zero arena space: `154`, `156` compare `| x -> f x` with `f` in both orders (`K`); `155`, `157` change head/arg, `158` uses a partial application, `159` uses `x` (all need a fresh key: `E39@94`).
+In [cases.scopes.lyr](../../../lyren/compiler/dependent/tests/cases.scopes.lyr) with zero arena space: `154`, `156` compare `| x -> f x` with `f` in both orders (`K`); `155`, `157` change head/arg, `158` uses a partial application, `159` uses `x` (all need a fresh key: `E39`).
 
 Bytes 160–173 check [the two uses of the new input](../../../lyren/compiler/dependent/trusted.md#function-eta) (even = `K` with nonempty application cache field, odd = `E38@0`): `160–161` `0` on both sides; `162–163` `0` on application only; `164–165` different function; `166–167` binding as application; `168–169` `0` in clause binding alone; `170–171` reuse clause's old variable; `172–173` allocate numeral at new variable's address.
 
