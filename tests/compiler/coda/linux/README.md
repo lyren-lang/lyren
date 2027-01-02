@@ -282,6 +282,8 @@ have the same form. Ours need more threads or frames than the interpreter has, o
 
 For `sleep_ranked`, the waits are 90,000,000 and 1,000
 [nanoseconds](../../../../coda/.x/spec/instructions.md).
+[Each child](../graph/modules/rank_timeout.coda) retries a wait that returns 0,
+since a wake can be spurious. Only a timeout can reach the atomic increment.
 Neither thread wakes the other. The second can start after the first has finished
 its longer wait. Every run can therefore give the same order. `ranks after 90`
 requires the two words 0 and 1 in either order and at least 90 milliseconds on
