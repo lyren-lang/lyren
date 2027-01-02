@@ -1,7 +1,8 @@
 # Read a unit of S0 and write it with every declaration empty outside the roots.
 # .x/join.sh starts this for a list with the line --used.
 #
-# Every word of a declaration that stays counts, so one more than needed can stay. The
+# Every word of a declaration that stays counts, so one more than needed can stay. Only a
+# word in a text names nothing, as in the lists of files that the suites have. The
 # constructors of a sum stand for it. An import and a declaration without a name always
 # stay. Each line keeps its number.
 #
@@ -88,7 +89,10 @@ END {
     while (waiting) {
         i = waits[waiting--]
         for (j = from[i]; j < from[i + 1]; j++) {
-            $0 = block[j]
+            text = block[j]
+            # A text ends on its line, so a lone quote in a comment opens none.
+            gsub(/"([^"\\\n]|\\.)*"/, "", text)
+            $0 = text
             for (k = NF; k; k--) if ($k in named) stay_named($k)
         }
     }
