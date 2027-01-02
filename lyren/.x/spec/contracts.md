@@ -33,7 +33,27 @@ import contract. No stable compiler release exists.
 | Inference, effects and proofs | pp. 32–49, 95–101, 117–125; R026–R068; [core](core.lyr), [contracts](contracts.lyr) | Draft fragments. Proof checking, higher-dimensional composition and resource-preserving transport remain incomplete. |
 | Visibility, nominal identity and standard library | pp. 102–116, 130–199 | Book examples and design proposals. No complete executable module or standard library contract. |
 | Numbers, text, precedence and syntax extensions | pp. 290–294; R096–R138, R189–R269 | S0 accepts ASCII only. Its named types and reserved words are local to that dialect. |
-| Coda, editor, ABI, packages and builds | pp. 295–320; [architecture](00-design.md), [IR](../../../coda/), [models](../../../tests/) | Coda verifies, interprets and optimizes its own modules and emits Wasm and arm64 objects. No compiler of Lyren lowers to it yet. The editor reads S0 and the next dialect. Native ABI, editions and incremental builds are not implemented end to end. |
+| Coda, editor, ABI, packages and builds | pp. 295–320; [architecture](00-design.md), [IR](../../../coda/), [models](../../../tests/) | The [driver](#execution-paths) lowers checked Lyren programs to Coda. The editor reads Lyren and S0. Native ABI, editions and incremental builds are not implemented end to end. |
+
+## Execution paths
+
+[Source selection](33-build.md#source-selection) defaults to Lyren. An explicit
+S0 selection or a configuration file uses the bootstrap reader. The
+[dependent checker](../../compiler/dependent/) has a separate entry point.
+
+For a [project binary](33-build.md#project-commands), the selected label
+determines the root, imports and contracts for checking, interpretation,
+native execution and WASI. In the [dependency replay](../../build/tests/undeclared/transcript.txt),
+`lyr run --interpret --bin main` prints `42`. Selecting `bare` instead
+rejects the same file with E26 in both run modes.
+
+The [driver](../../cli/next.lyr) settles the checked tree before execution.
+The [reference evaluator](../../interpret/) reads the tree and its solution.
+Direct [native](../../cli/program.lyr) and [WASI](../../cli/webassembly.lyr)
+builds lower the marked tree through [Coda](../../coda/). Some units still
+require [generation](../../generate/) or [separate compilation](../../cli/separate.lyr).
+The evaluator requires a joined unit. These are implementation boundaries
+under [one checked program](33-build.md#one-checked-program).
 
 ## Differences to keep visible
 
@@ -44,7 +64,7 @@ import contract. No stable compiler release exists.
   [migration](16-division.md#bootstrap-transition) to an integer quotient. Do
   not infer general Lyren syntax from the S0 parser.
 - Both dialects bind with `:=` and write equality as `=`. In S0 it compares
-  two u32 values and gives a bool. In the next dialect it forms a
+  two u32 values and gives a bool. In Lyren it forms a
   [path type](10-elaboration.md#binding-update-and-equality), which a guard
   can decide. Both dialects reject the earlier spellings, `==` for the
   comparison and `=` for a binding.

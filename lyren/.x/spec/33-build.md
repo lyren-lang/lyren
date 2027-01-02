@@ -210,6 +210,10 @@ their declared backends. Selecting `--release` means `--profile release`.
   selected profile, which must produce a native host program. Start it in
   the caller's working directory with the arguments after the separator.
   Preserve standard streams and exit status. Build messages go to stderr.
+- `lyr run --interpret [--bin NAME]` selects the same binary, including
+  its declared dependencies and contracts. Use its source plan as for
+  `check`, without a build profile or a native product. Reject S0 targets,
+  profile options and program arguments before execution.
 - A file selects a source unit. `lyr exec FILE.lyr` has the same semantics.
   In the full dialect compile ahead of time, including with the optional
   `--native` spelling. A native failure stops the command. Only explicit

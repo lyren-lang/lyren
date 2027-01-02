@@ -1,8 +1,7 @@
 # Check, run and build the full dialect
 
-Start a [project](README.md#native-binaries-in-new-projects) in the
-[full dialect](../syntax/) (often called "next dialect" because the toolchain uses S0)
-with `lyr new demo`.
+Start a [Lyren project](README.md#native-binaries-in-new-projects) with
+`lyr new demo`. Ordinary sources use the [full language](../syntax/) by default.
 
 ## Run a project or a file
 
@@ -17,9 +16,13 @@ and executes one program in the caller's cwd (forwarding output and exit status)
 - `lyr run [EXTRA.lyr...] MAIN.lyr` selects files directly; `lyr check FILE.lyr` checks
   only; `lyr build FILE.lyr` emits a [native program](#native-programs) (or
   [`--wasm-poll`](#asynchronous-wasm) / [`--world`](#components)).
-- Full-dialect `run` compiles AOT (stops on error); use `lyr run --interpret FILE.lyr` for
-  the [reference evaluator](../interpret/) (the [example below](#units) runs there while
-  the compiler reports `N38`).
+- `lyr run` compiles ahead of time and stops on error. To compare the same
+  binary with the [reference evaluator](../interpret/), use
+  `lyr run --interpret` or `lyr run --interpret --bin NAME`. This uses the
+  declared dependencies and contracts even when two targets share a source.
+  It needs no native profile and accepts no program arguments.
+- `lyr run --interpret FILE.lyr` selects a file directly, without a target.
+  The [example below](#units) runs there while the compiler reports `N38`.
 - Package `run`/`build` share executables (`dev` default; `--release` or `--profile NAME`).
 - `lyr exec FILE.lyr` matches `lyr run FILE.lyr` (`--native` still accepted). Use
   `lyr task NAME` for [tasks](README.md#tasks) (legacy `lyr run NAME`/`-r NAME` still pick
@@ -27,8 +30,9 @@ and executes one program in the caller's cwd (forwarding output and exit status)
 
 ## Dialects
 
-Packages declare `dialect := full` (specification [full language](../.x/spec/)) or `s0`
-([S0 subset](../.x/spec/s0/README.md)):
+A package needs no dialect setting by default. In a workspace that explicitly
+selects the [S0 subset](../.x/spec/s0/README.md), a package can opt back into
+the [full language](../.x/spec/) with this declaration.
 
 ```lyren
 let env.std.build.(full, package)

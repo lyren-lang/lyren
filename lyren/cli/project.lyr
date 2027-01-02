@@ -4,12 +4,20 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get)
 
-let project_run : u32 -> u32 -> u32 -> u32 :=
-  | at binary profile -> (
+let binary_mode := (
+  | default_binary
+  | profiled_binary u32
+  | interpreted_binary
+)
+
+let project_run : u32 -> u32 -> binary_mode -> u32 :=
+  | at binary mode -> (
     let word := option at;
     match word with
-      | 0 -> run_binary binary profile at
-      | _ when matches word "--"    -> run_binary binary profile (at + 1)
+      | 0 -> run_binary binary mode at
+      | _ when matches word "--"    -> match mode with
+        | interpreted_binary -> fail "Only a native program takes arguments."
+        | _                  -> run_binary binary mode (at + 1)
       | _ when matches word "--bin" -> match binary with
         | 0 -> (
           let id := option (at + 1);
@@ -17,31 +25,67 @@ let project_run : u32 -> u32 -> u32 -> u32 :=
             | 0 -> wants "a NAME after --bin"
             | _ when flag_word id -> wants "a NAME after --bin"
             | _                   -> 0;
-          project_run (at + 2) id profile
+          project_run (at + 2) id mode
         )
         | _ -> unexpected word
-      | _ when 0 < profile -> unexpected word
-      | _ when matches word "--release" ->
-        project_run (at + 1) binary (literal "release")
-      | _ when matches word "--profile" ->
-        project_run (at + 2) binary (profile_name (at + 1))
-      | _                               -> unexpected word
+      | _ -> match mode with
+        | default_binary -> match word with
+          | _ when matches word "--interpret" ->
+            project_run (at + 1) binary interpreted_binary
+          | _ when matches word "--release"   ->
+            project_run (at + 1) binary (profiled_binary (literal "release"))
+          | _ when matches word "--profile"   ->
+            project_run (at + 2) binary (profiled_binary (profile_name (at + 1)))
+          | _                                 -> unexpected word
+        | _              -> unexpected word
   )
 
 // The path relative to the root ends in a slash so place_below includes the
 // directory itself. Outside any member a name must be unique across the workspace.
-let run_binary : u32 -> u32 -> u32 -> u32 :=
-  | binary requested first -> (
+let run_binary : u32 -> binary_mode -> u32 -> u32 :=
+  | binary mode first -> (
     let (source, inputs) := open_workspace 0;
     let planning (dir := dir, graph := graph, ..) := inputs;
     let here  := append (current_path 0) (literal "/");
     let below := slice here (length dir + 1) (length here);
     let b     := buffer graph;
     let (member, _) := place_below b (buffer below);
-    let target  := select_binary b member binary 0 0 0;
-    let profile := match requested with
-      | 0 -> literal "dev"
-      | _ -> requested;
+    let target := select_binary b member binary 0 0 0;
+    match mode with
+      | interpreted_binary -> interpret_binary inputs target
+      | default_binary     -> native_binary inputs source target (literal "dev") first
+      | profiled_binary profile -> native_binary inputs source target profile first
+  )
+
+// As for check, take the source rows without requiring a native profile.
+// Keep the label through target_unit: two targets can share a root and
+// have different dependencies and contracts.
+let interpret_binary : planning -> u32 -> u32 :=
+  | inputs target -> (
+    let planning (graph := graph, ..) := inputs;
+    let rows := plan_alone inputs (check_request target);
+    let plan := append (binary_header 0) rows;
+    let path := source_root inputs plan;
+    match dialect_there path with
+      | in_s0   -> (
+        let why := literal " is in S0, which has no reference evaluator.";
+        fatal 0 0 (append target why)
+      )
+      | in_full -> (
+        let _     := run_source_generators inputs plan;
+        let files := target_unit graph target path;
+        let unit  := accepted_unit files (joined_source files) for_value;
+        let _     := commit inputs;
+        run_accepted files unit (literal "")
+      )
+  )
+
+let binary_header : u32 -> u32 :=
+  | _ -> literal "B\n"
+
+let native_binary : planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | inputs source target profile first -> (
+    let planning (dir := dir, ..) := inputs;
     let plan := target_plan inputs to_build (plan_request target profile) 0;
     let _    := ensure (is_native (record_byte plan 0))
       "Running a binary needs a native host profile. Use --profile NAME.";

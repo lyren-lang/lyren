@@ -21,6 +21,12 @@ The [project guide](../AGENTS.md#select-the-work) links workflows under `.agents
 
 ## Current handoff
 
+- [Project execution](../lyren/build/next.md#run-a-project-or-a-file) — in a new
+  project, compare `lyr run` with `lyr run --interpret`. Both select the same
+  target. The [CLI replay](../lyren/build/tests/undeclared/transcript.txt) checks
+  E26 on a sibling target with the same root. The evaluator still needs a
+  [joined unit](../lyren/.x/spec/contracts.md#execution-paths).
+
 - **Checked machine & poll** — After `./x boot`, `node --test tests/compiler/wasm/poll/{compat,poll,scratch,write}.test.mjs` checks [contended parent waits](../.x/bench/wasm_async.md#contended-parent-waits), [pending calls](../tests/compiler/wasm/poll/retention.mjs), [byte buffer release](../tests/compiler/wasm/poll/scratch.mjs) and transfer of [byte arguments](../lyren/build/web/promises.md#exchange-bytes). A parked parent uses one abort listener with `Atomics.waitAsync` or the [timer fallback](../lyren/build/web/workers.md#supply-a-host). An early release needs none. The memory tests enable GC in child processes. Both hosts [hand off full buffers](../.x/bench/wasm_async.md#handing-off-full-byte-buffers). Short [text](../tests/compiler/wasm/poll/text_inputs.lyr) and [byte](../tests/compiler/wasm/poll/byte_inputs.lyr) inputs release excess space even with a cached name. One [spare reply buffer](../.x/bench/wasm_async.md#input-and-reply-storage-during-a-pause) can survive a pause. Callback lifetime and Worker startup remain pending in [#6388](https://github.com/lyren-lang/lyren/issues/6388).
   `node --test tests/compiler/wasm/poll/{compat,stream,jspi}.test.mjs` checks
   [listener reuse](../.x/bench/wasm_async.md#cancellable-replies) across
