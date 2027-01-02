@@ -410,8 +410,8 @@ cannot recompute per use.
   loans (`ref (array t n)`), `cell a` by value before `a` is known, type letters
   inferred from call-made owner loans, `decide`, non-integer/bool equality or
   first-class equality, `==`/`!=` ([chapter
-  10](../.x/spec/10-elaboration.md#binding-update-and-equality)), chained comparisons
-  (`a < b < c`), non-numeric orders, integer `/`, printing `float 16` or `float 128`,
+  10](../.x/spec/10-elaboration.md#binding-update-and-equality)), non-numeric orders,
+  integer `/`, printing `float 16` or `float 128`,
   floats or non-int/text types in string holes, unbounded `nat`/`int` sums, `box ()`,
   scaled integers `> 2` words, `str`-checked matches not returning literals in all
   arms, freeing built texts, and unprintable `V` result types.
