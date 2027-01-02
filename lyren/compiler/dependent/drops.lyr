@@ -5,11 +5,11 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, slack)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, second, tag_of, third)
-let env.package.dependent.arithmetic.(numeral, plus, times_nat)
+let env.package.dependent.arithmetic.(numeral, parts, plus, times, times_nat)
 let env.package.dependent.kernel_ends.(older)
 let env.package.dependent.monomials.(copy_sum)
 let env.package.dependent.substitution
-let env.package.dependent.syntax.(one_less)
+let env.package.dependent.syntax.(finish_nat, one_less, pending_limb, split_nat)
 
 // Whether a method drops the result at a component. Without a motive there is none.
 let {super} drops_result : bytes -> u32 -> u32 -> bool :=
@@ -33,36 +33,100 @@ let {super} last_step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // Return zero to take the usual steps. With an unknown prefix, start is
 // the induction at that prefix. Only count is available for computation.
-let {super} repeated_step : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b step count start -> match tag_of b step with
+let {super} repeated_step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b step rest count start -> match tag_of b step with
     | 12 when 1 < count -> (
       let fn := third b step;
       match tag_of b fn with
         | 12 when first b step = first b fn   -> 0
-        | 12 when tag_of b (second b fn) = 34 -> repeat_addition b fn count start
+        | 12 when tag_of b (second b fn) = 34 ->
+          repeat_addition b (first b step) fn rest count start
         | _                                   -> 0
     )
     | _                 -> 0
 
-// Only the exact accumulator key, alone or once plus a numeral.
-// Check the whole tail so neither the index nor any other term can hide in it.
-let repeat_addition : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b fn count start -> (
+// The accumulator must occur once. Apart from a numeral the only
+// other summand allowed is a multiple of the exact index key.
+let repeat_addition : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b index fn rest count start -> (
     let key  := first b fn;
     let body := third b fn;
     match tag_of b body with
       | _ when 0 < tag_of b key - 1 -> 0
       | 1 when body = key           -> start
-      | 68 when first b body = key -> (
-        let scale := second b body;
-        let tail  := third b body;
-        match tag_of b scale with
-          | 2 when first b scale = 1 -> match tag_of b tail with
-            | 2 -> plus b start (numeral b (times_nat b count (first b tail)))
+      | 68 when tag_of b (second b body) = 2 -> (
+        let (x, a, tail) := parts b body;
+        match tag_of b tail with
+          | 2 when x = key -> match a with
+            | 1 -> plus b start (numeral b (times_nat b count (first b tail)))
             | _ -> 0
-          | _                        -> 0
+          | _ when tag_of b index = 1 -> (
+            let (scale, extra) := index_term b index key x a tail;
+            match scale with
+              | 0 -> 0
+              | _ -> add_in_order b (x = key) start (series b rest count scale extra)
+          )
+          | _                         -> 0
       )
-      | _                          -> 0
+      | _                                    -> 0
+  )
+
+// Keep the step's term order in equality diagnostics.
+let add_in_order : bytes -> bool -> u32 -> u32 -> u32 :=
+  | b starts_with_key start change -> match starts_with_key with
+    | true  -> plus b start  change
+    | false -> plus b change start
+
+// A sum can end in a lone variable or a second product and a numeral.
+// Check both orders. A zero scale leaves the ordinary steps in charge.
+let index_term : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b index key x a tail -> match tag_of b tail with
+    | 1 -> (index_scale index key x a tail 1, 0)
+    | 68 when tag_of b (second b tail) = 2 -> (
+      let (y, c, last) := parts b tail;
+      match tag_of b last with
+        | 2 -> (index_scale index key x a y c, first b last)
+        | _ -> (0, 0)
+    )
+    | _                                    -> (0, 0)
+
+let index_scale : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | index key x a y c -> match true with
+    | _ when x = key   -> match a with
+      | 1 when y = index -> c
+      | _                -> 0
+    | _ when x = index -> match c with
+      | 1 when y = key -> a
+      | _              -> 0
+    | _                -> 0
+
+// Sum scale * (rest + i) + extra for 0 <= i < count. Divide the even
+// factor of count * (count - 1) before multiplying.
+let series : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b rest count scale extra -> (
+    let (low, _) := split_nat b count;
+    let other := match low % 2 with
+      | 0 -> one_less b count
+      | _ -> count;
+    let triangle := times_nat b (half b count 0) other;
+    let indices  := plus b (times b rest (numeral b count)) (numeral b triangle);
+    let change   := times b (numeral b scale) indices;
+    plus b change (numeral b (times_nat b count extra))
+  )
+
+// A digit borrows half the base from the next digit when that digit
+// is odd. Finish before a leading 1 could become a leading zero.
+let half : bytes -> u32 -> u32 -> u32 :=
+  | b n pending -> (
+    let (low, high) := split_nat b n;
+    match high with
+      | _ when arena.failed b -> 0
+      | _ when high < 2       -> finish_nat b pending (low / 2 + high * 500000000)
+      | _ -> (
+        let (next, _) := split_nat b high;
+        let digit := low / 2 + next % 2 * 500000000;
+        half b high (pending_limb b digit pending)
+      )
   )
 
 // The kernel relies on the answer. True means that the key of the input is nowhere in the

@@ -590,16 +590,16 @@ If a method ignores its earlier result, as in `| y b -> f y`, [drops.lyr](drops.
 keeps only the last step. For `m + count` with count above one, copy the sum once
 with tail `count - 1`, skipping induction at m. The checker also skips unused
 results at the components of a declared sum.
-So the `equal` of [sets.lyr](../../../tests/dependent/theorems/sets.lyr), one induction
-inside another, takes about n steps for `equal n n`. It took about 1.8 to the power of n. An
-argument that the source writes is checked, and so it is computed, even if the function
-drops it. Each of the n steps stands inside the one before it, and somewhat above `equal 80 80`
-that nesting reaches the depth limit (E39).
+In [sets.lyr](../../../tests/dependent/theorems/sets.lyr), two nested inductions
+for `equal n n` take about n steps, down from 1.8 to the power of n. Written
+arguments are still checked even when dropped. The n nested steps reach
+the depth limit (E39) somewhat above `equal 80 80`.
 
-For a step `| n a -> a + k` with numeral k, [repeated_step](drops.lyr) adds
-`count * k` once. The normal form must have the exact key of a with coefficient
-one and only a numeral after it. The key alone leaves the result unchanged.
-For `m + count`, start at `elim p z s m`. Only a zero m gives z.
+For `m + t` with numeral t, [repeated_step](drops.lyr) starts at `elim p z s m`.
+Only a zero m gives z. A step `| n a -> a + c*n + k` adds, over t steps,
+`c * (m*t + t*(t-1)/2) + k*t`, since the indices run from m through m+t−1.
+The normal form must contain the exact key of a once. Only the index key
+with numeral coefficient c and a numeral k may accompany it. Either can be absent.
 
 When checking an order fails, the renderer compares the saved left
 endpoints of the expected and supplied orders, then the right endpoints.

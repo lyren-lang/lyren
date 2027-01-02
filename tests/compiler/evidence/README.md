@@ -116,8 +116,11 @@ need no comparison. Changing only the argument on one side gives
 The [repeated addition cases](places.lyr) check and export a billion
 and one additions of 1,000,000,001 starting at 7. Reducing the answer
 by one gives `E38`. The [induction rule](../../../lyren/compiler/dependent/numbers.md)
-also applies to a known suffix of an unknown number. Changing the step
-to read the index or double the accumulator still needs the ordinary walk.
+also applies to a known suffix of an unknown number. Summing the first
+billion odd numbers must give a square, with the initial 7 counted once.
+Starting at an unknown m adds twice m for each term. Omitting that
+contribution must give `E38`. Doubling the accumulator or squaring the
+index still needs the ordinary walk.
 
 For a smaller comparison after boot, send the byte `D` followed by the
 unit. Expect just `D` and exit status 0.
@@ -138,6 +141,12 @@ On macOS arm64 at `a7b77e0237`, the median was 46.332 ms before and
 startup). Counting successful 20-byte allocations in `arena.node` separately
 gave 1,198,745 and 308 records. For `n + a + 2` and `r 3000 = 4504507`,
 both versions allocated 53,767 records.
+
+To measure the index case, use `a + n + 2` and `r 60000 = 1800090007`
+in the same command. With the same sampling procedure on macOS arm64,
+the median fell from 53.180 ms at `db1bf0d4d4` to 2.325 ms. The two
+runs allocated 991,148 and 330 records per check. For `a + n*n` with
+`r 500 = 41541757` both allocated 7,827 records.
 
 The [long arithmetic chains](theorems.lyr) check and export 1,024 copies
 of an order proof under addition and multiplication. The sum has 1,023
