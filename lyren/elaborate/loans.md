@@ -74,6 +74,8 @@ For `(red : u5, green : u6, blue : u5)`, writing `green` (same byte as `red`) is
 
 Product components, record fields, and `ok`/`err` payloads keep loans separate recursively; patterns, projections, and `x?` extract only their part's loans (array elements form one part; single-loan-part types keep all loans). In call results, each part keeps what its type admits (`swap (view x, view y)` separates `x` and `y`; `twin : ref t -> ref t -> (ref t, ref t)` merges both). Using a whole name (`match p`, `p.left`) uses all its parts.
 
+A field behind a loan stays where it is, be the loan the local itself (`p : ref person`) or a field on the path (`c.who : mut person` in `c.who.name`). A [pattern](elements.lyr) looks at it there. A name for a part that does not copy, as `let m := p.name`, would be a loan of it ([chapter 26](../.x/spec/26-destruction.md)), which is [`unsupported pattern`](../../tests/soundness/ownership/field_of_ref_named.lyr). Only a local that holds the value itself can [give a field away](owned_paths.md).
+
 ## What a call stores
 
 Calls with `state` may store loans into a lent cell or `mut` input. Declared functions store only matching type parameters or named regions (`put : ref {r} (cell a) -> a -> () / state r`); unnamed input regions are distinct, so `| (c : ref (cell (ref t))) (x : ref t) -> cell.set c x` is unsupported unless both name `{q}`. Undeclared callees (`cell.set`, inputs, locals) may store any argument loan.

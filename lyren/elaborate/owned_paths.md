@@ -272,7 +272,8 @@ for the arguments of the type, see `des_instance` in
 
 A field moves out of a local whose type can hold a loan if the field itself cannot, as
 `s.state` out of any `stream a`. The loans stay with the other fields. Moving `s.buffer`
-where `a` is still a parameter is unsupported.
+where `a` is still a parameter is unsupported. The local has to hold the field itself. With
+`s : ref (stream a)` it stays, see [loans](loans.md#parts).
 
 ## Fields in futures and closures
 
