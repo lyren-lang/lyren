@@ -276,6 +276,15 @@ threads [threaded.lyr](threaded.lyr) runs each program of [threads.txt](../graph
 race, and those of [threads.txt](threads.txt) here, 13 times before and after all passes. The lines
 have the same form. Ours need more threads or frames than the interpreter has, or sleep.
 
+For `sleep_ranked`, the waits are 90,000,000 and 1,000
+[nanoseconds](../../../../coda/.x/spec/instructions.md).
+Neither thread wakes the other. The second can start after the first has finished
+its longer wait. Every run can therefore give the same order. `ranks after 90`
+requires the two words 0 and 1 in either order and at least 90 milliseconds on
+the monotonic clock around each run. This includes process and scheduling time.
+The [interpreter](../../../../coda/graph/threads.md) advances time only when no
+thread can run, so its [rank tests](../wire/waits_runs.txt) still check exact order.
+
 In the same way `shares` says whether the target knows
 [atomic forms](../../../../coda/graph/atomics.md#on-a-processor). One that does not has to refuse
 the programs of [atomicless.txt](atomicless.txt), which have each of them. One that does runs the
