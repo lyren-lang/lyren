@@ -7,8 +7,9 @@ The [native replay](../../../.x/standalone.lyr) builds the specializer,
 the rejection cases and the function entry with the single-file compiler.
 Its [ELF writer](../backends/native/linux_x64.lyr) reserves 64 bytes per
 instruction below the data segment. [General word reads](arena.lyr) share
-one function. The record accessors and [natural number splitter](syntax.lyr)
-read fields directly to keep [delayed domains](../../../tests/compiler/evidence/usages.lyr)
+one function. The record accessors, [binding lookup](faces.lyr)
+and [natural number splitter](syntax.lyr) read fields directly to keep
+[delayed domains](../../../tests/compiler/evidence/usages.lyr)
 and [large indices](../../../tests/compiler/evidence/replay.lyr) within the
 native runners' fuel budgets. The replay compares the specialized programs with their
 handwritten counterparts and checks all 65,536 byte pairs.
