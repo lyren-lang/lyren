@@ -262,7 +262,7 @@ let pair : type 0 := (
 - The comma takes no column when a line is measured. Where the list breaks, a comma of the
   source stays at the end of the last line.
 - A product of one, such as `(1,)` or `(core := core,)`, keeps its comma, which makes it a
-  product.
+  product. So does the index of `row[i,]`.
 - A comma with a comment next to it stays.
 
 [commas.lyr](commas.lyr) gives such a comma no width before the layout reads the tokens, and
