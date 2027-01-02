@@ -4,7 +4,10 @@ let env.core.(
   proof.(elim, refl),
   universe.(type),
 )
-let env.std.proof.numbers.(parts, quotient, remainder, remainder_below, only_remainder)
+let env.std.proof.numbers.(
+  parts, quotient, remainder, remainder_below, only_remainder, compared, compare,
+  at_most, at_least,
+)
 let env.cases.(or, left, right, by_cases, void, absurd)
 
 // Chapter 41. Raw terms can contain any natural number and ill-sorted arms.
@@ -316,3 +319,213 @@ let taken : step skipped (number 0) := yes
 
 let outside : typed skipped octet -> void := opaque
   | d -> d.1.1.1
+
+// A tree records its sort by construction. Each literal carries the
+// bound that erasure forgets. A branch has just one result sort.
+let {pub} tree : sort -> type 0 := (
+  | lit     {n : nat} (n < modulus) : tree octet
+  | boolean bool : tree truth
+  | add8    (tree octet, tree octet) : tree octet
+  | branch  {s : sort} (tree truth, tree s, tree s) : tree s
+)
+
+let {pub} erase : ∀ (s : sort) -> tree s -> term :=
+  | s a ->
+    elim (| (s : sort) (a : tree s) -> term) (
+      | {n : nat} (h : n < modulus) -> number n
+    ) (| (b : bool) -> bit b) (
+      | (p : (tree octet, tree octet)) (x y : term) -> plus (x, y)
+    ) (
+      | {s : sort} (p : (tree truth, tree s, tree s)) (c x y : term) -> choose (c, x, y)
+    ) a
+
+let {pub} erased : ∀ (s : sort) (a : tree s) -> typed (erase s a) s := opaque
+  | s a ->
+    elim (
+      | (s : sort) (a : tree s) -> typed (erase s a) s
+    ) (| {n : nat} (h : n < modulus) -> (refl, h)) (| (b : bool) -> refl) (
+      | (p : (tree octet, tree octet)) (x : typed (erase octet p.0) octet)
+        (y : typed (erase octet p.1) octet) -> (refl, x, y)
+    ) (
+      | {s : sort} (p : (tree truth, tree s, tree s))
+        (c : typed (erase truth p.0) truth) (x : typed (erase s p.1.0) s)
+        (y : typed (erase s p.1.1) s) -> (c, x, y)
+    ) a
+
+let {pub} origin : term -> sort -> type 0 :=
+  | t s -> (a : tree s, erase s a = t)
+
+let cast_tree : ∀ (t : term) (a s : sort) -> a = s -> origin t a -> origin t s := opaque
+  | t a s e r -> elim (| (b : sort) (q : a = b) -> origin t b) r e
+
+let recover : term -> type 0 :=
+  | t -> ∀ (s : sort) -> typed t s -> origin t s
+
+let rebuild_sum :
+  ∀ (x y : term) -> origin x octet -> origin y octet -> origin (plus (x, y)) octet :=
+  | x y p q -> (
+    add8 (p.0, q.0),
+    | i -> plus (p.1 i, q.1 i),
+  )
+
+let rebuild_choice :
+  ∀ (c x y : term) (s : sort) ->
+    origin c truth -> origin x s -> origin y s -> origin (choose (c, x, y)) s :=
+  | c x y s p q r -> (
+    branch (p.0, q.0, r.0),
+    | i -> choose (p.1 i, q.1 i, r.1 i),
+  )
+
+let {pub} rebuild : ∀ (t : term) -> recover t := opaque
+  | t ->
+    elim (| (t : term) -> recover t) (
+      | n s d -> cast_tree (number n) octet s d.0 (lit {n := n} d.1, refl)
+    ) (| b s d -> cast_tree (bit b) truth s d (boolean b, refl)) (
+      | p h k s d ->
+        cast_tree (plus p) octet s d.0 (
+          rebuild_sum p.0 p.1 (h octet d.1.0) (k octet d.1.1)
+        )
+    ) (
+      | p h k l s d ->
+        rebuild_choice p.0 p.1.0 p.1.1 s (h truth d.0) (k s d.1.0) (l s d.1.1)
+    ) t
+
+// Only a candidate sort. A choice still needs a guard and two checked arms.
+let {pub} hint : term -> sort := elim (| (t : term) -> sort) (| (n : nat) -> octet) (
+  | (b : bool) -> truth
+) (| (p : (term, term)) (x y : sort) -> octet) (
+  | (p : (term, term, term)) (c x y : sort) -> x
+)
+
+let {pub} only_sort : ∀ (t : term) (s : sort) -> typed t s -> hint t = s := opaque
+  | t ->
+    elim (
+      | (t : term) -> ∀ (s : sort) -> typed t s -> hint t = s
+    ) (| n s d -> d.0) (| b s d -> d) (| p h k s d -> d.0) (
+      | p h k l s d -> k s d.1.0
+    ) t
+
+let decision : type 0 -> type 0 :=
+  | p -> or p (p -> void)
+
+let together : ∀ {p q : type 0} -> decision p -> decision q -> decision (p, q) :=
+  | a b ->
+    by_cases (decision (p, q)) a (
+      | x ->
+        by_cases (decision (p, q)) b (| y -> left (x, y)) (| f -> right (| e -> f e.1))
+    ) (| f -> right (| e -> f e.0))
+
+let tag : sort -> nat := elim (| (s : sort) -> nat) 0 1
+
+let distinct : octet = truth -> void :=
+  | h -> at_least {x := 0} {y := 1} (| i -> tag (h i))
+
+let is_octet : ∀ (s : sort) -> decision (octet = s) := elim (
+  | (s : sort) -> decision (octet = s)
+) (left refl) (right distinct)
+
+let reversed : truth = octet -> void :=
+  | h -> distinct (| i -> h (¬i))
+
+let is_truth : ∀ (s : sort) -> decision (truth = s) := elim (
+  | (s : sort) -> decision (truth = s)
+) (right reversed) (left refl)
+
+let fits : ∀ (n : nat) -> decision (n < modulus) :=
+  | n ->
+    elim (
+      | (r : compared modulus n) -> decision (n < modulus)
+    ) (
+      | (p : modulus ≤ n) -> right (| q -> q + p)
+    ) (| (q : n < modulus) -> left q) (compare modulus n)
+
+let {pub} check_sort : ∀ (t : term) (s : sort) -> decision (typed t s) := opaque
+  | t ->
+    elim (
+      | (t : term) -> ∀ (s : sort) -> decision (typed t s)
+    ) (| n s -> together (is_octet s) (fits n)) (| b s -> is_truth s) (
+      | p h k s -> together (is_octet s) (together (h octet) (k octet))
+    ) (| p h k l s -> together (h truth) (together (k s) (l s))) t
+
+let answer : term -> type 0 :=
+  | t -> or (origin t (hint t)) (∀ (s : sort) -> typed t s -> void)
+
+let at_hint : ∀ (t : term) (s : sort) -> typed t s -> typed t (hint t) := opaque
+  | t s d ->
+    elim (
+      | (b : sort) (q : hint t = b) -> typed t b -> typed t (hint t)
+    ) (| x -> x) (only_sort t s d) d
+
+let {pub} decide : ∀ (t : term) -> answer t := opaque
+  | t ->
+    by_cases (answer t) (check_sort t (hint t)) (| d -> left (rebuild t (hint t) d)) (
+      | f -> right (| s d -> f (at_hint t s d))
+    )
+
+let {pub} guess : type 0 := (
+  | some sort
+  | none
+)
+
+let report : ∀ (t : term) -> answer t -> guess :=
+  | t a -> by_cases guess a (| r -> some (hint t)) (| f -> none)
+
+let {pub} infer : term -> guess :=
+  | t -> report t (decide t)
+
+let {pub} accepted : ∀ (t : term) (s : sort) -> typed t s -> infer t = some s := opaque
+  | t s d ->
+    elim (
+      | (a : answer t) -> report t a = some s
+    ) (| r i -> some (only_sort t s d i)) (
+      | f -> absurd (none = some s) (f s d)
+    ) (decide t)
+
+let {pub} round_trip : ∀ (s : sort) (a : tree s) -> infer (erase s a) = some s :=
+  | s a -> accepted (erase s a) s (erased s a)
+
+// A successful report determines the sort carried by its witness. A
+// failure has no such path, as witnessed by the two distinct tags.
+let present : guess -> nat := elim (| (g : guess) -> nat) (| (s : sort) -> 1) 0
+
+let extract : guess -> sort := elim (| (g : guess) -> sort) (| (s : sort) -> s) octet
+
+let absent : ∀ (s : sort) -> none = some s -> void :=
+  | s e -> at_least {x := 0} {y := 1} (| i -> present (e i))
+
+let {pub} reconstructed : ∀ (t : term) (s : sort) -> infer t = some s -> origin t s :=
+  opaque
+    | t s ->
+      elim (| (a : answer t) -> report t a = some s -> origin t s) (
+        | r e -> cast_tree t (hint t) s (| i -> extract (e i)) r
+      ) (| f e -> absurd (origin t s) (absent s e)) (decide t)
+
+let from_tree : ∀ (t : term) (s : sort) -> origin t s -> typed t s := opaque
+  | t s r -> elim (| (u : term) (e : erase s r.0 = u) -> typed u s) (erased s r.0) r.1
+
+let {pub} inferred_run : ∀ (t : term) (s : sort) -> infer t = some s -> result t s :=
+  opaque
+    | t s e -> evaluates t s (from_tree t s (reconstructed t s e))
+
+let no_origin :
+  ∀ (t : term) -> (∀ (s : sort) -> typed t s -> void) -> origin t (hint t) -> void :=
+  | t bad r -> bad (hint t) (from_tree t (hint t) r)
+
+let {pub} refused :
+  ∀ (t : term) -> (∀ (s : sort) -> typed t s -> void) -> infer t = none := opaque
+    | t bad ->
+      elim (| (a : answer t) -> report t a = none) (
+        | r -> absurd (some (hint t) = none) (no_origin t bad r)
+      ) (| f -> refl) (decide t)
+
+let wrapped_sort : infer boundary = some octet := accepted boundary octet bounded
+
+let skipped_sort : infer skipped = none := refused skipped (| s d -> d.1.1.1)
+
+let mixed : term := choose (bit true, bit false, number 0)
+
+let mixed_sort : infer mixed = none := refused mixed (
+  | s d ->
+    at_most {x := 1} {y := tag s} (| i -> tag (d.1.0 i))
+      + at_least {x := 0} {y := tag s} (| i -> tag (d.1.1.0 i))
+)

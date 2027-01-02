@@ -85,11 +85,24 @@ induction on steps, `follows` shows that a step to r forces that action
 to be `advance r`. Addition uses uniqueness of the remainder. Projecting
 the successor gives `deterministic` for any two steps from the same term.
 
+The indexed family `tree s` records the literal bound and the common
+sort of both arms. The proof `erased` types its erasure at s. In the other
+direction, `rebuild` converts a typing derivation into a tree together
+with an equality between its erasure and the input.
+
+The model separates guessing from checking. The function `hint` takes
+the sort of a choice from its first arm. By `only_sort`, any derivation
+must have this sort. Then `check_sort` decides all premises, including
+the guard and the other arm. A failed check at the candidate sort rules
+out every sort. The proof `round_trip` shows that inferring after erasure
+returns the original sort. Conversely, `reconstructed` recovers a tree
+from any successful inference, and `inferred_run` gives a finite run to
+a value of the inferred sort. Neither proof requires unique proof terms.
+
 Replay with `lyr check --dependent tests/dependent/theorems/octets.lyr`.
 [Suite 92](../../../tests/compiler/evidence/theorems.md) also checks the
-rejection of a derivation for 0 used at 256. Reconstruction after erasure,
-correspondence with the implementation and independent certification
-remain open.
+rejection of a derivation for 0 used at 256. Correspondence with the
+implementation and independent certification remain open.
 
 ## Certification
 
