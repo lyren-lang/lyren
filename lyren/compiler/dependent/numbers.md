@@ -584,12 +584,12 @@ the decimal digits of `(10^k - 1)^2` to check both operations.
 | `follows b given order` | Whether the second order follows from the first one by counting |
 | `refuted b order` | Whether no number satisfies it, by counting |
 | `joint b left right`, `area b left right` | The order that the sum or the product of two proofs has |
-| `split b x` | x without the numeral at its end, and that numeral |
-| `recur b p methods n` | `elim p z s n`, computed as far as that numeral goes |
+| `recur b p methods n` | `elim p z s n`, computed as far as the trailing numeral allows |
 
-Terms are kept computed, so each step of an induction costs its whole value. If the method
-drops the earlier result, as `| y b -> f y` does, [drops.lyr](drops.lyr) finds that out and
-only the last step is made. The same holds for the result at a component of a declared sum.
+If a method ignores its earlier result, as in `| y b -> f y`, [drops.lyr](drops.lyr)
+keeps only the last step. For `m + count` with count above one, copy the sum once
+with tail `count - 1`, skipping induction at m. The checker also skips unused
+results at the components of a declared sum.
 So the `equal` of [sets.lyr](../../../tests/dependent/theorems/sets.lyr), one induction
 inside another, takes about n steps for `equal n n`. It took about 1.8 to the power of n. An
 argument that the source writes is checked, and so it is computed, even if the function
