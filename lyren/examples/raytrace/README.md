@@ -82,12 +82,6 @@ $ lyr exec --native lyren/examples/raytrace/tests.lyr
 
 The program works around these limits of the native backend on this revision:
 
-- `math.power`, `math.angle` and the other functions of `env.std.num.wide` stop the
-  build with a limit of the generator. The gamma is 2 instead of 2.2, so that a square
-  root does, and [camera.lyr](camera.lyr) has its own sine.
-- A float constant without a type, such as `let big := 1e30`, stops a native build
-  with `N38 Not compiled yet: unsupported tree` in `env.std.cmp`. The constants here
-  are written `let big : f64 := 1e30`.
 - A function has room for 64 words of locals. A function that reads a whole
   `material` and several vectors goes past that, so `lit` reads one field at a time.
 - Only the first four inputs show that a recursion ends, so the counter comes first.
