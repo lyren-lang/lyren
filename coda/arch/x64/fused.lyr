@@ -12,7 +12,13 @@ let env.package.machine.constants
 
 let env.package.machine.lasts
 
+let env.package.machine.remat
+
+let env.package.machine.tables
+
 let env.package.machine.widths.(eight, four, width)
+
+let env.package.arch.bank
 
 let env.package.arch.encoder
 
@@ -50,7 +56,12 @@ let {pub} group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
       | words.load128 -> wide_folds.group b at stop v i to
       | _ -> match deferred.defer b at stop v i with
         | true  -> (code.after b at, 1, to)
-        | false -> product_group b at stop stop v i to
+        | false -> other_group b at stop v i op to
+
+let other_group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at stop v i op to -> match op - 11 < 3 with
+    | true  -> shift_group b at stop v i to
+    | false -> product_group b at stop stop v i to
 
 let loaded : bytes -> u32 -> u32 -> u32 -> u32 -> width -> u32 -> (u32, u32, u32) :=
   | b at stop v i many to -> match folds.waits b at stop v with
@@ -103,6 +114,126 @@ let float_load : bytes -> u32 -> width -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
       | false -> encoder.compute_float b op type d from start;
     floats.finish b result type end
   )
+
+// Consecutive variable shifts share one rcx park/unpark and reuse rcx when
+// adjacent shifts share the same count. A final shift whose input and result
+// are both rcx can shift the parked value in r11 directly before unparking.
+let shift_group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at stop v i to -> (
+    let count := scan_shifts b at stop v 0;
+    match count < 2 with
+      | true  -> (at, 0, to)
+      | false -> (
+        let _      := products.set_live b i;
+        let _      := values.forget_stored b;
+        let parked := products.park_rcx b 0 to;
+        let (end_at, done) := emit_shifts b at v count 65535 parked;
+        let next := products.unpark_rcx b 0 done;
+        let _    := forms.forget_zero b;
+        (end_at, count, next)
+      )
+  )
+
+let scan_shifts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v n -> match at < stop with
+    | false -> n
+    | true  -> match is_group_shift b at v with
+      | true  -> scan_shifts b (code.after b at) stop (v + 1) (n + 1)
+      | false -> tail_shift_end b at v n
+
+let tail_shift_end : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v n -> match 0 < n with
+    | false -> n
+    | true  -> match is_rcx_tail_shift b at v with
+      | true  -> n + 1
+      | false -> n
+
+let is_group_shift : bytes -> u32 -> u32 -> bool :=
+  | b at v -> (
+    let op := code.operation b at;
+    match op - 11 < 3 with
+      | false -> false
+      | true  -> match code.type b at < 2 with
+        | false -> false
+        | true  -> match tables.spot b v with
+          | 0 -> false
+          | _ -> is_group_shift_regs b at v
+  )
+
+let is_group_shift_regs : bytes -> u32 -> u32 -> bool :=
+  | b at v -> (
+    let d := values.target b v;
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    match true with
+      | _ when d = encoder.rcx        -> false
+      | _ when d = bank.spare         -> false
+      | _ when constants.is_known b y -> false
+      | _ when is_plain_reg b x       -> is_plain_reg b y
+      | _                             -> false
+  )
+
+let is_rcx_tail_shift : bytes -> u32 -> u32 -> bool :=
+  | b at v -> (
+    let op := code.operation b at;
+    match op - 11 < 3 with
+      | false -> false
+      | true  -> match code.type b at < 2 with
+        | false -> false
+        | true  -> match tables.spot b v with
+          | 0 -> false
+          | _ -> is_rcx_tail_regs b at v
+  )
+
+let is_rcx_tail_regs : bytes -> u32 -> u32 -> bool :=
+  | b at v -> (
+    let d := values.target b v;
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    match true with
+      | _ when opposite (d = encoder.rcx) -> false
+      | _ when opposite (values.register b x = encoder.rcx) -> false
+      | _ when constants.is_known b x -> false
+      | _ when remat.is_remat b x     -> false
+      | _                             -> is_plain_reg b y
+  )
+
+let opposite : bool -> bool :=
+  | true  -> false
+  | false -> true
+
+let is_plain_reg : bytes -> u32 -> bool :=
+  | b v -> match true with
+    | _ when constants.is_known b v -> false
+    | _ when remat.is_remat b v     -> false
+    | _ -> match values.register b v with
+      | r when r = encoder.rcx -> false
+      | r when r = bank.spare  -> false
+      | _                      -> true
+
+let emit_shifts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at v left prev_y to -> match left with
+    | 0 -> (at, to)
+    | _ -> (
+      let op     := shift_code (code.operation b at);
+      let type   := code.type b at;
+      let x      := cells.load b (at + 2);
+      let y      := cells.load b (at + 4);
+      let d      := values.target b v;
+      let loaded := match y = prev_y with
+        | true  -> to
+        | false -> values.bring b y encoder.rcx to;
+      let done := match d = encoder.rcx with
+        | true  -> encoder.shift b op type bank.spare loaded
+        | false -> values.bring b x d loaded |> encoder.shift b op type d;
+      emit_shifts b (code.after b at) (v + 1) (left - 1) y done
+    )
+
+let shift_code : u32 -> u32 :=
+  | op -> match op with
+    | 11 -> encoder.left
+    | 12 -> encoder.right
+    | _  -> encoder.signed_right
 
 // The upper half of a product can stand in front of `end`, the end of the block, but the
 // group itself ends at `stop`.
