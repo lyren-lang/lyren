@@ -130,6 +130,8 @@ Cases from `tests/cases` retain their IDs and observations as
 | PRF.UNIT | [Declarations and scope](../spec/02-language.md#declarations-and-scope) | [Order](evidence/units/order.lyr) |
 | PRF.MOD | [Discovery and scope](../spec/17-library.md#discovery-and-scope) | [Modules of proofs](evidence/units/modules.lyr), [registered evidence](evidence/units/registered.lyr), [proof owners](evidence/units/owners.lyr) |
 | PRF.NUMBER | [Numbers](../spec/12-kernel.md#numbers) | [Laws](evidence/numbers/laws.lyr), [numbers in other terms](evidence/numbers/terms.lyr), [proofs of orders](evidence/numbers/orders.lyr), [lemmas](evidence/numbers/lemmas.lyr) and [executable programs](evidence/numbers/programs.lyr) |
+| PRF.OMEGA | [Search by `omega` and `simp`](../spec/12-kernel.md#search-by-omega-and-simp) | [Facts about numbers](evidence/search/omega.lyr) |
+| PRF.SIMP | [Search by `omega` and `simp`](../spec/12-kernel.md#search-by-omega-and-simp) | [Rewriting](evidence/search/simp.lyr) |
 | PRF.OPAQUE | [Opaque definitions](../spec/12-kernel.md#opaque-definitions) | [Bodies](evidence/units/opaque.lyr) |
 | PRF.LAW | [Laws](../spec/55-laws-and-goals.md#laws) | [Proofs](evidence/claims/proofs.lyr), [modules of laws](evidence/claims/laws.lyr) |
 | PRF.GOAL | [Open goals](../spec/55-laws-and-goals.md#open-goals) | [Missing terms](evidence/goals/reports.lyr), [places](evidence/goals/places.lyr) |
@@ -360,7 +362,7 @@ reply (e.g. `TYP.USAGE.015 dependent E32 at 1:22, check pass`).
   (`PRF.REL.012`); `E38` `result_mismatch`, `level_mismatch`, `endpoint_mismatch`,
   `type_mismatch` (`PRF.REL.013`, `TYP.TERM.003`, `010`, `SYN.BIND.004`); `E48`
   `quantity_kind`; `E49` `erased_use`, `unused_linear`, `repeated_linear`; `E58`
-  `positivity` (`PRF.SUM.004`). Pending and `next` checks show the reply without claiming.
+  `positivity` (`PRF.SUM.004`); `E71` `unproved_number`; `E72` `unproved_goal`. Pending and `next` checks show the reply without claiming.
 
 This fragment lacks shorthand type binders and literal patterns; numerals default to `u32`
 unless `nat` is expected or they overflow `u32`. Cases with open types (`TYP.USAGE.003`,

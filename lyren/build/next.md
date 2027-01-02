@@ -395,9 +395,9 @@ from the same module.
 Every used core word requires an import; `lyr fix [--write|--check] [--dependent] FILE`
 inserts missing imports in sorted path order (behind a file-header comment ended by a blank
 line, merging into unscoped imports and [lists of lists](../.x/spec/17-library.md#lists-of-imports),
-skipping `{pub}` imports, locals, and syntax-error files; `--dependent` adds `elim`, `max`,
-`path`, `transport`, `ua`, `glue`, `unglue`). `check`/`run`/`build`/`test` and LSP reject
-missing imports with `N42` once per module at first use ([transcript](../../tests/full/repairs/transcript.txt),
+skipping `{pub}` imports, locals, and syntax-error files; `--dependent` adds `elim`,
+`omega`, `simp`, `max`, `path`, `transport`, `ua`, `glue`, `unglue`). `check`/`run`/`build`/`test` and LSP
+reject missing imports with `N42` once per module at first use ([transcript](../../tests/full/repairs/transcript.txt),
 [declared words](../elaborate/modules.md#declared-words), [cli/import_lines.lyr](../cli/import_lines.lyr)).
 
 Inspection commands (none execute the unit):
