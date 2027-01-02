@@ -15,11 +15,13 @@ concurrency:
   group: checks-${{ github.event.pull_request.number || github.event_name == 'push' && 'on-main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # A pull request waits for this job. Elsewhere the one behind it runs the same steps, and
+  # only the nightly release waits for it.
   bootstrap:
-    if: github.event.action != 'closed'
+    if: github.event_name == 'pull_request' && github.event.action != 'closed'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    steps:
+    steps: &bootstrap
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
       - shell: bash
         run: |
@@ -66,8 +68,14 @@ jobs:
             [ "$(cat "$work/$group/code")" = 0 ] || { echo "::error::The group $group failed"; failed=1; }
           done
           exit "$failed"
+  # Main has one run at a time, so a job that waits there holds up the next push too.
+  bootstrap-beside:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps: *bootstrap
   # Runners are few, so a pull request that fails bootstrap starts no other long job.
-  # Other events run them all, though they also wait for bootstrap to end.
+  # Other events skip that job and start these at once.
   check:
     needs: bootstrap
     if: >-
@@ -120,11 +128,17 @@ jobs:
           wait "$inline" || { status=$?; echo "::error::Inline cache replay failed ($status)"; }
           wait "$checks" || exit $?
           exit "$status"
+  # Two runners share the suites. One takes those of LONG, which need only suite 0 and are
+  # about half of the work. The other takes all but these, so a new suite is never left out.
   native:
+    name: native ${{ matrix.part }}
     needs: bootstrap
     if: >-
       ${{ !cancelled() && github.event.action != 'closed' &&
           (github.event_name != 'pull_request' || needs.bootstrap.result == 'success') }}
+    strategy:
+      fail-fast: ${{ github.event_name == 'pull_request' }}
+      matrix: {part: [long, rest]}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -133,11 +147,14 @@ jobs:
       # The passes of earlier runs on main. A pull request takes them for suites that would
       # get the same bytes, and only main adds to them, where every suite runs. It also
       # leaves out the suites that get the same bytes in its base, which main tests.
-      - {uses: actions/cache/restore@v5, with: {path: passes, key: 'native-passes-${{ github.run_id }}-${{ github.run_attempt }}', restore-keys: native-passes-}}
+      - {uses: actions/cache/restore@v5, with: {path: passes, key: 'native-passes-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}', restore-keys: 'native-passes-${{ matrix.part }}-'}}
       # Here --stop does what lyr ci does without --all.
       - name: Bootstrap and replay native tools
         shell: bash
-        env: {MODE: "${{ github.event_name == 'pull_request' && runner.debug != '1' && '--stop --reuse' || '' }}"}
+        env:
+          PART: ${{ matrix.part }}
+          LONG: 64 69 70 75 95 97
+          MODE: ${{ github.event_name == 'pull_request' && runner.debug != '1' && '--stop --reuse' || '' }}
         run: |
           n=lyren/compiler/backends/native c=lyren/bootstrap/c0/core t=tests/compiler
           seed=lyren/bootstrap/b0/native/linux0.static
@@ -146,11 +163,17 @@ jobs:
           if grep -Eq 'INTERP|DYNAMIC|NEEDED' segments; then exit 1; fi
           nm -u "$seed" > undefined && test ! -s undefined && size "$seed"
           touch passes
-          [ -z "$MODE" ] || bash "$t/native/base_keys.sh" passes all &
+          case "$PART" in
+            long) keys=$LONG chosen=(--only "$LONG") ;;
+            rest) keys=all chosen=(--but "$LONG") ;;
+          esac
+          [ -z "$MODE" ] || bash "$t/native/base_keys.sh" passes "$keys" &
           bash .x/first_stage.sh . && dir=$(mktemp -d)
           bash .x/join.sh --used "$t/runner.lyr" | ./bind | ./link > replay
           wait
-          chmod 700 replay && ./replay "$seed" "$dir" --all "$(nproc)" --results passes $MODE
+          chmod 700 replay && ./replay "$seed" "$dir" "${chosen[@]}" "$(nproc)" --results passes $MODE
+          # The checks below are about the tools of suite 0 and the runner, so one part has them.
+          if [ "$PART" != rest ]; then exit 0; fi
           sed '/^[[:space:]]*\/\//d' "$c"/{layout,lexer,modules,image,signatures,expressions,variants,emit,clauses}.lyr | env -i -C "$(mktemp -d)" "$dir/fast/lyr-check" || {
             echo "C0 check failed with pipeline statuses ${PIPESTATUS[*]}" >&2
             exit 1
@@ -406,7 +429,7 @@ jobs:
           test -d .work/next-tools.lock
       # The newest lines are enough. A suite that lost its line runs and gets a new one.
       - {name: Keep the newest passes, if: "!cancelled() && github.event_name == 'push'", run: 'touch passes && tail -n 2000 passes > newest && mv newest passes'}
-      - {if: "!cancelled() && github.event_name == 'push'", uses: actions/cache/save@v5, with: {path: passes, key: 'native-passes-${{ github.run_id }}-${{ github.run_attempt }}'}}
+      - {if: "!cancelled() && github.event_name == 'push'", uses: actions/cache/save@v5, with: {path: passes, key: 'native-passes-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}'}}
   # Programs for processors that this machine does not have run in QEMU, as any other
   # program of this user.
   processors:
@@ -575,11 +598,11 @@ jobs:
           cat "$RUNNER_TEMP/watcher.log" && exit "$(cat "$RUNNER_TEMP/watcher.code")"
 
   nightly:
-    needs: [bootstrap, check, native, processors, report, differential, components]
+    needs: [bootstrap-beside, check, native, processors, report, differential, components]
     if: >-
       ${{ !cancelled() && github.repository == 'lyren-lang/lyren' &&
           github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          needs.bootstrap.result == 'success' && needs.check.result == 'success' &&
+          needs.bootstrap-beside.result == 'success' && needs.check.result == 'success' &&
           needs.native.result == 'success' && needs.processors.result == 'success' &&
           needs.report.result == 'success' && needs.differential.result == 'success' &&
           needs.components.result == 'success' }}

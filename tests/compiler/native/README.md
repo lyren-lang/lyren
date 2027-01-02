@@ -97,11 +97,21 @@ ELF. Executing that ELF and testing its process bindings requires Linux.
 [suites.lyr](../suites.lyr) lists every native suite and
 [schedule.lyr](../schedule.lyr) the suites whose files each one reads. The
 runner builds a suite, starts it once those have passed and prints its output
-whole. CI gives it `--all LANES`. With `--only` it runs the suites that you name and
+whole. `--all LANES` runs every suite that needs no browser or emulator. With `--only` it runs the suites that you name and
 those that they need, here the search page and the playground.
 
 ```sh
 "$BUILD/replay" "$LOWER0" "$DIR" --only "15 34" 4
+```
+
+With `--but` it runs what `--all` runs except the suites that you name. The job `native` of
+[CI](../../../.github/workflows/check.yml) has two runners. One takes the suites of `LONG`
+with `--only` and the other takes `--but` with the same list, so a new suite runs without a
+change there. The runner refuses a list with a suite that another one needs, or that `--all`
+leaves out.
+
+```sh
+"$BUILD/replay" "$LOWER0" "$DIR" --but "64 69 70 75 95 97" 4
 ```
 
 The number at the end says how many suites may run at once, from 1 to 64. The path of
