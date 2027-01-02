@@ -6,9 +6,12 @@ Build the [standalone target](../.config.lyr) with
 The [native replay](../../../.x/standalone.lyr) builds the specializer,
 the rejection cases and the function entry with the single-file compiler.
 Its [ELF writer](../backends/native/linux_x64.lyr) reserves 64 bytes per
-instruction below the data segment. Keeping [load32](arena.lyr) as a call
-lets all three fit. The replay compares the specialized programs with their
-handwritten counterparts and checks all 65,536 byte pairs.
+instruction below the data segment. Keep [load32](arena.lyr) as a call
+to limit code size. Read the tag byte directly and use `get4` in the
+[binding lookup](faces.lyr) and [limb decoder](syntax.lyr). An extra call
+per field or limb can exhaust the step budget on a long function type
+or a diagnostic with large numerals. The replay compares the specialized
+programs with their handwritten counterparts and checks all 65,536 byte pairs.
 
 [The standalone entry](specialize_main.lyr) reads a [dependent unit](README.md)
 on stdin and writes a complete S0 program on stdout. Its root must be named
