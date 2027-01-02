@@ -268,8 +268,9 @@ environment and the exit status. The packagers build that program from
   a run is for.
 - [plan.lyr](plan.lyr) plans every target, reports the conflicts and applies
   the plan. Setup and removal share these steps.
-- [targets.lyr](targets.lyr) lists the editors, finds them and names each of
-  their targets. [vim.lyr](vim.lyr), [helix.lyr](helix.lyr),
+- [targets.lyr](targets.lyr) maps each selection bit to an editor family.
+  Detection, setup and removal use the same mapping. Each VS Code fork carries
+  its name and extension directory together. [vim.lyr](vim.lyr), [helix.lyr](helix.lyr),
   [emacs.lyr](emacs.lyr), [vscode.lyr](vscode.lyr),
   [jetbrains.lyr](jetbrains.lyr) and [sublime.lyr](sublime.lyr) know the
   directories of their editor and generate its text.

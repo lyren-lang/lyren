@@ -286,8 +286,11 @@ and `lyren/lint/`.
 In directories still [being converted](../../.x/lint/core/conditions.lyr) it warns.
 Move each directory to the blocking set when its last occurrence is gone.
 
-**L11** warns about unnamed numeric literals, including patterns, bounds,
-offsets and call arguments. Give the value a name that explains its purpose.
+**L11** reports unnamed numeric literals in patterns, bounds, offsets and call
+arguments. It blocks them in `lyren/editors/` and warns elsewhere. Move a directory
+to `names_required` once it passes both rules.
+
+Give the value a name that explains its purpose.
 Use a sum when the numbers distinguish cases. For example, `let capacity := 64`
 names the value, while the coefficient of `let bytes := 64 * rows` still needs
 a name. The check works on tokens and cannot infer intent from a type.
