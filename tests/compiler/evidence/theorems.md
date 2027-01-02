@@ -47,6 +47,7 @@ must fail in its last line:
 | `reject/rewriting` | E38 at confluence from joined single steps alone, although a term may then have two normal forms |
 | `reject/hoare` | E38 at the rule for assignments forwards, although from x = 1 the assignment x := 0 ends where 0 = 1 would hold |
 | `reject/crdt` | E38 at a replica above another one as if it were where the other one is, although a counter that got no state is below one that got a state |
+| `reject/bisimulation` | E38 at `refl` for coffee from the way to tea_only, the move after the coin that no bisimulation of the two vending machines can match |
 | `reject/shatter` | E38 at a set that a family shatters as if it were one of its sets, although the intervals of three points shatter their two ends |
 | `reject/sauer_shelah` | E38 at the bound for d as if it held for families that shatter sets of d + 1 points, although the intervals of three points are seven |
 | `reject/primes` | E38 at a prime below each number |
