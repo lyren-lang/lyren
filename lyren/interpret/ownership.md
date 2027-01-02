@@ -14,9 +14,13 @@ bindings in reverse acquisition order; views never drop.
   before any local (even for `_`) and calls `drop` after locals end, before returning or
   unwinding. Forwarding transfers the duty; pre-transfer failure leaves cleanup with the
   caller. Implicit `attempt` preserves the original payload in `err` even with multiple
-  failure types. A record gets its resource from the name that holds it. What a vec or a
-  channel takes has none, so [taken_item](counts.lyr) makes one there, and the record
-  ends with its destructor wherever it goes. A
+  failure types. A record normally gets its resource from the name that holds it.
+  For a direct transfer, [take_record](counts.lyr) gives it one at most once.
+  A vec or channel takes a marked construction. A [generic call](../elaborate/owned_paths.md#published-field-moves)
+  can take a fresh record without that mark. The evaluator checks for a destructor
+  on the record declaration and remembers the answer. Both an immediate argument
+  and a [resumed argument](pauses.lyr) pass through [bind_call_input](letters.lyr)
+  once the value is ready. A
   [planned call on fields](../elaborate/owned_paths.md#moving-a-field) is the end of its
   owner: `end_by_fields` disarms the resource first, and the other fields drop alone.
 - **Argument passing & temporaries.** `ref`/`mut` inputs borrow places as views; other

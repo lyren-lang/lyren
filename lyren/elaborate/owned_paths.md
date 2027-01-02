@@ -493,7 +493,15 @@ parameters, and one promise is for all arguments, see
 [MEM.PLACE.452 and 453](../.x/tests/ownership/places/grants.lyr).
 
 In [the race with an owned buffer](../build/tests/grants/app/owned.lyr),
-the client supplies an `option payload` to the provider's `stream a`.
+the client supplies an `option payload` or a fresh `payload` to the
+provider's `stream a`. For `enter (payload (u32 1))`, the cleanup plan
+cannot see the concrete input of `open : a -> stream a`. After resolution,
+[generic_owner_input](destructors.lyr) checks that the declared input
+is a type parameter and its instance names the same owner. A loan
+instance does not take it. This path requires a declared function, one
+explicit argument and a result that is not a function. There is no later
+argument that could fail before the callee takes ownership.
+
 Cancelling at the first pause runs the stream destructor before the
 payload in its buffer. Once the buffer moves to a later binding, that
 binding ends first on cancellation, return or failure. The
@@ -572,7 +580,7 @@ plan of the locals, and any other one later in [parse.lyr](parse.lyr).
 
 When a fresh nominal owner (from its constructor or a planned factory) is lent
 directly to a partial application of a declared function, as in
-`let f := add (file 40);`, `held_by_partial` in [destructors.lyr](destructors.lyr)
+`let f := add (file 40);`, `call_keeps_owner` in [destructors.lyr](destructors.lyr)
 accepts the construction and `supply_call`/`partial_cleanup` in
 [cleanup_effects.lyr](cleanup_effects.lyr) propagate the destructor's drop bits
 (`/ log` or `/ log, alloc`) onto the returned arrow (refusing non-quiet destructors
