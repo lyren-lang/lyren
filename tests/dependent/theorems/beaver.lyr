@@ -1,0 +1,466 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(
+  back, chained, joined, extended, at_least, remainder, remainder_below, only_remainder,
+  small,
+)
+let env.cases.(void)
+let env.divisors.(dvd, prime, times)
+let env.residues.(
+  near, near_same, near_self, near_back, near_chain, near_add, near_times, near_less,
+  near_modulo, modulo_near, inverse, inverse_law,
+)
+let env.sets.(changed)
+let env.shares.(total, total_changed)
+
+// Additive secret sharing and the multiplication triples of Beaver, the core of secure
+// computation among k parties as in SPDZ. The parties are the numbers below k, and a
+// secret s modulo n + 1 is shared as k numbers whose sum is s modulo n + 1. Sums and
+// multiples of shared secrets are shared without talk. A product needs a triple a, b
+// and c = a * b that was shared beforehand: the parties open d = x - a and e = y - b,
+// and their shares of c + d * b + e * a, with d * e added once, share x * y. Any k - 1
+// shares fit each secret with one last share, the opened d fits each x with one a, and
+// a triple used twice gives x away to one who knows the other secret. With the key r
+// shared too, each secret x has shares of the tag r * x, and a changed opening passes
+// the check of its tag under at most one key.
+
+// f shares s among k parties.
+let {pub} shared : nat -> nat -> (nat -> nat) -> nat -> type 0 :=
+  | n k f s -> near n (total k f) s
+
+// The sum of a combination of shares is the combination of their sums.
+let {pub} total_linear :
+  ∀ (a b c d : nat) (f g h w : nat -> nat) (k : nat) ->
+    total k (| i -> a * f i + b * g i + c * h i + d * w i)
+      = a * total k f + b * total k g + c * total k h + d * total k w :=
+  opaque
+    | a b c d f g h w ->
+      elim (
+        | (k : nat) ->
+          total k (| i -> a * f i + b * g i + c * h i + d * w i)
+            = a * total k f + b * total k g + c * total k h + d * total k w
+      ) refl (| k r -> extended r (a * f k + b * g k + c * h k + d * w k))
+
+// The sum and the multiple of shared secrets are shared by the sums and the multiples
+// of the shares.
+let {pub} added :
+  ∀ (n k s t : nat) (f g : nat -> nat) ->
+    shared n k f s -> shared n k g t -> shared n k (| i -> f i + g i) (s + t) := opaque
+      | n k s t f g h u ->
+        near_chain n (total k (| i -> f i + g i)) (total k f + total k g) (s + t) (
+          near_same n (total_linear 1 1 0 0 f g g g k)
+        ) (near_add n (total k f) s (total k g) t h u)
+
+let {pub} scaled :
+  ∀ (n k s c : nat) (f : nat -> nat) ->
+    shared n k f s -> shared n k (| i -> c * f i) (c * s) := opaque
+      | n k s c f h ->
+        near_chain n (total k (| i -> c * f i)) (total k f * c) (s * c) (
+          near_same n (total_linear c 0 0 0 f f f f k)
+        ) (near_times n (total k f) s c h)
+
+// A public c is added to a shared secret by the first party alone.
+let {pub} shifted :
+  ∀ (n k c s : nat) (f : nat -> nat) ->
+    0 < k -> shared n k f s -> shared n k (changed 0 (f 0 + c) f) (s + c) := opaque
+      | n k c s f l h ->
+        near_chain n (total k (changed 0 (f 0 + c) f)) (total k f + c) (s + c) (
+          near_less n (total k (changed 0 (f 0 + c) f)) (total k f + c) (f 0) (
+            near_same n (total_changed 0 (f 0 + c) f k l)
+          )
+        ) (near_add n (total k f) s c c h (near_self n c))
+
+// What party i publishes to open x - a from its shares of x and a, where n is -1, and
+// the opened value.
+let {pub} masked : nat -> (nat -> nat) -> (nat -> nat) -> nat -> nat :=
+  | n f a i -> f i + n * a i
+
+let {pub} opened : nat -> nat -> (nat -> nat) -> (nat -> nat) -> nat :=
+  | n k f a -> total k (masked n f a)
+
+let opened_total :
+  ∀ (n k : nat) (f a : nat -> nat) -> opened n k f a = total k f + n * total k a :=
+  opaque
+    | n k f a -> total_linear 1 n 0 0 f a a a k
+
+// The opened value and the sum of the shares of a give x back.
+let {pub} unmasked :
+  ∀ (n k x : nat) (f a : nat -> nat) ->
+    shared n k f x -> near n (total k a + opened n k f a) x := opaque
+      | n k x f a h ->
+        near_chain n (total k a + opened n k f a) (
+          total k f + n * total k a + total k a
+        ) x (near_same n (extended (opened_total n k f a) (total k a))) (
+          h.0,
+          h.1.0 + total k a,
+          extended h.1.1 ((n + 1) * total k a),
+        )
+
+// With the sums a, b and c = a * b of a triple and the opened d = x - a and e = y - b:
+// c + d * b + e * a + d * e = (a + d) * (b + e) = x * y.
+let {pub} beaver_sum :
+  ∀ (n x y a b c d e : nat) ->
+    near n c (a * b) -> near n (a + d) x -> near n (b + e) y ->
+    near n (c + d * b + e * a + d * e) (x * y) := opaque
+      | n x y a b c d e h u v ->
+        near_chain n (c + d * b + e * a + d * e) ((a + d) * (b + e)) (x * y) (
+          near_add n c (a * b) (d * b + e * a + d * e) (d * b + e * a + d * e) h (
+            near_self n (d * b + e * a + d * e)
+          )
+        ) (
+          near_chain n ((a + d) * (b + e)) (x * (b + e)) (x * y) (
+            near_times n (a + d) x (b + e) u
+          ) (near_times n (b + e) y x v)
+        )
+
+// The share of party i of c + d * b + e * a.
+let {pub} product_share :
+  nat -> nat -> (nat -> nat) -> (nat -> nat) -> (nat -> nat) -> nat -> nat :=
+  | d e a b c i -> c i + d * b i + e * a i
+
+// The shares of x * y: the first party adds d * e.
+let {pub} multiplied :
+  nat -> nat -> (nat -> nat) -> (nat -> nat) -> (nat -> nat) -> (nat -> nat) ->
+    (nat -> nat) -> nat -> nat :=
+  | n k f g a b c ->
+    changed 0 (
+      product_share (opened n k f a) (opened n k g b) a b c 0
+        + opened n k f a * opened n k g b
+    ) (product_share (opened n k f a) (opened n k g b) a b c)
+
+// The sum of these shares.
+let product_total :
+  ∀ (d e k : nat) (a b c : nat -> nat) ->
+    total k (product_share d e a b c) = total k c + d * total k b + e * total k a :=
+  opaque
+    | d e k a b c -> total_linear 1 d e 0 c b a a k
+
+// The sum of the shares of c is the product of those of a and b.
+let triple_sum :
+  ∀ (n k a b c : nat) (g h w : nat -> nat) ->
+    shared n k g a -> shared n k h b -> shared n k w c -> near n c (a * b) ->
+    near n (total k w) (total k g * total k h) := opaque
+      | n k a b c g h w u v q t ->
+        near_chain n (total k w) c (total k g * total k h) q (
+          near_chain n c (a * b) (total k g * total k h) t (
+            near_chain n (a * b) (total k g * b) (total k g * total k h) (
+              near_times n a (total k g) b (near_back n (total k g) a u)
+            ) (near_times n b (total k h) (total k g) (near_back n (total k h) b v))
+          )
+        )
+
+// Beaver: these shares share x * y.
+let {pub} beaver :
+  ∀ (n k x y a b c : nat) (f g u v w : nat -> nat) ->
+    0 < k -> shared n k f x -> shared n k g y -> shared n k u a -> shared n k v b ->
+    shared n k w c -> near n c (a * b) ->
+    shared n k (multiplied n k f g u v w) (x * y) := opaque
+      | n k x y a b c f g u v w l p q ha hb hc t ->
+        near_chain n (total k (multiplied n k f g u v w)) (
+          total k (product_share (opened n k f u) (opened n k g v) u v w)
+            + opened n k f u * opened n k g v
+        ) (x * y) (
+          shifted n k (opened n k f u * opened n k g v) (
+            total k (product_share (opened n k f u) (opened n k g v) u v w)
+          ) (product_share (opened n k f u) (opened n k g v) u v w) l (
+            near_self n (
+              total k (product_share (opened n k f u) (opened n k g v) u v w)
+            )
+          )
+        ) (
+          near_chain n (
+            total k (product_share (opened n k f u) (opened n k g v) u v w)
+              + opened n k f u * opened n k g v
+          ) (
+            total k w
+              + opened n k f u * total k v
+              + opened n k g v * total k u
+              + opened n k f u * opened n k g v
+          ) (x * y) (
+            near_same n (
+              extended (
+                product_total (opened n k f u) (opened n k g v) k u v w
+              ) (opened n k f u * opened n k g v)
+            )
+          ) (
+            beaver_sum n x y (total k u) (total k v) (total k w) (opened n k f u) (
+              opened n k g v
+            ) (
+              triple_sum n k a b c u v w ha hb hc t
+            ) (unmasked n k x f u p) (unmasked n k y g v q)
+          )
+        )
+
+// Two numbers below n + 1 that agree modulo n + 1 are equal.
+let {pub} same_below :
+  ∀ (n v w : nat) -> v < n + 1 -> w < n + 1 -> near n v w -> v = w := opaque
+    | n v w l m h ->
+      chained (back (small (n + 1) v v refl l)) (
+        chained (near_modulo n v w h) (small (n + 1) w w refl m)
+      )
+
+// For any c and s, one v below n + 1 gives c + v = s.
+let {pub} one_fit : ∀ (n c s : nat) -> (v : nat, v < n + 1, near n (c + v) s) := opaque
+  | n c s -> (
+    remainder (s + n * c) (n + 1),
+    remainder_below (s + n * c) (n + 1) refl,
+    near_chain n (c + remainder (s + n * c) (n + 1)) (c + (s + n * c)) s (
+      near_add n c c (remainder (s + n * c) (n + 1)) (s + n * c) (near_self n c) (
+        modulo_near n (remainder (s + n * c) (n + 1)) (s + n * c) (
+          small (n + 1) (remainder (s + n * c) (n + 1)) (
+            remainder (s + n * c) (n + 1)
+          ) refl (remainder_below (s + n * c) (n + 1) refl)
+        )
+      )
+    ) (0, c, refl),
+  )
+
+// Only one does.
+let {pub} only_fit :
+  ∀ (n c s v w : nat) ->
+    v < n + 1 -> w < n + 1 -> near n (c + v) s -> near n (c + w) s -> v = w := opaque
+      | n c s v w l m g h ->
+        same_below n v w l m (
+          near_less n v w c (near_chain n (v + c) s (w + c) g (near_back n (w + c) s h))
+        )
+
+// The share 0, as a number.
+let none : nat := 0
+
+// The sum with the share v of party j is that of the others and v.
+let others :
+  ∀ (n k j v : nat) (f : nat -> nat) ->
+    j < k -> near n (total k (changed j v f)) (total k (changed j none f) + v) := opaque
+      | n k j v f l ->
+        near_less n (total k (changed j v f)) (total k (changed j none f) + v) (f j) (
+          near_same n (
+            chained (total_changed j v f k l) (
+              back (extended (total_changed j none f k l) v)
+            )
+          )
+        )
+
+// Whatever the shares of all parties but j are, one share of j below n + 1 makes
+// them share s, for each s. So k - 1 parties learn nothing of the secret.
+let {pub} hidden :
+  ∀ (n k j s : nat) (f : nat -> nat) ->
+    j < k -> (v : nat, v < n + 1, shared n k (changed j v f) s) := opaque
+      | n k j s f l -> (
+        (one_fit n (total k (changed j none f)) s).0,
+        (one_fit n (total k (changed j none f)) s).1.0,
+        near_chain n (
+          total k (changed j (one_fit n (total k (changed j none f)) s).0 f)
+        ) (
+          total k (changed j none f) + (one_fit n (total k (changed j none f)) s).0
+        ) s (
+          others n k j (one_fit n (total k (changed j none f)) s).0 f l
+        ) (one_fit n (total k (changed j none f)) s).1.1,
+      )
+
+// Only one does.
+let {pub} hidden_once :
+  ∀ (n k j s v w : nat) (f : nat -> nat) ->
+    j < k -> v < n + 1 -> w < n + 1 -> shared n k (changed j v f) s ->
+    shared n k (changed j w f) s -> v = w := opaque
+      | n k j s v w f l p q g h ->
+        only_fit n (total k (changed j none f)) s v w p q (
+          near_chain n (total k (changed j none f) + v) (total k (changed j v f)) s (
+            near_back n (total k (changed j v f)) (
+              total k (changed j none f) + v
+            ) (others n k j v f l)
+          ) g
+        ) (
+          near_chain n (total k (changed j none f) + w) (total k (changed j w f)) s (
+            near_back n (total k (changed j w f)) (
+              total k (changed j none f) + w
+            ) (others n k j w f l)
+          ) h
+        )
+
+// The opened d fits each x with one sum a of the mask below n + 1. So if a is equally
+// likely to be any number below n + 1, d says nothing about x.
+let {pub} masks : ∀ (n d x : nat) -> (a : nat, a < n + 1, near n (d + a) x) := opaque
+  | n d x -> ((one_fit n d x).0, (one_fit n d x).1.0, (one_fit n d x).1.1)
+
+// Only one does.
+let {pub} masks_once :
+  ∀ (n d x a b : nat) ->
+    a < n + 1 -> b < n + 1 -> near n (d + a) x -> near n (d + b) x -> a = b := opaque
+      | n d x a b l m g h -> only_fit n d x a b l m g h
+
+// A triple used for x and z opens d = x - a and d' = z - a. So one who knows z learns
+// x = d + z - d'.
+let {pub} reused :
+  ∀ (n k x z : nat) (f g a : nat -> nat) ->
+    shared n k f x -> shared n k g z ->
+    near n (opened n k f a + z + n * opened n k g a) x := opaque
+      | n k x z f g a h u ->
+        near_chain n (opened n k f a + z + n * opened n k g a) (
+          total k f + n * total k a + z + (total k g + n * total k a) * n
+        ) x (
+          near_same n (
+            joined (extended (opened_total n k f a) z) (times (opened_total n k g a) n)
+          )
+        ) (
+          h.0 + u.1.0,
+          h.1.0 + total k g + u.0 + n * total k a,
+          extended (joined h.1.1 (back u.1.1)) (
+            n * total k a + n * total k g + n * n * total k a
+          ),
+        )
+
+// The key r is shared too, and each secret x has shares of its tag r * x. The opened x
+// passes the check of the sum t of its tag shares if t = r * x.
+let {pub} passes : nat -> nat -> nat -> nat -> type 0 :=
+  | n r x t -> near n t (r * x)
+
+// If the parties change the opening of x by d and the sum of its tags by e, the check
+// passes only if e = r * d.
+let {pub} changed_passes :
+  ∀ (n r x t d e : nat) ->
+    passes n r x t -> passes n r (x + d) (t + e) -> near n e (r * d) := opaque
+      | n r x t d e h g ->
+        near_less n e (r * d) (r * x) (
+          near_chain n (e + r * x) (t + e) (r * d + r * x) (
+            near_add n e e (r * x) t (near_self n e) (near_back n t (r * x) h)
+          ) g
+        )
+
+// A change d that is not 0 modulo the prime n + 1 passes under at most one key below
+// n + 1. So if each key is equally likely, it passes with a chance of at most
+// 1 / (n + 1).
+let {pub} one_key :
+  ∀ (n d e r q : nat) ->
+    prime (n + 1) -> (near n d 0 -> void) -> r < n + 1 -> q < n + 1 ->
+    near n e (r * d) -> near n e (q * d) -> r = q := opaque
+      | n d e r q h u l m g w ->
+        same_below n r q l m (
+          near_chain n r (r * d * inverse n d) q (
+            near_back n (r * d * inverse n d) r (
+              near_times n (d * inverse n d) 1 r (
+                inverse_law n d h (| z -> u (0, z.0, back z.1))
+              )
+            )
+          ) (
+            near_chain n (r * d * inverse n d) (q * d * inverse n d) q (
+              near_times n (r * d) (q * d) (inverse n d) (
+                near_chain n (r * d) e (q * d) (near_back n e (r * d) g) w
+              )
+            ) (
+              near_times n (d * inverse n d) 1 q (
+                inverse_law n d h (| z -> u (0, z.0, back z.1))
+              )
+            )
+          )
+        )
+
+// The bound needs the prime: modulo 12 the change 6 of an opening passes with the
+// change 0 of its tags under the keys 0 and 2.
+let {pub} needs_prime : (near 11 0 (0 * 6), near 11 0 (2 * 6)) := (
+  (0, 0, refl),
+  (1, 0, refl),
+)
+
+// The tag shares of the product: those of the triple combined as the shares, and the
+// share of the key times d * e in place of the public d * e.
+let {pub} product_tag :
+  nat -> nat -> (nat -> nat) -> (nat -> nat) -> (nat -> nat) -> (nat -> nat) -> nat ->
+    nat :=
+  | d e m a b c i -> c i + d * b i + e * a i + d * e * m i
+
+// They share the tag r * (x * y) of the product.
+let {pub} tagged :
+  ∀ (n k x y a b c r d e : nat) (m ta tb tc : nat -> nat) ->
+    shared n k m r -> shared n k ta (r * a) -> shared n k tb (r * b) ->
+    shared n k tc (r * c) -> near n c (a * b) -> near n (a + d) x -> near n (b + e) y ->
+    shared n k (product_tag d e m ta tb tc) (r * (x * y)) := opaque
+      | n k x y a b c r d e m ta tb tc hm ha hb hc t u v ->
+        near_chain n (total k (product_tag d e m ta tb tc)) (
+          total k tc + d * total k tb + e * total k ta + d * e * total k m
+        ) (r * (x * y)) (near_same n (total_linear 1 d e (d * e) tc tb ta m k)) (
+          near_chain n (
+            total k tc + d * total k tb + e * total k ta + d * e * total k m
+          ) ((c + d * b + e * a + d * e) * r) (r * (x * y)) (
+            near_add n (total k tc) (r * c) (
+              d * total k tb + e * total k ta + d * e * total k m
+            ) (d * (r * b) + e * (r * a) + d * e * r) hc (
+              near_add n (d * total k tb) (d * (r * b)) (
+                e * total k ta + d * e * total k m
+              ) (e * (r * a) + d * e * r) (near_times n (total k tb) (r * b) d hb) (
+                near_add n (e * total k ta) (e * (r * a)) (
+                  d * e * total k m
+                ) (d * e * r) (
+                  near_times n (total k ta) (r * a) e ha
+                ) (near_times n (total k m) r (d * e) hm)
+              )
+            )
+          ) (
+            near_times n (c + d * b + e * a + d * e) (x * y) r (
+              beaver_sum n x y a b c d e t u v
+            )
+          )
+        )
+
+// Three parties modulo 11 multiply x = 4 and y = 9 with the triple a = 3, b = 6 and
+// c = 18. The shares of x are 1, 5 and 9, of y 2, 3 and 4, of a 0, 1 and 2, of b 1, 2
+// and 3, and of c 2, 6 and 10.
+let x_shares : nat -> nat :=
+  | i -> 1 + 4 * i
+
+let y_shares : nat -> nat :=
+  | i -> 2 + i
+
+let a_shares : nat -> nat :=
+  | i -> i
+
+let b_shares : nat -> nat :=
+  | i -> 1 + i
+
+let c_shares : nat -> nat :=
+  | i -> 2 + 4 * i
+
+let x_shared : shared 10 3 x_shares 4 := (0, 1, refl)
+
+let y_shared : shared 10 3 y_shares 9 := (0, 0, refl)
+
+let a_shared : shared 10 3 a_shares 3 := (0, 0, refl)
+
+let b_shared : shared 10 3 b_shares 6 := (0, 0, refl)
+
+let c_shared : shared 10 3 c_shares 18 := (0, 0, refl)
+
+let c_product : near 10 18 (3 * 6) := (0, 0, refl)
+
+// They open d = 45 and e = 69, which are 1 = 4 - 3 and 3 = 9 - 6 modulo 11.
+let {pub} d_opened : opened 10 3 x_shares a_shares = 45 := refl
+
+let {pub} e_opened : opened 10 3 y_shares b_shares = 69 := refl
+
+// Their shares of the product are 3152, 165 and 283, whose sum is 3 = 36 modulo 11.
+let {pub} product :
+  shared 10 3 (multiplied 10 3 x_shares y_shares a_shares b_shares c_shares) (4 * 9) :=
+  beaver
+    10 3 4 9 3 6 18 x_shares y_shares a_shares b_shares c_shares refl x_shared y_shared
+    a_shared b_shared c_shared c_product
+
+// Without d * e the sum of the shares is 0 modulo 11, so the first party must add it.
+let {pub} short :
+  shared 10 3 (product_share 45 69 a_shares b_shares c_shares) (4 * 9) -> void :=
+  | h ->
+    at_least (
+      chained (back (only_remainder 495 11 45 0 refl refl)) (
+        chained (
+          near_modulo 10 (total 3 (product_share 45 69 a_shares b_shares c_shares)) 36 h
+        ) (only_remainder 36 11 3 3 refl refl)
+      )
+    )
+
+// With the triple used again for z = 9, the opened 39 gives x away: 45 + 9 - 39 is 4
+// modulo 11.
+let {pub} d_again : opened 10 3 y_shares a_shares = 39 := refl
+
+let {pub} leaked : near 10 (45 + 9 + 10 * 39) 4 :=
+  reused 10 3 4 9 x_shares y_shares a_shares x_shared y_shared
