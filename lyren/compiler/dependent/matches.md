@@ -42,14 +42,15 @@ can only refuse a program that is right.
 | `c`, `c p` | What the constructor c gives, with a pattern for its payload |
 | `(p, q)` | A pair |
 | `true`, `false` | That value |
-| `0`, `3`, `n + 2` | That `nat`, or one from 2 on, where n is the rest |
+| `0`, `3`, `(n + 2)` | That `nat`, or one from 2 on, where n is the rest |
 | `{n := p}` | The implicit input n, also one of a constructor |
 
 - Each clause has as many patterns as the first one, in parentheses where a constructor
   takes a payload. If `c p` is all there is, they can go.
 - A name that is a constructor in scope is that constructor, also in a single clause, as in
   the full dialect. So an input cannot have such a name (`E76` if its type is another one).
-  Any other name is a variable. `match` and `with` are keywords.
+  Any other name is a variable, also one for the same value, such as `let other := zero`.
+  `match` and `with` are keywords.
 - Clauses apply from the first one on. So a later one only takes what the earlier ones
   leave, and one that takes nothing is an error (`E74`).
 - The clauses have to take every value (`E73`). The message has one that is missing, such
@@ -81,8 +82,9 @@ let first : ∀ {a : type 0} {n : nat} -> vec a (n + 1) -> a :=
 An induction is over every index at once, and its motive has to say something about a `nil`
 too. It is itself an induction over the indices. Where they fit, it gives the goal.
 Elsewhere it gives a type with a known element, such as `bool`. The checker writes that
-element for each constructor that no value here can have. A `match` without clauses does
-the same for a type without values, such as `fin 0`.
+element for each constructor that no value here can have. A list has at least one clause,
+so a value of a type without any, such as `fin 0`, goes beside one that has some:
+`| left x -> x` takes `choice a (fin 0)` on its own.
 
 Each index has to be a variable of its own, a number or a constructor of such. `n + m`, an
 index that stands twice and one that a parameter names are none (`E77`). For the second
@@ -101,6 +103,12 @@ gets smaller or stays in each call. If it stays in some, the other inputs have t
 same for these, with one more induction inside the first one. Ackermann's function passes
 this way. A call without a hypothesis is an error at its clause (`E75`).
 
+Every call that a clause writes counts, also one that reduction discards. Behind
+`discard : nat -> nat := | n -> 0`, the value of `discard (loop (n + 1))` is 0 and has no
+call left. So the checker notes each call while it reads the clause
+(`matches.named`, `matches.applied`), and [splits.lyr](splits.lyr) asks for a hypothesis for
+those that the value has lost. The function itself without an input is one of them too.
+
 The rule of [the specification](../../.x/spec/08-recursion.md#inductive-computation) takes
 more. These functions end, and the checker refuses them so far:
 
@@ -117,6 +125,12 @@ An induction can run the clause for a constructor many times. So an input with `
 input for such a clause (`E49`), and neither is one with `@ 0` where the patterns need its
 value. A single clause whose patterns take everything, such as `(x, y)`, becomes no
 induction. Its body runs once.
+
+There a `match` uses its value as often as the clause uses what the pattern names, so
+`match x with` and `| y -> y` take `x @ 1` once. This is known only behind the clause. The
+checker reads the value first without counting, then the clause, and then the value again
+with the count. Uses of both parts of a pair are one use of the pair if they are as many.
+Otherwise the pair counts as used many times.
 
 ## How it works
 
