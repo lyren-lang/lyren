@@ -178,6 +178,27 @@ let head :=
 [RUN.PROG.226–227](../.x/tests/evaluation/programs/proofs.lyr) and
 [440–453](../.x/tests/evaluation/programs/lemmas.lyr) show each rule.
 
+## Relation laws
+
+The [laws of chapter 10](../.x/spec/10-elaboration.md#partial-and-full-equality)
+apply to an explicit input `r : A -> A -> prop 0` with one integer or Boolean
+carrier. [relations.lyr](relations.lyr) looks up local names and declarations
+before using the prelude. It checks `partial_eq r` as the product of `symmetric r`
+and `transitive r`, and `full_eq r` as the product of `partial_eq r` and
+`reflexive r`. Taking these products apart preserves the relation of each law.
+
+The three component laws are opaque here. The checker can pass their witnesses
+through a product, but cannot apply them as quantified functions. An instance
+`r x y` requires stable natural indices and keeps their order. Neither an
+instance nor a law supplies a path for [a cast](#moving-a-value-along-a-proof).
+The numeric prover still requires numeric arguments. It checks a written proof
+before reporting that limit, so [PRF.REL.010](../.x/tests/evidence/relations/laws.lyr)
+fails at the witness. See the [controls](../.x/tests/evidence/relations/witnesses.lyr).
+
+An explicit `(a : type 0)` introduces a rigid type for the inputs that follow.
+Equality at that type has no decision procedure. An independent guard on
+`nat`, a machine integer or `bool` keeps its usual decision procedure.
+
 ## Decisions
 
 `decide p` runs the decision of `p` and gives `yes h` with a proof `h` of `p` or `no k`
