@@ -243,6 +243,10 @@ has it would get two such clauses and fail assembly before either path runs.
 [long_lanes](../graph/modules/long_lanes.coda) multiplies and compares lanes of 64 bits whose
 halves are at their ends, where a carry, a sign or an upper half that is left out shows.
 The table for AVX2 takes this module, too.
+In [pairs_over_call](../graph/modules/pairs_over_call.coda) two pairs live across a call of a
+function that touches no wide register. The caller clears the upper halves in front of the
+call itself, so the pairs cannot stay in `ymm` registers.
+
 [loose_bytes](../graph/modules/loose_bytes.coda) has orders that need single bytes, pairs and
 runs of eight.
 

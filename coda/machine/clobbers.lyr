@@ -12,6 +12,7 @@ let env.package.graph.words
 let env.package.graph.names
 let env.package.graph.imports
 let env.package.graph.code
+let env.package.machine.pairs
 let env.package.machine.tables
 
 // Compute `tables.wide_free + f` for every function `f` in the module:
@@ -22,7 +23,7 @@ let {pub} analyze : bytes -> u32 :=
     let imp   := imports.count b;
     let _     := clear_imports b 0 imp;
     match scan_local b imp count false with
-      | true  -> propagate b imp count
+      | true  -> propagate b imp count 8
       | false -> 0
   )
 
@@ -33,6 +34,8 @@ let {pub} is_wide_free : bytes -> u32 -> bool :=
 // Whether instruction `at` is a direct call to a `wide_free` function.
 let {pub} call_preserves_wide : bytes -> u32 -> bool :=
   | b at -> match code.operation b at with
+    // A function with pairs clears the upper halves in front of each call itself.
+    | 21 when pairs.are_there b -> false
     | 21 -> is_wide_free b (cells.load b (at + 2))
     | _  -> false
 
@@ -168,10 +171,24 @@ let insn_wide_free : bytes -> u32 -> bool :=
 
 // Iteratively clear `wide_free` on any function that directly calls or tail-calls
 // a function whose `wide_free` is 0.
-let propagate : bytes -> u32 -> u32 -> u32 :=
-  | b imp count -> match propagate_round b imp count false with
-    | true  -> propagate b imp count
-    | false -> 0
+// A chain of calls can need one round for each of its functions. So after some rounds no
+// function that calls another one counts as free of them any more, which is always right.
+let propagate : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b imp count rounds -> match rounds with
+    | 0 -> give_up b imp count
+    | _ -> match propagate_round b imp count false with
+      | true  -> propagate b imp count (rounds - 1)
+      | false -> 0
+
+let give_up : bytes -> u32 -> u32 -> u32 :=
+  | b f stop -> match f = stop with
+    | true  -> 0
+    | false -> (
+      let _ := match get (b, tables.wide_free + f) with
+        | 2 -> put (b, tables.wide_free + f, 0)
+        | _ -> 0;
+      give_up b (f + 1) stop
+    )
 
 let propagate_round : bytes -> u32 -> u32 -> bool -> bool :=
   | b f stop changed -> match f = stop with
