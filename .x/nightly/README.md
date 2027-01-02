@@ -147,9 +147,11 @@ through that count has appeared exactly once, even when a retry has already
 matched. A repeat in that range is invalid. The last row can finish without
 a table if it is the first gap. Empty and single-row inputs also need no table.
 
-At the first gap with more rows to read, the [adapter](version.lyr)
-allocates a zeroed table sized for the remaining bytes, including the gap
-row. It inserts that saved row before reading another. `record_serial`
+The reader returns `planned result` when it has an answer. At the first gap
+with more rows to read it returns `gap (room, high, first)`. Only that case
+needs storage. The [adapter](version.lyr) allocates a zeroed table sized for
+the remaining bytes, including the gap row, and inserts that saved row
+before reading another. `record_serial`
 checks each serial against the initial range and the table through the last
 row. The [module writer](../../lyren/modules/border.lyr) requires the
 writable table to cross the S0 boundary separately from the listing.

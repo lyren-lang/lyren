@@ -3,7 +3,7 @@ let env.core.(
   array.(slice, vec),
   bool.(bool, false, true),
   effect.(fail, state),
-  mem.(alloc, arena, mut),
+  mem.(alloc, arena, mut, ref),
   num.(u8, u32),
   option.(none, some),
   result.(ok),
@@ -11,9 +11,9 @@ let env.core.(
 )
 
 let env.refs.(
-  advance, complete, open_listing, prepare, scan_with, valid_run, read_row, valid_sha,
-  daily_row, first_result, invalid, looking, record_serial, retry, row, tag_layout,
-  write_suffix, japanese_date, wrong_length, invalid_calendar, dated,
+  advance, complete, gap, open_listing, planned, prepare, scan_with, valid_run,
+  read_row, valid_sha, daily_row, invalid, looking, record_serial, retry, row,
+  tag_layout, write_suffix, japanese_date, wrong_length, invalid_calendar, dated,
 )
 let env.std.(
   num.words.hex.(hex_digit),
@@ -83,12 +83,12 @@ let consecutive : () -> exit / alloc, fail problem, state :=
         let prefix := open_listing data[0..144] base date sha;
         let sparse := open_listing data[0..288] base date sha;
         match prefix with
-          | (some (1, true), 0, 0, invalid) -> (
+          | planned (1, true) -> (
             match sparse with
-              | (none, 20, 2, advance (5, 216, retry 1)) -> serials ()
-              | _                                        -> failure 40
+              | gap (20, 2, advance (5, 216, retry 1)) -> serials ()
+              | _                                      -> failure 40
           )
-          | _                               -> failure 42
+          | _                 -> failure 42
       )
       | _   -> failure 41
   )
@@ -240,14 +240,12 @@ let listings : () -> exit :=
     let line :=
       str.bytes
         "refs/tags/nightly-2026-12-26.9 0123456789abcdef0123456789ABCDEF01234567\n";
-    let item := daily_row line base date 0 sha (looking 0);
-    let done := first_result item 72;
-    let more := first_result item 73;
+    let done := open_listing line base date sha;
     let old  := row line (str.bytes "refs/tags/nightly-2026-12-26.") 0 sha (looking 0);
     let late := daily_row line base date 0 sha (retry 7);
-    match (done, more, first_result old 72, first_result late 72) with
-      | (some (9, true), none, some (9, true), some (0, false)) -> opening ()
-      | _                                                       -> failure 4
+    match (done, old, late) with
+      | (planned (9, true), advance (9, 72, retry 9), invalid) -> opening ()
+      | _                                                      -> failure 4
   )
 
 // Even one extra byte must defer a retry. The saved first row
@@ -261,18 +259,21 @@ let opening : () -> exit :=
     let extra :=
       str.bytes
         "refs/tags/nightly-2026-12-26.9 0123456789abcdef0123456789ABCDEF01234567\nx";
-    let (done, room, high, first) := open_listing extra base date sha;
-    let (fresh, _, _, _) := open_listing empty base date sha;
-    let (bad, _, _, _) := open_listing empty base date empty;
-    match (done, room, high, first, fresh, bad) with
-      | (none, 12, 0, advance (9, 72, retry 9), some (1, false), some (0, false)) -> (
-        match (prepare date sha 0, prepare date sha 73, prepare empty sha 0) with
-          | (complete (1, false), scan_with (12, looking 0), complete (0, false)) ->
-            runs ()
-          | _ -> failure 14
-      )
-      | _ -> failure 13
+    let pending := open_listing extra base date sha;
+    let fresh   := open_listing empty base date sha;
+    let bad     := open_listing empty base date empty;
+    match pending with
+      | gap (12, 0, advance (9, 72, retry 9)) -> match (fresh, bad) with
+        | (planned (1, false), planned (0, false)) -> sizes date sha empty
+        | _                                        -> failure 13
+      | _                                     -> failure 13
   )
+
+let sizes : ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> exit :=
+  | date sha empty ->
+    match (prepare date sha 0, prepare date sha 73, prepare empty sha 0) with
+      | (complete (1, false), scan_with (12, looking 0), complete (0, false)) -> runs ()
+      | _ -> failure 14
 
 let runs : () -> exit :=
   | () -> (
@@ -303,9 +304,9 @@ let prefixes : () -> exit :=
     let b        := daily_row bad  base date     1 sha (looking 0);
     let c        := daily_row good base tomorrow 1 sha (looking 0);
     let d        := daily_row good base date 4294967295 sha (looking 0);
-    match (first_result a 73, b, c, d) with
-      | (some (8, false), invalid, invalid, invalid) -> object_ends ()
-      | _                                            -> failure 5
+    match (a, b, c, d) with
+      | (advance (7, 73, looking 7), invalid, invalid, invalid) -> object_ends ()
+      | _                                                       -> failure 5
   )
 
 // The 64th digit may finish a longer ID. A 65th digit, a missing LF
@@ -326,7 +327,7 @@ let object_ends : () -> exit :=
     let b := read_row long 0 1 2 sha (looking 0);
     let c := read_row bare 0 1 2 sha (looking 0);
     let d := read_row bad  0 1 2 sha (retry   1);
-    match (valid_sha sha, first_result a 67, b, c, d) with
-      | (true, some (2, true), invalid, invalid, invalid) -> success
-      | _                                                 -> failure 8
+    match (valid_sha sha, a, b, c, d) with
+      | (true, advance (2, 67, retry 2), invalid, invalid, invalid) -> success
+      | _                                                           -> failure 8
   )
