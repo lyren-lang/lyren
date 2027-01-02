@@ -71,6 +71,29 @@ lane. On a Mac, select the corresponding
 [Darwin suite](../../tests/compiler/darwin/README.md#run-it) by name.
 Record any coverage left to Actions, including Linux-only suites.
 
+Start with the rows for the inputs you changed. For example, a change to
+the x86-64 lowerer shared by Linux and Windows calls for
+`"$BUILD/replay" "$LOWER0" "$DIR" --only "69 87 90 91" 1` in place of
+the last command in the build example. Use a fresh `DIR` each time.
+
+| Input | Native suites |
+| --- | --- |
+| Workspace tasks and build rules | 9 workspace, 32 builds and packages |
+| Standard library programs that read input | 53 standard library |
+| Record defaults in the checker or generator | 39 defaults |
+| Recursion groups and evaluation | 43 recursion, 45 judgments, 47 execution |
+| Dependent checker and renderer | 20 evidence, 35 binders, 37 reports, 46 levels |
+| Proof search | 92 theorems, 96 library proofs |
+| Coda graph and machine | 3 verifier, 51 runs, 52 passes, 55 allocation |
+| Coda lowering from source | 75 frames and words, 93 host calls and limits |
+| x86-64 Linux code and vectors | 69 programs, 87 vectors |
+| x86-64 Windows code and vectors | 90 programs, 91 vectors |
+
+Find other readers in [the suite list](../../tests/compiler/suites.lyr).
+The [scheduler](../../tests/compiler/schedule.lyr) adds prerequisites.
+The [input lists for reuse](../../tests/compiler/inputs.lyr) cover only
+the suites whose results can carry over between runs.
+
 When a change can affect executable sizes, rebuild on Linux x86-64 and
 check the [size table](../coverage.md#ci-report-driver). A successful boot
 can still leave a tool above its limit. From the root in Bash, run
