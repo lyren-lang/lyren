@@ -24,7 +24,8 @@ With five inputs, [nested function types](../evidence/usages.md#nested-function-
 now fit in the arena. The larger example must still fit elaboration.
 To check which phase runs out, omit `recheck_from kernel start` in
 [`prove`](../../../lyren/compiler/dependent/declarations.lyr) in a test
-build. The two E39 answers should change to K.
+build. The two E39 answers should change to K. Each E39 points to the declaration
+name (`fifteen` or `seventeen`), even when the kernel runs after the last declaration.
 
 For each complete batch, [the full Lyren reader](batches/batches.lyr)
 counts units from their little-endian lengths, including the place tables.
