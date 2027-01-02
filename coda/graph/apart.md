@@ -47,6 +47,14 @@ is a base and an index as above, the tests also say that the base lies in the me
 index below its bound. Then the sum cannot wrap, and a lowerer may let the processor add
 both.
 
+A block behind the loop may read a value of it, as a sum. Then the copy takes its last turn in
+the old loop, whose first block runs once more. That block may compute and read, since nothing
+writes between the two reads, but a store there leaves the loop as it is.
+
+Two loads of the same bytes are one value in the copy. So `p` is the same base in each block
+that reads it, and [the next turn](reduction.md#a-word-for-the-next-turn) can have the word
+that this one writes.
+
 ## One limit for several
 
 `for i in xs, ys, zs` has three tests of one index, and each leaves the loop to the same

@@ -300,6 +300,37 @@ reuses scratch space after loop analysis, so that rewrite runs alone.
 See [steady_reads](../../tests/compiler/coda/graph/modules/steady_reads.coda)
 for a conditional entry, two latches and a wide load.
 
+## A word for the next turn
+
+A loop can read what its last turn has written (M16):
+
+```text
+^1(i, s):  ? i <u n { 0 ↦ out, _ ↦ ^2 }
+^2:        x := ld32 [p + 4 × i - 4]   y := x + ld32 [p + 4 × i]
+           st32 [p + 4 × i], y         → ^1(i + 1, s ⊕ y)
+```
+
+[handed.lyr](handed.lyr) finds such a load, and [handing.lyr](handing.lyr) writes a copy of the
+loop that has `x` as one more input. Its jump back hands `y` on. In front of it stand the test
+and the load of the first turn, so a loop without turns reads nothing, and a load that traps
+does so where it did. No later load can trap, since the store before it has not.
+
+- **Address.** Take both addresses apart into sums of values times literals, modulo 2^32. An
+  input of the loop is in the next turn what the jump back gives it. Then the sums have to be
+  equal. So no order of the two and no bound of `i` is needed, and a fixed address counts as
+  well: a counter in the memory stays in a register, and each turn only stores it.
+- **Order.** The store is the last step of a turn that writes, on each way to the jump back.
+  Edges inside of a turn lead to later blocks, so all other stores have run before it. Nothing
+  in front of the load may write, trap in another way or spend.
+- **Word.** Both have the same width of at least 32 bits and the same type.
+- **Loop.** It has no other loop and no call inside, one way in, one jump back, at most 16
+  blocks and 512 bytes. Modules with threads or wide memories stay as they are.
+
+`cases` looks for these loops if it finds nothing else, in front of `abreast`. If a value leaves
+the loop, the old loop stays as the way out. In
+[handed_on.coda](../../tests/compiler/coda/graph/modules/handed_on.coda) `written_behind`,
+`two_further`, `narrow`, `half` and `one_way` must not change.
+
 ## A loop that a switch can skip
 
 A loop often stands behind a test, as in `? n { 0 ↦ out, _ ↦ loop }`. No block leads to it

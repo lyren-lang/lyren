@@ -238,7 +238,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | `callers` | [Combine argument bounds](bounds.md#bounds-from-callers) across direct calls to remove checks and branches | S7, I6 |
 | `inputs` | Uniform/self-loop block-param elimination (worklist + reverse-round chain collapse); merges [word halves](shorter.md#halves-that-a-block-gets) and [float bits](shorter.md#floats-that-a-block-gets) | C3 |
 | `line` | Identical [switch arms](arms.lyr) → jump, 0/1 arms of a comparison or a lone bit (`x & 1`, `x ≫u 31`), [`x<y`/`y<x` → `x≠y`](either.lyr), [signed bounds on one word](#signed-bounds-on-one-word), [tag and payload](#testing-a-packed-word), [scaled results](#a-scaled-result), [conditional increments](#conditional-increments), [guarded joins](#guarded-joins), single-pred block merge, empty jump-block elision | C1 |
-| `cases` | [Tests of one word → one switch](#one-switch-for-several-tests) with ascending cases, for tables and searches | C6 |
+| `cases` | [Tests of one word → one switch](#one-switch-for-several-tests) with ascending cases, for tables and searches, and a [stored word for the next turn](reduction.md#a-word-for-the-next-turn) | C6, M16 |
 | `thread` | Jump threading across blocks decided by edge literals ([thread.md](thread.md)) | C5 |
 | `retest` | [Specialize a join](thread.md#a-guard-repeated-after-a-join) on a repeated guard or a [known result tag](thread.md#a-known-result-tag) | C5 |
 | `unroll` | [Fully unroll a short search](assured.md#a-short-search) with a call and several latches | [L5](../optimizations/loops.md) |

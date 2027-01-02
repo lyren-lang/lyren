@@ -1,0 +1,400 @@
+// A word that a loop writes in one turn and reads in the next one (M16 in
+// coda/optimizations/memory.md):
+//
+//   block h (i, s)     i < n, or out of the loop
+//   block b ()         x = load (p + 4 * i - 4)     y = x + load (p + 4 * i)
+//                      store (p + 4 * i), y         jump h (i + 1, s ^ y)
+//
+// The next turn reads p + 4 * (i + 1) - 4, and that is where this one has written. So the
+// copy of the loop has x as one more input, and its latch hands y on. Only the first turn
+// reads, in a block between the test of i and the copy, so it traps where it did and never
+// if the loop has no turn. Later reads cannot trap, since the store before them did not.
+//
+// The last store of a turn is the one that counts. Edges go to later blocks but for the jump
+// back, so a store in an earlier block or further up has run before it, and nothing in front
+// of the load writes. This file finds such loops, and handing.lyr writes them.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.homes
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.stand
+
+let env.package.graph.memory_versions
+
+let env.package.graph.limits
+
+let env.package.graph.assured
+
+// A loop has at most so many blocks, and its code so many bytes.
+let most_blocks := 16
+
+let most_bytes  := 512
+
+// What the walk over the loop at hand finds: how many jumps lead back to its first block
+// and the last one of them, the block behind the test and how many edges lead there, and
+// how many steps write, with the block and in four bytes the place of the last one.
+let backs       := assured.stop
+
+let latch       := backs + 2
+
+let {pub} body  := backs + 4
+
+let arrivals    := backs + 6
+
+let stores      := backs + 8
+
+let store_block := backs + 10
+
+let store_place := backs + 12
+
+// The place of the load, and what is left of a sum. Then eight bytes for each value in it:
+// its number plus one and, in four bytes, the factor.
+let {pub} load_place := backs + 16
+
+let rest             := backs + 20
+
+let terms            := backs + 24
+
+let most_terms       := 6
+
+let term : u32 -> u32 :=
+  | k -> terms + 8 * k
+
+// Choose the loops that get a copy. Return how many.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match must_stay b with
+    | true  -> 0
+    | false -> match assured.survey b reached count with
+      | 0 -> 0
+      | _ -> (
+        let found := each_loop b reached 0 0 count values;
+        let _     := cells.store b assured.loop_count found;
+        match found with
+          | 0 -> 0
+          | _ -> (
+            let _ := stand.mark_loops b 16;
+            found
+          )
+      )
+
+let must_stay : bytes -> bool :=
+  | b -> match true with
+    | _ when 0 < get (b, places.has_owned) -> true
+    | _ when 0 < get (b, places.threads)   -> true
+    | _                                    -> 0 < get (b, places.wide_memory)
+
+let each_loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found blocks values -> match k with
+    | _ when k = reached              -> found
+    | _ when found = assured.row_room -> found
+    | _ -> (
+      let h := flow.nth b reached k;
+      match pays b h blocks values with
+        | false -> each_loop b reached (k + 1) found blocks values
+        | true  -> (
+          let more := blocks + new_blocks b h;
+          let sum  := values + new_values b h;
+          let _    := cells.store b (assured.ways + 2 * h)     blocks;
+          let _    := cells.store b (assured.rows + 2 * found) h;
+          let _    := cells.load b assured.block_sum + new_blocks b h
+            |> cells.store b assured.block_sum;
+          each_loop b reached (k + 1) (found + 1) more sum
+        )
+    )
+
+let pays : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h blocks values -> match true with
+    | _ when misses (assured.can_start b h)  -> false
+    | _ when 0 < get (b, assured.nested + h) -> false
+    | _ when misses (looks b h)              -> false
+    | _ when places.block_room < blocks + new_blocks b h -> false
+    | _ -> values + new_values b h < places.value_room + 1
+
+// The test of the first turn and its read, and one block more if the loop as it was gets
+// no other way in.
+let {pub} tests_of : bytes -> u32 -> u32 :=
+  | b h -> match assured.ends_in_old b h with
+    | true  -> 2
+    | false -> 3
+
+let new_blocks : bytes -> u32 -> u32 :=
+  | b h -> tests_of b h + cells.load b assured.blocks_there
+
+let new_values : bytes -> u32 -> u32 :=
+  | b h -> cells.load b (flow.start b h) + 2 * cells.load4 b assured.values_there + 3
+
+// Look at the loop that starts at h. If a load gives what the turn before has stored, note
+// both for twice.lyr.
+let {pub} looks : bytes -> u32 -> bool :=
+  | b h -> (
+    let _    := assured.looks b h;
+    let _    := cells.store b assured.gone_count 0;
+    let _    := cells.clear b backs terms;
+    let last := flow.ending b h;
+    match true with
+      | _ when most_blocks < cells.load b assured.blocks_there -> false
+      | _ when most_bytes < cells.load4 b assured.bytes_there  -> false
+      | _ when 0 < cells.load b assured.calls_there            -> false
+      | _ when misses (assured.leaves b h)                -> false
+      | _ when misses (code.operation b last = 24)        -> false
+      | _ when misses (cells.load b (last + 4) = 1)       -> false
+      | _ when misses (finds_body b h last)               -> false
+      | _ when misses (is_quiet b (first_place b h) last) -> false
+      | _ -> (
+        let start := assured.first_of b h;
+        let _     := each_block b h start (start + flow.weight b h);
+        match is_simple b with
+          | false -> false
+          | true  -> (
+            let n := cells.load b body;
+            let v := flow.first_value b n;
+            reads b h (first_place b n) (flow.ending b n) v
+          )
+      )
+  )
+
+let first_place : bytes -> u32 -> u32 :=
+  | b n -> flow.start b n |> code.after_list b
+
+// One way of the test leaves the loop, and the other one leads to a block without inputs.
+let finds_body : bytes -> u32 -> u32 -> bool :=
+  | b h last -> (
+    let one   := last + 10;
+    let other := code.after_edge b one;
+    match limits.is_inside b h (cells.load b one) with
+      | true  -> match limits.is_inside b h (cells.load b other) with
+        | true  -> false
+        | false -> is_body b h (cells.load b one)
+      | false -> match limits.is_inside b h (cells.load b other) with
+        | true  -> is_body b h (cells.load b other)
+        | false -> false
+  )
+
+let is_body : bytes -> u32 -> u32 -> bool :=
+  | b h n -> (
+    let _ := cells.store b body n;
+    match n = h with
+      | true  -> false
+      | false -> cells.load b (flow.start b n) = 0
+  )
+
+let is_quiet : bytes -> u32 -> u32 -> bool :=
+  | b at last -> match at with
+    | _ when at = last                -> true
+    | _ when assured.is_silent b at   -> is_quiet b (code.after b at) last
+    | _ when assured.reads_alone b at -> is_quiet b (code.after b at) last
+    | _                               -> false
+
+let each_block : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h k stop -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let n := flow.nth b (flow.order b 0) k;
+      let _ := match limits.is_inside b h n with
+        | false -> 0
+        | true  -> (
+          let last := flow.ending b n;
+          let _    := finds_stores b n (first_place b n) last;
+          let (way, left) := code.first_edge b last;
+          edges b h n way left
+        );
+      each_block b h (k + 1) stop
+    )
+
+let finds_stores : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at last -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let _ := match memory_versions.changes b at with
+        | false -> 0
+        | true  -> (
+          let _ := cells.store  b store_block n;
+          let _ := cells.store4 b store_place at;
+          more b stores
+        );
+      finds_stores b n (code.after b at) last
+    )
+
+let more : bytes -> u32 -> u32 :=
+  | b place -> cells.load b place + 1 |> cells.store b place
+
+let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h n way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let t := cells.load b way;
+      let _ := match true with
+        | _ when t = h -> (
+          let _ := cells.store b latch n;
+          more b backs
+        )
+        | _ when t = cells.load b body -> more b arrivals
+        | _                            -> 0;
+      let (following, rest) := code.next_edge b way left;
+      edges b h n following rest
+    )
+
+// One jump leads back, one edge to the body, and the last store is on each way to the jump.
+let is_simple : bytes -> bool :=
+  | b -> (
+    let n     := cells.load b latch;
+    let back  := flow.ending b n |> code.operation b;
+    let store := cells.load4 b store_place;
+    match true with
+      | _ when misses (cells.load b backs = 1)    -> false
+      | _ when misses (cells.load b arrivals = 1) -> false
+      | _ when cells.load b stores = 0            -> false
+      | _ when misses (is_jump back)              -> false
+      | _ when misses (flow.dominates b (cells.load b store_block) n) -> false
+      | _ -> 3 < (code.operation b store |> memory_versions.store_width)
+  )
+
+let is_jump : u32 -> bool :=
+  | op -> op = 23
+
+// Look for the load in the body up to the first step that a run could tell.
+let reads : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h at last v -> match true with
+    | _ when at = last -> false
+    | _ when gives b h at v -> (
+      let _ := cells.store4 b load_place at;
+      let y := cells.load4 b store_place + 4;
+      let _ := cells.store b assured.carried h;
+      let _ := cells.store b assured.carried_in (v + 1);
+      let _ := cells.load b y |> cells.store b assured.carried_out;
+      true
+    )
+    | _ when is_quiet b at (code.after b at) -> (
+      let (next, w) := code.step b at v;
+      reads b h next last w
+    )
+    | _                                      -> false
+
+// Whether a load reads in the next turn what this one stores, with the same type.
+let gives : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h at v -> (
+    let store := cells.load4 b store_place;
+    let width := code.operation b store |> memory_versions.store_width;
+    match code.width_of_load b at = width with
+      | false -> false
+      | true  -> match homes.type b v = homes.type b (cells.load b (store + 4)) with
+        | false -> false
+        | true  -> meets b h (cells.load b (at + 2)) (cells.load b (store + 2))
+    )
+
+// Whether an address in the next turn is another one in this turn. Take one sum from the
+// other, modulo 2^32.
+let meets : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h later now -> (
+    let _ := cells.clear b rest (term most_terms);
+    match adds b h later 1 true most_steps with
+      | false -> false
+      | true  -> match adds b h now 4294967295 false most_steps with
+        | false -> false
+        | true  -> match cells.load4 b rest with
+          | 0 -> is_empty b 0
+          | _ -> false
+  )
+
+let most_steps := 12
+
+let is_empty : bytes -> u32 -> bool :=
+  | b k -> match k with
+    | _ when k = most_terms                 -> true
+    | _ when 0 < cells.load4 b (term k + 4) -> false
+    | _                                     -> is_empty b (k + 1)
+
+// Add so many times a value. In the next turn an input of the loop is what the latch gives
+// it now, and a value from outside is the same one.
+let adds : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
+  | b h v times next left -> (
+    let at := stand.definition b v;
+    match true with
+      | _ when left = 0           -> false
+      | _ when at = 0             -> adds_input b h v times next left
+      | _ when 0 < code.type b at -> adds_term b h v times next
+      | _ -> match code.operation b at with
+        | 0 -> adds_rest b (times * stand.word_of b v)
+        | 1 -> adds_two b h at times times next (left - 1)
+        | 2 -> adds_two b h at times (0 - times) next (left - 1)
+        | 3 when stand.is_i32_literal b (right b at)  ->
+          adds b h (first b at) (times * stand.word_of b (right b at)) next (left - 1)
+        | 11 when stand.is_i32_literal b (right b at) ->
+          adds b h (first b at) (times * power (stand.word_of b (right b at) % 32)) next
+            (left - 1)
+        | _                                           -> adds_term b h v times next
+  )
+
+let first : bytes -> u32 -> u32 :=
+  | b at -> cells.load b (at + 2)
+
+let right : bytes -> u32 -> u32 :=
+  | b at -> cells.load b (at + 4)
+
+let power : u32 -> u32 :=
+  | n -> match n with
+    | 0 -> 1
+    | _ -> 2 * power (n - 1)
+
+let adds_two : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
+  | b h at m n next left -> match adds b h (first b at) m next left with
+    | false -> false
+    | true  -> adds b h (right b at) n next left
+
+let adds_input : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
+  | b h v times next left -> match is_next b h v next with
+    | false -> adds_term b h v times next
+    | true  -> (
+      let i   := v - flow.first_value b h;
+      let way := flow.ending b (cells.load b latch) + 2;
+      let now := cells.load b (way + 4 + 2 * i);
+      adds b h now times false (left - 1)
+    )
+
+// Whether v is an input of the loop, which has another value in the next turn.
+let is_next : bytes -> u32 -> u32 -> bool -> bool :=
+  | b h v next -> match next with
+    | true  -> homes.block b v = h
+    | false -> false
+
+let adds_rest : bytes -> u32 -> bool :=
+  | b n -> (
+    let _ := cells.load4 b rest + n |> cells.store4 b rest;
+    true
+  )
+
+// Nobody knows here what a value of the loop is in the next turn.
+let adds_term : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b h v times next -> match next with
+    | false -> puts_term b v times 0
+    | true  -> match limits.is_inside b h (homes.block b v) with
+      | true  -> false
+      | false -> puts_term b v times 0
+
+let puts_term : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v times k -> (
+    let row := term k;
+    match k with
+      | _ when k = most_terms -> false
+      | _ when cells.load b row = v + 1 -> (
+        let _ := cells.load4 b (row + 4) + times |> cells.store4 b (row + 4);
+        true
+      )
+      | _ when cells.load b row = 0     -> (
+        let _ := cells.store b row (v + 1);
+        let _ := cells.store4 b (row + 4) times;
+        true
+      )
+      | _                               -> puts_term b v times (k + 1)
+  )
