@@ -34,6 +34,7 @@ and try the counts on another module.
 [refused.txt](refused.txt) (`NAME | OLD => NEW | MODULE | ANSWER`, first `OLD` replaced in joined source) verifies the [witness refusal](../../../../coda/machine/README.md#witness) on single-bug allocators (`semantics_spill` comes from [semantics.jsonl](../../../../coda/.x/tests/semantics.jsonl)):
 
 - [hash.coda](../graph/modules/hash.coda): in `rotate` (`x0`, `x1`, first const `x14`), `last_free_unmarked` triggers `W3`, `even_spots_unmarked` hides `x1` at spot 2, and `inputs_together` triggers `W2`; in `mix`, recording only the last call loses arg 1 between two `rotate` calls.
+- [halves_named_less.coda](../graph/modules/halves_named_less.coda): `wide_lost_in_call` keeps the bound of wide values at a call that can change their registers, so `reals` loses one.
 - [sum.coda](../../../../coda/examples/sum.coda): `no_block_inputs` breaks block 0's jump; `no_results` breaks block 3's loop-back sums.
 - [calls.coda](../graph/modules/calls.coda): `no_second` loses `halves`'s second result; sum must survive `nothing`.
 - [kept.coda](../graph/modules/kept.coda): block 1 (starts at 3, uses 2) loops via block 3 (`too_early` and ignoring successor needs free value 2 early; last block starts at 6, uses 5). Single-use and single-predecessor bugs fail on [entries.coda](../graph/modules/entries.coda) and [repeated.coda](../graph/modules/repeated.coda).
