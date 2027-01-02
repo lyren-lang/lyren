@@ -83,7 +83,8 @@ trimmer.
 - **Propositions** (dep.7, dep.8). First user: `text/find` gives a place that is
   inside of the text, and its caller needs no guard.
 - **Lemmas** (dep.9). A recursive function whose result is a proposition,
-  checked by the kernel and closed by `opaque`.
+  checked by the kernel and closed by `opaque`. See [which proofs reach a
+  program](proof_work.md) for the first call to check and the order of work.
 - **Plain handlers** (eff.8). Declared operations with handlers that go on at
   once or never. First users: the findings of `lint`, and the output of `docs`
   that a test catches.
