@@ -192,6 +192,21 @@ In `h |> f x` the input `h` is checked before `x`, against the type that `f x` t
 before its check, so `h |> f len k` with a local `k` is still refused where `f len k h`
 is accepted.
 
+Some arguments tell their types before the call checks them. They meet inputs that still
+have the names of the signature, as `option (array u8 u)` for the `c` of `f x c`. An
+open `c` would keep `u` and then refuse `x`. So an input tells nothing if it names an
+input in front of it:
+
+| Where | What tells |
+| --- | --- |
+| `tell_round`, `told_overload` in [told.lyr](told.lyr) | The arguments of a call under a clause, as in `(\| v -> v) (f x c)` |
+| `meet_later` in [callbacks.lyr](callbacks.lyr) | The arguments behind a callback, as in `run (\| n -> n + 1) x c v` |
+
+The other inputs still tell, as `v : a` does there. The same holds for an explicit type or
+relation, where the call itself is `unsupported generic`. See
+[PRF.REL.099–102](../.x/tests/evidence/relations/calls.lyr) and the
+[attacks](../../tests/soundness/types/told_type_open.lyr).
+
 A clause under a type with `(n : nat)` or `(f : nat -> nat)` gets a copy of that type
 with numbers of its own. When it ends, its type gets those of the other one back, and
 then the two are compared. So the number of a run is never the one that a type binds:
