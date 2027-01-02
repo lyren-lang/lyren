@@ -290,9 +290,6 @@ value "Ada"
 
 - **Module-owned `option`/`result`:** Both remain prelude types re-exported by these modules until `checked.add`, `slice.get`, and `attempt` return declared sums and ~200 test cases add explicit imports ([Chapter 17](../../.x/spec/17-library.md#discovery-and-scope)).
 - **Untyped callback arguments:** Operator sections (`(_ - _)`), projections (`.age`), and unannotated closures (`(| x -> x + 1)`) are unsupported where the parameter type is not yet known; annotate inputs or name the function (`let minus : u32 -> u32 -> u32 := (_ - _)`).
-- **Loans in options:** The checker lends `ada` in `some ada |> option.map age`, but the evaluator moves it; reusing `ada` triggers `N37`.
-- **Once-only closures:** `constant file` consumes `file` on first call, but the checker does not yet enforce call counts, so a second call triggers `N37`.
-- **Borrowed text/bool:** Operators and string holes dereference `ref u32` (`option.filter (| (n : ref u32) -> n < 10)`) and record fields, but not `ref string` or `ref bool`.
 - **Container records and effect-polymorphic maps:** The checker does not yet support records with `type -> type` parameters or higher-rank fields ([design](../functional_focus.md)), nor effect quantification inside callback parameters (passed `map`s take pure callbacks; call `option.map` directly for effects).
 - **Accumulating errors:** `and_then` short-circuits; collecting all errors awaits [semigroup](../functional.md#structures) records.
 - **Native support:** Every module here, including `env.std.container`, compiles and runs both natively and in the evaluator.
